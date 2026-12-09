@@ -1,5 +1,8 @@
 # terminal-markdown-render
 
+> [!CAUTION]
+> this library is experimental
+
 Previews a Markdown file as rendered HTML inside a terminal pane. The preview reloads when the file changes, uses the terminal's colors and highlights code blocks.
 
 ## Features
@@ -7,6 +10,7 @@ Previews a Markdown file as rendered HTML inside a terminal pane. The preview re
 - **Real Chromium rendering.** Actual HTML and CSS, drawn in your terminal as pixels.
 - **Links that behave.** Markdown opens in the preview, the web opens in your browser.
 - **Every language highlighted.** One tiny GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by vercel-labs, no grammars.
+- **GitHub alerts.** `> [!NOTE]` and friends render as real callouts.
 - **Always up to date.** Save the file, see the change.
 - **Built on the Kitty graphics protocol.** No terminal plugins needed.
 - **Made for Rex.** Also at home in Ghostty, kitty and WezTerm.
@@ -46,6 +50,10 @@ Relative links to other `.md` files open in the preview, and relative images loa
 
 ## How it works
 
-[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
+[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids, and [marked-github-markdown-alerts](https://github.com/neg4n/marked-github-markdown-alerts) turns `> [!NOTE]`-style blockquotes into alerts. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. Two small LRU caches keep the colored HTML of each code block and each finished page, so a save only sends changed blocks to the GPU and going back to a page needs one `stat` call. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
+
+## Embedded code
+
+`src/flru.ts` is [flru](https://github.com/lukeed/flru) by Luke Edwards (MIT), and the alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT).
 
 Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.

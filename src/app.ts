@@ -6,12 +6,13 @@ import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
+import { flru } from "./flru";
 import { createHighlighter } from "./highlight";
-import { renderDocument } from "./render";
+import { createRenderer } from "./render";
 import type { PageColors } from "./render";
 
 const SCHEME = "md";
-const POLL_MS = 300;
+const POLL_MS = 100;
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
@@ -29,7 +30,8 @@ const CSP = [
 const file = process.argv[2];
 if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 
-const highlight = createHighlighter();
+const render = createRenderer(createHighlighter());
+const documents = flru<string>(16);
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 let lastInput = 0;
@@ -88,15 +90,21 @@ function onFileChange(current: fs.Stats, previous: fs.Stats): void {
 }
 
 async function serve(target: string): Promise<Response> {
-  if (!fs.existsSync(target)) {
+  const stat = fs.statSync(target, { throwIfNoEntry: false });
+  if (!stat) {
     return new Response(`Not found: ${target}`, {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
   }
   if (!isMarkdown(target)) return net.fetch(pathToFileURL(target).toString());
-  const source = await fs.promises.readFile(target, "utf8");
-  const html = await renderDocument(source, path.basename(target), pageColors(root.info.colors), highlight);
+  const colors = pageColors(root.info.colors);
+  const key = [target, stat.mtimeMs, stat.size, ...Object.values(colors)].join("\n");
+  let html = documents.get(key);
+  if (html === undefined) {
+    html = await render(await fs.promises.readFile(target, "utf8"), path.basename(target), colors);
+    documents.set(key, html);
+  }
   return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
   });
@@ -127,6 +135,7 @@ function pageColors(terminal: TerminalColors): PageColors {
     accent: css(theme.accent),
     hairline: css(theme.hairline),
     field: css(theme.field),
+    red: css(theme.red),
     green: css(theme.green),
     yellow: css(theme.yellow),
     magenta: css(theme.magenta),

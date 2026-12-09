@@ -1,5 +1,10 @@
 import { Marked } from "marked";
 import type { Token, Tokens } from "marked";
+import { markedGitHubAlerts } from "marked-github-markdown-alerts";
+
+import { alertOptions } from "./alerts";
+import { flru } from "./flru";
+import type { Flru } from "./flru";
 
 export interface PageColors {
   bg: string;
@@ -8,6 +13,7 @@ export interface PageColors {
   accent: string;
   hairline: string;
   field: string;
+  red: string;
   green: string;
   yellow: string;
   magenta: string;
@@ -22,37 +28,45 @@ export interface Span {
 
 export type Highlight = (code: string) => Promise<readonly Span[]>;
 
+export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
+
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export async function renderDocument(
-  source: string,
-  title: string,
-  colors: PageColors,
-  highlight: Highlight,
-): Promise<string> {
-  const body = await markdown(highlight).parse(source, { async: true });
-  return `<!doctype html>
+export function createRenderer(highlight: Highlight): Render {
+  const markdown = markdownFor(highlight, flru<string>(256));
+  return async (source, title, colors) => {
+    const body = await markdown.parse(source, { async: true });
+    return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${stylesheet(colors)}</style></head>
 <body>${body}</body></html>`;
+  };
 }
 
-function markdown(highlight: Highlight): Marked {
-  const slugs = new Map<string, number>();
-  return new Marked({
+function markdownFor(highlight: Highlight, painted: Flru<string>): Marked {
+  // marked creates a parser per document, so keying the slug counters by it keeps them per document.
+  const slugsByParser = new WeakMap<object, Map<string, number>>();
+  return new Marked(markedGitHubAlerts(alertOptions), {
     gfm: true,
     async walkTokens(token: Token) {
       if (!isCode(token)) return;
       const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
       if (!language || PLAIN_LANGUAGES.has(language)) return;
-      token.text = paint(token.text, await highlight(token.text));
+      let html = painted.get(token.text);
+      if (html === undefined) {
+        html = paint(token.text, await highlight(token.text));
+        painted.set(token.text, html);
+      }
+      token.text = html;
       token.escaped = true;
     },
     renderer: {
       heading({ tokens, depth }) {
+        const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
+        slugsByParser.set(this.parser, slugs);
         const text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
         const id = uniqueSlug(slugs, slugify(text));
         return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
@@ -107,7 +121,8 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function stylesheet({ bg, fg, muted, accent, hairline, field, green, yellow, magenta, cyan }: PageColors): string {
+function stylesheet(colors: PageColors): string {
+  const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan } = colors;
   return `
   html, body { margin: 0; background: ${bg}; color: ${fg}; }
   body { font: 15px/1.6 ${BODY_FONT}; padding: 28px 36px 64px; max-width: 860px; }
@@ -116,7 +131,7 @@ function stylesheet({ bg, fg, muted, accent, hairline, field, green, yellow, mag
   h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid ${hairline}; }
   h3 { font-size: 1.1em; } h4, h5, h6 { font-size: 1em; } h6 { color: ${muted}; }
   body > :first-child { margin-top: 0; }
-  p, ul, ol, pre, table, blockquote { margin: 0 0 1em; }
+  p, ul, ol, pre, table, blockquote, .markdown-alert { margin: 0 0 1em; }
   li + li { margin-top: 0.25em; } li > ul, li > ol { margin: 0.25em 0 0; }
   li:has(> input[type="checkbox"]), li:has(> p > input[type="checkbox"]) { list-style: none; }
   li > input[type="checkbox"], li > p > input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; }
@@ -131,6 +146,13 @@ function stylesheet({ bg, fg, muted, accent, hairline, field, green, yellow, mag
   th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
+  .markdown-alert { border-left: 3px solid var(--alert); padding: 2px 0 2px 14px; }
+  .markdown-alert-title { display: flex; align-items: center; gap: 8px; color: var(--alert); font-weight: 600; margin-bottom: 0.4em; }
+  .markdown-alert-icon { display: flex; } .markdown-alert-icon svg { fill: currentColor; }
+  .markdown-alert-content > :first-child { margin-top: 0; } .markdown-alert-content > :last-child { margin-bottom: 0; }
+  .markdown-alert-note { --alert: ${accent}; } .markdown-alert-tip { --alert: ${green}; }
+  .markdown-alert-important { --alert: ${magenta}; } .markdown-alert-warning { --alert: ${yellow}; }
+  .markdown-alert-caution { --alert: ${red}; }
   .t-comment { color: ${muted}; font-style: italic; } .t-string { color: ${green}; }
   .t-number, .t-constant { color: ${yellow}; } .t-keyword { color: ${magenta}; }
   .t-type { color: ${cyan}; } .t-function { color: ${accent}; }
