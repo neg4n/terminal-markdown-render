@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+import { callerTty, cannotOpenPanes, detect } from "@zenbu-labs/pixel/terminal";
+import type { Direction } from "@zenbu-labs/pixel/terminal";
+
+const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
+
+Previews a Markdown file in this terminal pane. With --split, or when stdout is
+not a terminal, the preview opens in a new pane next to this one.
+
+Keys: q or ctrl+c quits.
+`;
+
+const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
+
+interface Options {
+  file: string;
+  split: Direction | null;
+  size: number | null;
+}
+
+main().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
+
+async function main(): Promise<void> {
+  const options = parseOptions(process.argv.slice(2));
+  if (options.split || !process.stdout.isTTY) {
+    await openPane(options);
+    return;
+  }
+  process.exit(await preview(options.file));
+}
+
+function parseOptions(argv: string[]): Options {
+  const { values, positionals } = parseCommandLine(argv);
+  if (values.help) {
+    process.stdout.write(USAGE);
+    process.exit(0);
+  }
+  const [input, ...extra] = positionals;
+  if (!input || extra.length > 0) fail(USAGE.trimEnd());
+  const file = path.resolve(input);
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) fail(`no such file: ${file}`);
+  return { file, split: parseDirection(values.split), size: parseSize(values.size) };
+}
+
+function parseCommandLine(argv: string[]) {
+  try {
+    return parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        split: { type: "string" },
+        size: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (error) {
+    return fail(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE.trimEnd()}`);
+  }
+}
+
+function parseDirection(raw: string | undefined): Direction | null {
+  if (raw === undefined) return null;
+  const found = DIRECTIONS.find((candidate) => candidate === raw);
+  if (!found) fail(`invalid --split ${raw} (right, left, down, up)`);
+  return found;
+}
+
+function parseSize(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0.2 || value > 0.95) {
+    fail(`invalid --size ${raw} (fraction between 0.2 and 0.95)`);
+  }
+  return value;
+}
+
+async function openPane({ file, split, size }: Options): Promise<void> {
+  const terminal = detect(size === null ? process.env : withRexSession(process.env));
+  if (!terminal?.split || !terminal.getCurrentPane) fail(cannotOpenPanes(terminal));
+  const tty = callerTty().path;
+  const from = await terminal.getCurrentPane({ tty, cwd: process.cwd() });
+  if (!from) fail(`could not work out which ${terminal.name} pane this is`);
+  await terminal.split({
+    from,
+    direction: split ?? "right",
+    command: [process.execPath, __filename, file],
+    size,
+    tty,
+  });
+}
+
+// pixel only resizes a new Rex pane when REX_SESSION is set, and Rex shells set only REX_BLOCK
+function withRexSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (!env.REX_BLOCK || env.REX_SESSION) return env;
+  try {
+    const inspected = execFileSync("rex", ["block", "inspect", env.REX_BLOCK, "--json"], { encoding: "utf8" });
+    const session = /"session_id":\s*"(session:[^"]+)"/.exec(inspected)?.[1];
+    return session ? { ...env, REX_SESSION: session } : env;
+  } catch {
+    return env;
+  }
+}
+
+function preview(file: string): Promise<number> {
+  const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
+  const app = path.join(__dirname, "app.js");
+  const child = spawn(process.execPath, [pixel, app, "--", file], { stdio: "inherit" });
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code ?? 1));
+  });
+}
+
+function fail(message: string): never {
+  process.stderr.write(`terminal-markdown-render: ${message}\n`);
+  process.exit(1);
+}

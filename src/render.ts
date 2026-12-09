@@ -1,0 +1,90 @@
+import { Marked } from "marked";
+
+export interface PageColors {
+  bg: string;
+  fg: string;
+  muted: string;
+  accent: string;
+  hairline: string;
+  field: string;
+}
+
+const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
+const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+export function renderDocument(source: string, title: string, colors: PageColors): string {
+  const body = markdown().parse(source, { async: false });
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>${stylesheet(colors)}</style></head>
+<body>${body}</body></html>`;
+}
+
+function markdown(): Marked {
+  const slugs = new Map<string, number>();
+  return new Marked({
+    gfm: true,
+    renderer: {
+      heading({ tokens, depth }) {
+        const text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
+        const id = uniqueSlug(slugs, slugify(text));
+        return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+      },
+    },
+  });
+}
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
+    .replace(/ /g, "-");
+}
+
+function uniqueSlug(seen: Map<string, number>, base: string): string {
+  let slug = base;
+  while (seen.has(slug)) {
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    slug = `${base}-${count}`;
+  }
+  seen.set(slug, 0);
+  return slug;
+}
+
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+
+function unescapeHtml(text: string): string {
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function stylesheet({ bg, fg, muted, accent, hairline, field }: PageColors): string {
+  return `
+  html, body { margin: 0; background: ${bg}; color: ${fg}; }
+  body { font: 15px/1.6 ${BODY_FONT}; padding: 28px 36px 64px; max-width: 860px; }
+  h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.5em; font-weight: 600; }
+  h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid ${hairline}; }
+  h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid ${hairline}; }
+  h3 { font-size: 1.1em; } h4, h5, h6 { font-size: 1em; } h6 { color: ${muted}; }
+  body > :first-child { margin-top: 0; }
+  p, ul, ol, pre, table, blockquote { margin: 0 0 1em; }
+  li + li { margin-top: 0.25em; } li > ul, li > ol { margin: 0.25em 0 0; }
+  li:has(> input[type="checkbox"]), li:has(> p > input[type="checkbox"]) { list-style: none; }
+  li > input[type="checkbox"], li > p > input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; }
+  a { color: ${accent}; text-decoration: none; } a:hover { text-decoration: underline; }
+  code, pre { font: 13px/1.5 ${MONO_FONT}; }
+  code { background: ${field}; padding: 0.1em 0.35em; border-radius: 4px; }
+  pre { background: ${field}; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  blockquote { color: ${muted}; border-left: 3px solid ${hairline}; margin-left: 0; padding-left: 14px; }
+  hr { border: 0; border-top: 1px solid ${hairline}; margin: 2em 0; }
+  table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+  th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
+  th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
+  img { max-width: 100%; height: auto; }
+`;
+}
