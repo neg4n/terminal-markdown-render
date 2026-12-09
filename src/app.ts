@@ -4,13 +4,16 @@ import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
-import { net, protocol } from "@zenbu-labs/pixel/electron";
+import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
+import { createHighlighter } from "./highlight";
 import { renderDocument } from "./render";
 import type { PageColors } from "./render";
 
 const SCHEME = "md";
 const POLL_MS = 300;
+const CLICK_MS = 1000;
+const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
 const CSP = [
   "default-src 'none'",
@@ -26,8 +29,10 @@ const CSP = [
 const file = process.argv[2];
 if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 
+const highlight = createHighlighter();
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
+let lastInput = 0;
 
 const root = createRoot({
   onKey(event) {
@@ -45,20 +50,37 @@ const root = createRoot({
 
 protocol.handle(SCHEME, (request) => serve(decodeURIComponent(new URL(request.url).pathname)));
 
-page = root.loadURL(documentUrl(path.resolve(file)));
+page = root.loadURL(documentUrl(path.resolve(file)), {
+  onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
+});
+page.webContents.on("will-navigate", (event) => {
+  if (!keepInPane(event.url)) event.preventDefault();
+});
+page.webContents.on("input-event", (_event, input) => {
+  if (input.type === "mouseUp" || input.type === "keyDown") lastInput = Date.now();
+});
 page.onChange(follow);
+
+// Whether the pane may show url. A link the user just clicked goes to the browser or the file manager instead;
+// a page that navigates on its own, such as a meta refresh, opens nothing.
+function keepInPane(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const target = new URL(url);
+  const local = target.protocol === `${SCHEME}:` ? decodeURIComponent(target.pathname) : null;
+  if (local && isMarkdown(local)) return true;
+  if (Date.now() - lastInput > CLICK_MS) return false;
+  if (local) shell.showItemInFolder(local);
+  else if (EXTERNAL_SCHEMES.has(target.protocol)) void shell.openExternal(target.href);
+  return false;
+}
 
 function follow(state: WebViewState): void {
   const shown = localMarkdown(state.url);
-  watch(shown);
-  root.setTitle(shown ? path.basename(shown) : state.title || state.url);
-}
-
-function watch(target: string | null): void {
-  if (target === watched) return;
+  if (!shown || shown === watched) return;
   if (watched) fs.unwatchFile(watched, onFileChange);
-  watched = target;
-  if (target) fs.watchFile(target, { interval: POLL_MS }, onFileChange);
+  watched = shown;
+  fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
+  root.setTitle(path.basename(shown));
 }
 
 function onFileChange(current: fs.Stats, previous: fs.Stats): void {
@@ -74,7 +96,8 @@ async function serve(target: string): Promise<Response> {
   }
   if (!isMarkdown(target)) return net.fetch(pathToFileURL(target).toString());
   const source = await fs.promises.readFile(target, "utf8");
-  return new Response(renderDocument(source, path.basename(target), pageColors(root.info.colors)), {
+  const html = await renderDocument(source, path.basename(target), pageColors(root.info.colors), highlight);
+  return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
   });
 }
@@ -104,6 +127,10 @@ function pageColors(terminal: TerminalColors): PageColors {
     accent: css(theme.accent),
     hairline: css(theme.hairline),
     field: css(theme.field),
+    green: css(theme.green),
+    yellow: css(theme.yellow),
+    magenta: css(theme.magenta),
+    cyan: css(theme.cyan),
   };
 }
 

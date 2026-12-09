@@ -1,4 +1,5 @@
 import { Marked } from "marked";
+import type { Token, Tokens } from "marked";
 
 export interface PageColors {
   bg: string;
@@ -7,23 +8,49 @@ export interface PageColors {
   accent: string;
   hairline: string;
   field: string;
+  green: string;
+  yellow: string;
+  magenta: string;
+  cyan: string;
 }
+
+export interface Span {
+  type: string;
+  start: number;
+  end: number;
+}
+
+export type Highlight = (code: string) => Promise<readonly Span[]>;
+
+const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function renderDocument(source: string, title: string, colors: PageColors): string {
-  const body = markdown().parse(source, { async: false });
+export async function renderDocument(
+  source: string,
+  title: string,
+  colors: PageColors,
+  highlight: Highlight,
+): Promise<string> {
+  const body = await markdown(highlight).parse(source, { async: true });
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${stylesheet(colors)}</style></head>
 <body>${body}</body></html>`;
 }
 
-function markdown(): Marked {
+function markdown(highlight: Highlight): Marked {
   const slugs = new Map<string, number>();
   return new Marked({
     gfm: true,
+    async walkTokens(token: Token) {
+      if (!isCode(token)) return;
+      const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
+      if (!language || PLAIN_LANGUAGES.has(language)) return;
+      token.text = paint(token.text, await highlight(token.text));
+      token.escaped = true;
+    },
     renderer: {
       heading({ tokens, depth }) {
         const text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
@@ -52,6 +79,24 @@ function uniqueSlug(seen: Map<string, number>, base: string): string {
   return slug;
 }
 
+function isCode(token: Token): token is Tokens.Code {
+  return token.type === "code";
+}
+
+function paint(code: string, spans: readonly Span[]): string {
+  let html = "";
+  let cursor = 0;
+  for (const { type, start, end } of spans) {
+    if (start > cursor) html += escapeHtml(code.slice(cursor, start));
+    const from = Math.max(start, cursor);
+    if (end <= from) continue;
+    const text = escapeHtml(code.slice(from, end));
+    html += type === "plain" ? text : `<span class="t-${type}">${text}</span>`;
+    cursor = end;
+  }
+  return html + escapeHtml(code.slice(cursor));
+}
+
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
 
 function unescapeHtml(text: string): string {
@@ -62,7 +107,7 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function stylesheet({ bg, fg, muted, accent, hairline, field }: PageColors): string {
+function stylesheet({ bg, fg, muted, accent, hairline, field, green, yellow, magenta, cyan }: PageColors): string {
   return `
   html, body { margin: 0; background: ${bg}; color: ${fg}; }
   body { font: 15px/1.6 ${BODY_FONT}; padding: 28px 36px 64px; max-width: 860px; }
@@ -86,5 +131,8 @@ function stylesheet({ bg, fg, muted, accent, hairline, field }: PageColors): str
   th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
+  .t-comment { color: ${muted}; font-style: italic; } .t-string { color: ${green}; }
+  .t-number, .t-constant { color: ${yellow}; } .t-keyword { color: ${magenta}; }
+  .t-type { color: ${cyan}; } .t-function { color: ${accent}; }
 `;
 }

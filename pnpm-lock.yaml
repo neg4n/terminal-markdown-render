@@ -11,6 +11,9 @@ importers:
       '@zenbu-labs/pixel':
         specifier: ^0.4.1
         version: 0.4.1(react@18.3.1)
+      gpu-lexer:
+        specifier: ^0.0.7
+        version: 0.0.7
       marked:
         specifier: ^18.4.1
         version: 18.4.1
@@ -176,6 +179,9 @@ packages:
     peerDependencies:
       react: ^18.3.1
 
+  gpu-lexer@0.0.7:
+    resolution: {integrity: sha512-S6ATGw9S6IKO8VEAfe7/VoF1PjOwzFMc5TamGNc2m2IPw3NRwj2fk+4RHi4yaEIH751awD+N4GaF/nBO0LN4tA==}
+
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
@@ -296,6 +302,8 @@ snapshots:
       '@zenbu-labs/pixel-native-darwin-x64': 0.4.1
       '@zenbu-labs/pixel-native-linux-arm64': 0.4.1
       '@zenbu-labs/pixel-native-linux-x64': 0.4.1
+
+  gpu-lexer@0.0.7: {}
 
   js-tokens@4.0.0: {}
 
