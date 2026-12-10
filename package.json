@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepare": "tsc -p tsconfig.json"
+    "prepare": "tsc -p tsconfig.json",
+    "changeset": "changeset"
   },
   "dependencies": {
     "@zenbu-labs/pixel": "^0.4.1",
@@ -21,8 +22,17 @@
     "react": "^18.3.1"
   },
   "devDependencies": {
+    "@changesets/cli": "3.1.0",
     "@types/node": "^22.20.7",
     "typescript": "^7.0.2"
   },
-  "packageManager": "pnpm@11.28.13"
+  "packageManager": "pnpm@11.28.13",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neg4n/terminal-markdown-render.git"
+  },
+  "homepage": "https://github.com/neg4n/terminal-markdown-render#readme",
+  "bugs": {
+    "url": "https://github.com/neg4n/terminal-markdown-render/issues"
+  }
 }

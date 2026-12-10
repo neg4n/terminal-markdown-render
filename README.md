@@ -1,7 +1,7 @@
 # terminal-markdown-render
 
 > [!CAUTION]
-> this library is experimental
+> Experimental stage of the development. Expect breaking releases during project's movement towards stable state (soon). 
 
 Previews a Markdown file as rendered HTML inside a terminal pane. The preview reloads when the file changes, uses the terminal's colors and highlights code blocks.
 
@@ -17,11 +17,19 @@ Previews a Markdown file as rendered HTML inside a terminal pane. The preview re
 
 ## Install
 
+Try it without installing:
+
+```sh
+npx terminal-markdown-render README.md
+```
+
+Or install it globally:
+
 ```sh
 npm install -g terminal-markdown-render
 ```
 
-The install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. pnpm blocks dependency install scripts by default, so with pnpm run `pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render`.
+Either way, the first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. pnpm blocks dependency install scripts by default, so with pnpm run `pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render`.
 
 The preview needs a terminal with the Kitty graphics protocol, such as Rex, Kitty or Ghostty.
 

@@ -1,0 +1,48 @@
+name: "CI"
+
+# Type check and build on every pull request and on main. release.yml starts
+# this workflow on the Version Packages PR, so the file name must stay ci.yml.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node-version: [22, 24]
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm with version specified in 'packageManager'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Install Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # The pixel install script fetches Electron's type definitions, which the
+      # type check needs. PIXEL_SKIP_DOWNLOAD skips the Electron runtime itself.
+      - name: Install dependencies
+        env:
+          PIXEL_SKIP_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      - name: Run type check
+        run: pnpm typecheck
+
+      - name: Build package
+        run: pnpm build
