@@ -1,6 +1,6 @@
 {
   "name": "terminal-markdown-render",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live Markdown preview rendered as HTML inside a terminal pane",
   "license": "MIT",
   "bin": {
