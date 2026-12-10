@@ -3,17 +3,67 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
-import type { Rgba, TerminalColors, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
+import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { createHighlighter } from "./highlight";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
+import { startSync } from "./sync";
 
 const SCHEME = "md";
 const POLL_MS = 100;
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
+const SYNC_EVERY_MS = 50;
+const SYNC_SETTLE_MS = 150;
+
+// [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block. The last
+// marker has no element after it and stands for the document end. TOP_LINE and scrollToLine both read this, so
+// one stays the exact inverse of the other.
+const MARKS = `(() => {
+  const marks = [];
+  for (const node of document.body.childNodes) {
+    const match = node.nodeType === Node.COMMENT_NODE ? /^line:(\\d+)$/.exec(node.data) : null;
+    if (!match) continue;
+    const next = node.nextElementSibling;
+    const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
+    marks.push([Number(match[1]), top]);
+  }
+  return marks;
+})()`;
+
+// The source line at the top of the viewport. Inside a block it interpolates by how far the block has scrolled
+// past the top.
+const TOP_LINE = `(() => {
+  if (scrollY === 0) return 1;
+  const marks = ${MARKS};
+  const at = marks.findLastIndex(([, top]) => top <= 0);
+  if (at < 0) return 1;
+  const [line, top] = marks[at];
+  const next = marks[at + 1];
+  if (!next) return line;
+  return Math.floor(line + ((next[0] - line) * -top) / (next[1] - top));
+})()`;
+
+// Scrolls so line is at the top, as TOP_LINE reads it, and returns what TOP_LINE then reads: the page stops at
+// its bottom, so that can be an earlier line. Rounds up so the line's first pixel is at or just above the top.
+function scrollToLine(line: number): string {
+  return `(() => {
+  const marks = ${MARKS};
+  const at = marks.findLastIndex(([mark]) => mark <= ${line});
+  let y = 0;
+  if (${line} > 1 && at >= 0) {
+    const [mark, top] = marks[at];
+    const next = marks[at + 1];
+    const within = next ? ((${line} - mark) * (next[1] - top)) / (next[0] - mark) : 0;
+    y = Math.ceil(scrollY + top + within);
+  }
+  scrollTo({ top: y, behavior: "instant" });
+  return ${TOP_LINE};
+})()`;
+}
 
 const CSP = [
   "default-src 'none'",
@@ -32,7 +82,18 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 const render = createRenderer(createHighlighter());
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
+// watched as a realpath, the name editors know the file by
+let shownFile: string | null = null;
 let lastInput = 0;
+let syncedTo = "";
+// The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
+let clientLine: number | null = null;
+// Where the user had scrolled the preview before a reload, which would otherwise start at the top.
+let restoreLine: number | null = null;
+let pendingLine: number | null = null;
+let applying = false;
+let syncSoon: NodeJS.Timeout | undefined;
+let syncSettled: NodeJS.Timeout | undefined;
 
 const root = createRoot({
   onKey(event) {
@@ -44,7 +105,16 @@ const root = createRoot({
     }
   },
   onColors() {
-    page?.reload();
+    void reload();
+  },
+});
+
+const sync = startSync({
+  onConnect(reply) {
+    if (shownFile) reply({ file: shownFile });
+  },
+  onPosition({ file: target, line }) {
+    if (target === shownFile) followClient(line);
   },
 });
 
@@ -57,9 +127,16 @@ page.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
 });
 page.webContents.on("input-event", (_event, input) => {
-  if (input.type === "mouseUp" || input.type === "keyDown") lastInput = Date.now();
+  if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
+  if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
-page.onChange(follow);
+page.webContents.on("did-finish-load", () => {
+  if (page) follow(page.webContents.getURL());
+  const line = clientLine ?? restoreLine;
+  restoreLine = null;
+  if (line !== null) scrollPreview(line);
+});
+page.onChange((state) => follow(state.url));
 
 // Whether the pane may show url. A link the user just clicked goes to the browser or the file manager instead;
 // a page that navigates on its own, such as a meta refresh, opens nothing.
@@ -74,17 +151,99 @@ function keepInPane(url: string): boolean {
   return false;
 }
 
-function follow(state: WebViewState): void {
-  const shown = localMarkdown(state.url);
+// Syncs at most every SYNC_EVERY_MS while input keeps coming, and again SYNC_SETTLE_MS after it stops, until
+// the position stops changing, so editors get where smooth scrolling comes to rest. Only input in the pane
+// syncs, so a scroll an editor asked for never goes back to the editors.
+function scheduleSync(): void {
+  syncSoon ??= setTimeout(() => {
+    syncSoon = undefined;
+    void syncClients();
+  }, SYNC_EVERY_MS);
+  settleSync();
+}
+
+function settleSync(): void {
+  clearTimeout(syncSettled);
+  syncSettled = setTimeout(async () => {
+    if (await syncClients()) settleSync();
+  }, SYNC_SETTLE_MS);
+}
+
+// Sends the line at the top of the page to every editor when it changed; returns whether it sent.
+async function syncClients(): Promise<boolean> {
+  const shown = shownFile;
+  if (!shown || !sync.hasClients()) return false;
+  const line = await evaluate(TOP_LINE);
+  if (line === null) return false;
+  const target = `${line}:${shown}`;
+  if (target === syncedTo) return false;
+  syncedTo = target;
+  clientLine = null;
+  sync.send({ file: shown, line });
+  return true;
+}
+
+function followClient(line: number): void {
+  clientLine = line;
+  scrollPreview(line);
+}
+
+function scrollPreview(line: number): void {
+  pendingLine = line;
+  void applyPending();
+}
+
+// One scroll at a time; lines that arrive meanwhile collapse into the newest.
+async function applyPending(): Promise<void> {
+  if (applying) return;
+  applying = true;
+  while (pendingLine !== null && shownFile) {
+    const shown = shownFile;
+    const line = pendingLine;
+    pendingLine = null;
+    const top = await evaluate(scrollToLine(line));
+    if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
+  }
+  applying = false;
+}
+
+async function evaluate(expression: string): Promise<number | null> {
+  if (!page) return null;
+  const value: unknown = await page.webContents.executeJavaScript(expression).catch(() => null);
+  return typeof value === "number" ? value : null;
+}
+
+function follow(url: string): void {
+  const shown = localMarkdown(url);
   if (!shown || shown === watched) return;
   if (watched) fs.unwatchFile(watched, onFileChange);
   watched = shown;
+  shownFile = realpath(shown);
+  // A document opens at its top, so a click or key press that scrolls nothing sends nothing.
+  syncedTo = `1:${shownFile}`;
+  clientLine = null;
+  restoreLine = null;
+  pendingLine = null;
   fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
+  sync.send({ file: shownFile });
+}
+
+function realpath(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
+  }
 }
 
 function onFileChange(current: fs.Stats, previous: fs.Stats): void {
-  if (current.mtimeMs !== previous.mtimeMs) page?.reload();
+  if (current.mtimeMs !== previous.mtimeMs) void reload();
+}
+
+async function reload(): Promise<void> {
+  restoreLine = clientLine === null ? await evaluate(TOP_LINE) : null;
+  page?.reload();
 }
 
 async function serve(target: string): Promise<Response> {
