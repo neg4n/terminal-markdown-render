@@ -2,4 +2,4 @@
 'terminal-markdown-render': minor
 ---
 
-Scrolling the preview scrolls every Neovim window that shows the same file.
+Two-way scroll sync with Neovim through the Neovim plugin bundled in the repository.
