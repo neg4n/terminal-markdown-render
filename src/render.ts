@@ -49,6 +49,11 @@ function markdownFor(highlight: Highlight): Marked {
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   return new Marked(markedGitHubAlerts(alertOptions), {
     gfm: true,
+    hooks: {
+      processAllTokens(tokens) {
+        return markLines(tokens);
+      },
+    },
     async walkTokens(token: Token) {
       if (!isCode(token)) return;
       const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
@@ -66,6 +71,27 @@ function markdownFor(highlight: Highlight): Marked {
       },
     },
   });
+}
+
+// Puts <!--line:N--> before each top-level block, N being its 1-based source line, and one after the last block
+// at the line count + 1. Comments are not elements, so the CSS and the visible page stay the same.
+function markLines<T extends Token[]>(tokens: T): T {
+  const marked: Token[] = [];
+  let line = 1;
+  for (const token of tokens) {
+    if (token.type !== "space") marked.push(lineMarker(line));
+    marked.push(token);
+    line += token.raw.split("\n").length - 1;
+  }
+  const last = tokens.at(-1);
+  marked.push(lineMarker(last && !last.raw.endsWith("\n") ? line + 1 : line));
+  // Rewrites in place so the array keeps the lexer's `links` property.
+  tokens.splice(0, tokens.length, ...marked);
+  return tokens;
+}
+
+function lineMarker(line: number): Tokens.HTML {
+  return { type: "html", raw: "", text: `<!--line:${line}-->`, block: true, pre: false };
 }
 
 function slugify(text: string): string {

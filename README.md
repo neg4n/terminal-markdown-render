@@ -12,6 +12,7 @@ Previews a Markdown file as rendered HTML inside a terminal pane. The preview re
 - **Every language highlighted.** One tiny GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by vercel-labs, no grammars.
 - **GitHub alerts.** `> [!NOTE]` and friends render as real callouts.
 - **Always up to date.** Save the file, see the change.
+- **Neovim follows along.** Scroll the preview and Neovim scrolls with it.
 - **Built on the Kitty graphics protocol.** No terminal plugins needed.
 - **Made for Rex.** Also at home in Ghostty, kitty and WezTerm.
 
@@ -58,7 +59,7 @@ Relative links to other `.md` files open in the preview, and relative images loa
 
 ## How it works
 
-[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids and renders `> [!NOTE]`-style blockquotes as alerts. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
+[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids and renders `> [!NOTE]`-style blockquotes as alerts. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Each top-level block carries an HTML comment with its source line, so when you scroll the preview it works out the line at the top and sends it over the RPC socket of every running Neovim. Only windows showing the same file scroll, and Neovim needs no configuration. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
 
 ## Embedded code
 

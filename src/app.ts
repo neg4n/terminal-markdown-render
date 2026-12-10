@@ -7,6 +7,7 @@ import type { Rgba, TerminalColors, WebViewHandle, WebViewState } from "@zenbu-l
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { createHighlighter } from "./highlight";
+import { scrollNvim } from "./nvim";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
 
@@ -14,6 +15,30 @@ const SCHEME = "md";
 const POLL_MS = 100;
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
+const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
+const SYNC_EVERY_MS = 50;
+const SYNC_SETTLE_MS = 150;
+
+// The source line at the top of the viewport, read from the <!--line:N--> markers render.ts puts before each
+// block. Inside a block it interpolates by how far the block has scrolled past the top. The last marker has no
+// element after it and stands for the document end.
+const TOP_LINE = `(() => {
+  if (scrollY === 0) return 1;
+  const marks = [];
+  for (const node of document.body.childNodes) {
+    const match = node.nodeType === Node.COMMENT_NODE ? /^line:(\\d+)$/.exec(node.data) : null;
+    if (!match) continue;
+    const next = node.nextElementSibling;
+    const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
+    marks.push([Number(match[1]), top]);
+  }
+  const at = marks.findLastIndex(([, top]) => top <= 0);
+  if (at < 0) return 1;
+  const [line, top] = marks[at];
+  const next = marks[at + 1];
+  if (!next) return line;
+  return Math.floor(line + ((next[0] - line) * -top) / (next[1] - top));
+})()`;
 
 const CSP = [
   "default-src 'none'",
@@ -33,6 +58,9 @@ const render = createRenderer(createHighlighter());
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 let lastInput = 0;
+let syncedTo = "";
+let syncSoon: NodeJS.Timeout | undefined;
+let syncSettled: NodeJS.Timeout | undefined;
 
 const root = createRoot({
   onKey(event) {
@@ -57,7 +85,8 @@ page.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
 });
 page.webContents.on("input-event", (_event, input) => {
-  if (input.type === "mouseUp" || input.type === "keyDown") lastInput = Date.now();
+  if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
+  if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
 page.onChange(follow);
 
@@ -74,11 +103,35 @@ function keepInPane(url: string): boolean {
   return false;
 }
 
+// Syncs at most every SYNC_EVERY_MS while input keeps coming, and once more after it stops so Neovim gets
+// where smooth scrolling comes to rest.
+function scheduleSync(): void {
+  syncSoon ??= setTimeout(() => {
+    syncSoon = undefined;
+    void syncNvim();
+  }, SYNC_EVERY_MS);
+  clearTimeout(syncSettled);
+  syncSettled = setTimeout(() => void syncNvim(), SYNC_SETTLE_MS);
+}
+
+async function syncNvim(): Promise<void> {
+  const shown = watched;
+  if (!shown || !page) return;
+  const line: unknown = await page.webContents.executeJavaScript(TOP_LINE).catch(() => null);
+  if (typeof line !== "number") return;
+  const target = `${line}:${shown}`;
+  if (target === syncedTo) return;
+  syncedTo = target;
+  scrollNvim(shown, line);
+}
+
 function follow(state: WebViewState): void {
   const shown = localMarkdown(state.url);
   if (!shown || shown === watched) return;
   if (watched) fs.unwatchFile(watched, onFileChange);
   watched = shown;
+  // A document opens at its top, so a click or key press that scrolls nothing sends nothing.
+  syncedTo = `1:${shown}`;
   fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
 }
