@@ -50,10 +50,10 @@ Relative links to other `.md` files open in the preview, and relative images loa
 
 ## How it works
 
-[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids, and an embedded copy of [marked-github-markdown-alerts](https://github.com/neg4n/marked-github-markdown-alerts) turns `> [!NOTE]`-style blockquotes into alerts. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
+[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids and renders `> [!NOTE]`-style blockquotes as alerts. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. A polling file watcher reloads the page on every save. Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window before the page is served. Without WebGPU the code shows uncolored. `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, Kitty, Ghostty, WezTerm, iTerm2 and others.
 
 ## Embedded code
 
-The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT). `src/marked-github-markdown-alerts.ts` is [marked-github-markdown-alerts](https://github.com/neg4n/marked-github-markdown-alerts) 1.0.0 (MIT), embedded until the package is on npm.
+The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT).
 
 Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.
