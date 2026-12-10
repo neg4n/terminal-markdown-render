@@ -17,9 +17,6 @@ importers:
       marked:
         specifier: ^18.4.1
         version: 18.4.1
-      marked-github-markdown-alerts:
-        specifier: link:../marked-github-markdown-alerts
-        version: link:../marked-github-markdown-alerts
       react:
         specifier: ^18.3.1
         version: 18.3.1

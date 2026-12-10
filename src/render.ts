@@ -1,10 +1,10 @@
 import { Marked } from "marked";
 import type { Token, Tokens } from "marked";
-import { markedGitHubAlerts } from "marked-github-markdown-alerts";
 
 import { alertOptions } from "./alerts";
 import { flru } from "./flru";
 import type { Flru } from "./flru";
+import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 
 export interface PageColors {
   bg: string;
