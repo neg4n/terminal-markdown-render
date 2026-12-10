@@ -8,13 +8,15 @@ Previews a Markdown file as rendered HTML inside a terminal pane. The preview re
 ## Features
 
 - **Real Chromium rendering.** Actual HTML and CSS, drawn in your terminal as pixels.
-- **Links that behave.** Markdown opens in the preview, the web opens in your browser.
-- **Every language highlighted.** One tiny GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by vercel-labs, no grammars.
-- **GitHub alerts.** `> [!NOTE]` and friends render as real callouts.
-- **Always up to date.** Save the file, see the change.
-- **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview at the same line, both ways.
+- **No heavy machinery.** Just simple CLI.
+- **Clickable links.** A link to another `.md` file opens in the preview, a web link opens in your default browser, and a link to any other local file shows it in your file manager.
+- **Every language highlighted.** One tiny GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], no grammars.
+- **GitHub alerts.** `> [!NOTE]` and others render as real UI callouts.
+- **Always up to date.** Save the file, see the change instantly.
+- **Integrations**
+    - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview at the same line, both ways.
+    - **Made with [Rex][rex] in mind.** .. also works in Ghostty, kitty and WezTerm!
 - **Built on the Kitty graphics protocol.** No terminal plugins needed.
-- **Made for Rex.** Also at home in Ghostty, kitty and WezTerm.
 
 ## Install
 
@@ -90,3 +92,6 @@ Pass options with `require("terminal-markdown-render").setup({ split = "down" })
 The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT).
 
 Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.
+
+[Rex]: https://superlogical.com/rex
+[vercel-labs]: https://vercel.com/labs
