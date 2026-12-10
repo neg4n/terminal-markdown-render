@@ -6,7 +6,6 @@ import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
-import { flru } from "./flru";
 import { createHighlighter } from "./highlight";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
@@ -31,7 +30,6 @@ const file = process.argv[2];
 if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 
 const render = createRenderer(createHighlighter());
-const documents = flru<string>(16);
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 let lastInput = 0;
@@ -90,21 +88,15 @@ function onFileChange(current: fs.Stats, previous: fs.Stats): void {
 }
 
 async function serve(target: string): Promise<Response> {
-  const stat = fs.statSync(target, { throwIfNoEntry: false });
-  if (!stat) {
+  if (!fs.existsSync(target)) {
     return new Response(`Not found: ${target}`, {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
   }
   if (!isMarkdown(target)) return net.fetch(pathToFileURL(target).toString());
-  const colors = pageColors(root.info.colors);
-  const key = [target, stat.mtimeMs, stat.size, ...Object.values(colors)].join("\n");
-  let html = documents.get(key);
-  if (html === undefined) {
-    html = await render(await fs.promises.readFile(target, "utf8"), path.basename(target), colors);
-    documents.set(key, html);
-  }
+  const source = await fs.promises.readFile(target, "utf8");
+  const html = await render(source, path.basename(target), pageColors(root.info.colors));
   return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
   });

@@ -2,8 +2,6 @@ import { Marked } from "marked";
 import type { Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
-import { flru } from "./flru";
-import type { Flru } from "./flru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 
 export interface PageColors {
@@ -36,7 +34,7 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer(highlight: Highlight): Render {
-  const markdown = markdownFor(highlight, flru<string>(256));
+  const markdown = markdownFor(highlight);
   return async (source, title, colors) => {
     const body = await markdown.parse(source, { async: true });
     return `<!doctype html>
@@ -46,7 +44,7 @@ export function createRenderer(highlight: Highlight): Render {
   };
 }
 
-function markdownFor(highlight: Highlight, painted: Flru<string>): Marked {
+function markdownFor(highlight: Highlight): Marked {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   return new Marked(markedGitHubAlerts(alertOptions), {
@@ -55,12 +53,7 @@ function markdownFor(highlight: Highlight, painted: Flru<string>): Marked {
       if (!isCode(token)) return;
       const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
       if (!language || PLAIN_LANGUAGES.has(language)) return;
-      let html = painted.get(token.text);
-      if (html === undefined) {
-        html = paint(token.text, await highlight(token.text));
-        painted.set(token.text, html);
-      }
-      token.text = html;
+      token.text = paint(token.text, await highlight(token.text));
       token.escaped = true;
     },
     renderer: {
