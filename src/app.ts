@@ -47,12 +47,13 @@ const TOP_LINE_MS = 500;
 const SETTLE_STEP_MS = 5;
 const EMPTY_MS = 40;
 const SETTLE_MS = 150;
-// How long a render waits for code highlighting it has to ask for. The page shows without what is not back by then,
-// and an update colours it once it is.
+// How long a render of a page that can be patched waits for code highlighting it has to ask for. The page shows
+// without what is not back by then, and an update colours it once it is. A page that cannot be patched waits for all
+// of it.
 const HIGHLIGHT_WAIT_MS = 30;
-// How long the first page of a document waits for diagrams it has to draw. Those not drawn by then show as code, and
-// an update draws them in once they are. An update after a save waits for its diagrams, so an edited diagram goes
-// from one drawing to the next.
+// How long the first page of a document that can be patched waits for diagrams it has to draw. Those not drawn by
+// then show as code, and an update draws them in once they are. An update after a save waits for its diagrams, so an
+// edited diagram goes from one drawing to the next.
 const DIAGRAM_WAIT_MS = 30;
 
 const CSP = [
@@ -147,10 +148,6 @@ let checkAgain = false;
 // A watcher for each directory that holds watched or shownFile.
 const directories = new Map<string, fs.FSWatcher>();
 let lastInput = 0;
-// Whether the reader did anything in the pane, and how many pages finished loading: the page the app starts with
-// may reload once to colour its code; see colour.
-let readerActed = false;
-let loadsFinished = 0;
 let syncedTo = "";
 // The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
 let clientLine: number | null = null;
@@ -209,12 +206,10 @@ page.webContents.on("will-navigate", (event) => {
   }
 });
 page.webContents.on("input-event", (_event, input) => {
-  readerActed = true;
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
   if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
 page.webContents.on("did-finish-load", () => {
-  loadsFinished += 1;
   reloadedAfterSave = null;
   // The page evaluates scripts in the order they are sent, so this runs before any call below.
   void callPage(INSTALL);
@@ -595,22 +590,13 @@ async function update(afterSave: boolean): Promise<void> {
 // Sets the page on screen. The highlighting and drawing its render stopped waiting for go on and fill the caches.
 // Once any of them put something there while the page is still on screen, an update renders the page again from the
 // caches and patches it. That render waits for the rest as briefly as the first page did, so what comes in together
-// shows in one patch, and what comes later brings an update of its own. A page that cannot be patched is left as it is until its next save, except the page the app starts
-// with, which reloads once all of them settled if the reader has done nothing in the pane yet and no update is
-// running. Otherwise the next save finds the caches filled.
+// shows in one patch, and what comes later brings an update of its own. Only a page that can be patched has any.
 function onScreen(shown: Shown, { highlighting, diagrams }: Rendered): void {
   screen = shown;
   const later = [highlighting, diagrams].filter((pending) => pending !== null);
   if (later.length === 0) return;
-  if (shown.parts.patchable) {
-    void firstCached(later).then((cached) => {
-      if (cached && screen === shown) requestUpdate(false);
-    });
-    return;
-  }
-  void Promise.allSettled(later).then((results) => {
-    const cached = results.some((result) => result.status === "fulfilled" && result.value);
-    if (cached && screen === shown && loadsFinished === 1 && !readerActed && !updating) void reload();
+  void firstCached(later).then((cached) => {
+    if (cached && screen === shown) requestUpdate(false);
   });
 }
 
@@ -702,7 +688,8 @@ async function readPage(target: string, waitsForDiagrams: boolean): Promise<Read
 // The render in flight for the file when it renders the same source in the same colours, such as for an image
 // request for the document the page shows, and waits for diagrams if this one has to. Otherwise a new render. A render
 // of other content stops the one in flight, whose content is out of date; one of the same content answers its own
-// request still.
+// request still. A page that cannot be patched would show what its render stopped waiting for only after a reload, so
+// it is rendered again, waiting for all of it, from what the first render put in the caches.
 function renderingOf(target: string, source: string, colors: PageColors, waitsForDiagrams: boolean): Rendering {
   const colorsKey = JSON.stringify(colors);
   const current = rendering.get(target);
@@ -718,9 +705,13 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     colorsKey,
     waitsForDiagrams,
     controller,
-    page: render(source, path.basename(target), colors, controller.signal, waits).then(
-      ({ highlighting, diagrams, ...parts }) => ({ parts, highlighting, diagrams }),
-    ),
+    page: (async () => {
+      const title = path.basename(target);
+      const first = await render(source, title, colors, controller.signal, waits);
+      const done = first.patchable || (first.highlighting === null && first.diagrams === null);
+      const { highlighting, diagrams, ...parts } = done ? first : await render(source, title, colors, controller.signal);
+      return { parts, highlighting, diagrams };
+    })(),
   };
   rendering.set(target, job);
   const forget = (): void => {

@@ -16,17 +16,15 @@ const page = () => app.dom.window.document;
 const code = () => page().querySelector("main code.language-js").innerHTML;
 const diagramShown = () => page().querySelector("main div.mermaid img") !== null;
 
-test("the page the app starts with reloads once for its code and diagram when it cannot be patched", async () => {
-  await app.show();
-  assert.equal(code(), "first\n");
-  assert.equal(diagramShown(), false);
-  assert.equal(releases.length, 2, "the highlighting and the drawing are both asked for");
+test("the page the app starts with waits for its code and diagram when it cannot be patched", async () => {
+  const shown = app.show();
+  assert.ok(await until(() => releases.length === 2), "the highlighting and the drawing are both asked for");
+  for (const listener of pane.listeners.get("input-event") ?? []) listener({}, { type: "mouseMove" });
   hidden.gate = null;
   for (const release of releases) release();
-  assert.ok(await until(() => pane.reloads === 1), "the start-up page reloads");
-  await app.show();
+  await shown;
   assert.equal(code(), '<span class="t-keyword">f</span>irst\n');
   assert.equal(diagramShown(), true);
   await wait(100);
-  assert.deepEqual(app.counts(), { reloads: 1, patches: 0 });
+  assert.deepEqual(app.counts(), { reloads: 0, patches: 0 });
 });

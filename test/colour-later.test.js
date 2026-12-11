@@ -77,19 +77,6 @@ test("highlighting that gives no spans leads to no update", async () => {
   }
 });
 
-test("a page that cannot be patched stays plain when its highlighting comes late, rather than reload", async () => {
-  // Its raw HTML is not simply balanced, so the page cannot be patched.
-  fs.writeFileSync(file, `<div>\n\n*a*</b>\n\n${withCode("held")}`);
-  const releases = holdCalls();
-  const before = app.counts();
-  await app.show();
-  assert.equal(code(), "held\n");
-  hidden.gate = null;
-  await answerAll(releases);
-  await wait(100);
-  assert.deepEqual(app.counts(), before);
-});
-
 // Last: a highlighter that fails twice in a row is turned off until the app restarts.
 test("highlighting that fails leads to no update", async () => {
   hidden.lex = async () => {
