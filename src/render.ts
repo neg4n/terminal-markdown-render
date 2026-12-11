@@ -2,6 +2,7 @@ import { Marked, Renderer } from "marked";
 import type { Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
+import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
@@ -36,9 +37,10 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer(highlight: Highlight): Render {
-  const markdown = markdownFor();
+  let markdown: Promise<Marked> | undefined;
   return async (source, title, colors) => {
-    const body = await toHtml(markdown, highlight, source);
+    markdown ??= loadShortcodes().then(markdownFor);
+    const body = await toHtml(await markdown, highlight, source);
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${stylesheet(colors)}</style></head>
@@ -80,10 +82,12 @@ async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise
   token.escaped = true;
 }
 
-function markdownFor(): Marked {
+function markdownFor(shortcodes: Shortcodes): Marked {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
-  return new Marked(markedGitHubAlerts(alertOptions), {
+  // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
+  let slugging = false;
+  return new Marked(markedGitHubAlerts(alertOptions), emojiExtension(shortcodes, () => slugging), {
     gfm: true,
     renderer: {
       html({ text }) {
@@ -101,7 +105,13 @@ function markdownFor(): Marked {
       heading({ tokens, depth }) {
         const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
         slugsByParser.set(this.parser, slugs);
-        const text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
+        slugging = true;
+        let text: string;
+        try {
+          text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
+        } finally {
+          slugging = false;
+        }
         const id = uniqueSlug(slugs, slugify(text));
         // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
         const attribute = id === "" ? "" : ` id="${id}"`;

@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@zenbu-labs/pixel": "^0.4.1",
+    "gemoji": "^8.1.0",
     "gpu-lexer": "^0.0.7",
     "marked": "^18.4.1",
     "react": "^18.3.1"
