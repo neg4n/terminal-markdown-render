@@ -123,3 +123,11 @@ test("retryOnce passes on a second failure, and does not retry a success", async
   assert.equal(await retryOnce(working.attempt, working.discard), "spans");
   assert.deepEqual(working.events, ["attempt 1"]);
 });
+
+test("splitByLength keeps the order and keeps each run within the length, an over-long item alone", () => {
+  const { splitByLength } = require("../dist/queue.js");
+  const length = (item) => item.length;
+  assert.deepEqual(splitByLength([], length, 5), []);
+  assert.deepEqual(splitByLength(["aa", "bb", "c", "dddd", "eeeeeee", "f"], length, 5), [["aa", "bb", "c"], ["dddd"], ["eeeeeee"], ["f"]]);
+  assert.deepEqual(splitByLength(["aaaaa", "b"], length, 5), [["aaaaa"], ["b"]]);
+});

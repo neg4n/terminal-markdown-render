@@ -39,7 +39,7 @@ test("a drawing that is not an SVG document leaves a plain code block", async ()
   }
 });
 
-test("diagrams and code blocks are worked through one at a time in document order", async () => {
+test("the code blocks go to the highlighter in one call, then the diagrams one at a time in document order", async () => {
   const order = [];
   let running = 0;
   const track = (name) => async () => {
@@ -48,11 +48,11 @@ test("diagrams and code blocks are worked through one at a time in document orde
     await new Promise((resolve) => setTimeout(resolve, 1));
     running -= 1;
   };
-  const highlight = async (code) => (await track(code)(), []);
+  const highlight = async (codes) => (await track(codes.join(","))(), codes.map(() => []));
   const diagram = async (code) => (await track(code)(), "<svg/>");
   const source = "```js\none\n```\n\n```mermaid\ntwo\n```\n\n> ```js\n> three\n> ```\n\n- ```mermaid\n  four\n  ```\n";
   await render(source, { highlight, diagram });
-  assert.deepEqual(order, ["one", "two", "three", "four"].map((name) => ({ name, running: 1 })));
+  assert.deepEqual(order, ["one,three", "two", "four"].map((name) => ({ name, running: 1 })));
 });
 
 test("a diagram that cannot be drawn, or no diagram function, leaves a plain code block", async () => {

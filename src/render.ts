@@ -39,7 +39,8 @@ export interface Span {
   end: number;
 }
 
-export type Highlight = (code: string) => Promise<readonly Span[]>;
+// One span list per code, in order.
+export type Highlight = (codes: readonly string[]) => Promise<readonly (readonly Span[])[]>;
 
 export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
 
@@ -100,19 +101,19 @@ async function toHtml(
   if (section) tokens.splice(tokens.length - 1, 0, section);
   const extensionWalk = markdown.defaults.walkTokens;
   const blocks: Tokens.Code[] = [];
+  const diagrams: Tokens.Code[] = [];
   let math = false;
   markdown.walkTokens(tokens, (token) => {
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
     else if (isCode(token) && languageOf(token) === MATH_LANGUAGE) math = true;
+    else if (isCode(token) && languageOf(token) === MERMAID_LANGUAGE) diagrams.push(token);
     else if (isCode(token)) blocks.push(token);
   });
-  // One at a time, in document order: the highlighter and the diagram window each do one thing at a time.
-  for (const block of blocks) {
-    if (languageOf(block) === MERMAID_LANGUAGE) await drawDiagram(block, draw);
-    else await highlightBlock(block, highlight, painted);
-  }
+  await highlightBlocks(blocks, highlight, painted);
+  // One at a time, in document order: the diagram window does one thing at a time.
+  for (const block of diagrams) await drawDiagram(block, draw);
   return { ...parse(tokens), math };
 }
 
@@ -143,30 +144,44 @@ function languageOf(token: Tokens.Code): string | undefined {
   return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
 }
 
-async function highlightBlock(token: Tokens.Code, highlight: Highlight, painted: Lru<string, string>): Promise<void> {
-  const language = languageOf(token);
-  if (!language || PLAIN_LANGUAGES.has(language)) return;
-  if (DIFF_LANGUAGES.has(language)) {
-    token.text = paintDiff(token.text);
-    token.escaped = true;
-    return;
+// Paints diff blocks and blocks highlighted before, and sends the code of the others to the highlighter in one call.
+async function highlightBlocks(tokens: Tokens.Code[], highlight: Highlight, painted: Lru<string, string>): Promise<void> {
+  const missed: Tokens.Code[] = [];
+  for (const token of tokens) {
+    const language = languageOf(token);
+    if (!language || PLAIN_LANGUAGES.has(language)) continue;
+    if (DIFF_LANGUAGES.has(language)) setPainted(token, paintDiff(token.text));
+    else {
+      const cached = painted.get(token.text);
+      if (cached === undefined) missed.push(token);
+      else setPainted(token, cached);
+    }
   }
-  const cached = painted.get(token.text);
-  if (cached !== undefined) {
-    token.text = cached;
-    token.escaped = true;
-    return;
-  }
-  let spans: readonly Span[];
+  if (missed.length === 0) return;
+  const codes = [...new Set(missed.map(({ text }) => text))];
+  let results: readonly (readonly Span[])[];
   try {
-    spans = await highlight(token.text);
+    results = await highlight(codes);
   } catch {
-    // The block stays plain code, so one failing block does not fail the page.
+    // The blocks stay plain code, so a failing highlighter does not fail the page.
     return;
   }
-  const html = paint(token.text, spans);
-  // No spans is also what a failed or timed-out call gives, so such a block is sent again next time.
-  if (spans.length > 0) painted.set(token.text, html);
+  const html = new Map<string, string>();
+  codes.forEach((code, index) => {
+    const spans = results[index];
+    if (spans === undefined) return;
+    const painting = paint(code, spans);
+    html.set(code, painting);
+    // No spans is also what a failed or timed-out call gives, so such a block is sent again next time.
+    if (spans.length > 0) painted.set(code, painting);
+  });
+  for (const token of missed) {
+    const painting = html.get(token.text);
+    if (painting !== undefined) setPainted(token, painting);
+  }
+}
+
+function setPainted(token: Tokens.Code, html: string): void {
   token.text = html;
   token.escaped = true;
 }

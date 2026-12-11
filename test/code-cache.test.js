@@ -26,18 +26,20 @@ test("only a changed block is sent again, and the same code in another language 
   assert.match(page, /<code class="language-ts"><span class="t-keyword">const<\/span> a = 1;/);
 });
 
-test("a block that got no spans or whose highlighting failed is sent again on the next render", async () => {
-  const calls = [];
-  async function highlight(code) {
-    calls.push(code);
-    if (code === "fails") throw new Error("lexer crashed");
-    return [];
+test("a block that got no spans, or whose highlighting failed, is sent again on the next render", async () => {
+  const source = "```js\nconst a = 1;\n```\n";
+  for (const answer of [async (codes) => codes.map(() => []), async () => Promise.reject(new Error("lexer crashed"))]) {
+    const calls = [];
+    const render = createRenderer({
+      highlight: (codes) => {
+        calls.push(...codes);
+        return answer(codes);
+      },
+    });
+    await render(source, "test", colors);
+    await render(source, "test", colors);
+    assert.deepEqual(calls, ["const a = 1;", "const a = 1;"]);
   }
-  const render = createRenderer({ highlight });
-  const source = "```js\nnothing\n```\n\n```js\nfails\n```\n";
-  await render(source, "test", colors);
-  await render(source, "test", colors);
-  assert.deepEqual(calls, ["nothing", "fails", "nothing", "fails"]);
 });
 
 test("renderers do not share painted blocks", async () => {

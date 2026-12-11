@@ -18,8 +18,8 @@ function spansFor(code) {
   return spans;
 }
 
-async function highlight(code) {
-  return spansFor(code);
+async function highlight(codes) {
+  return codes.map(spansFor);
 }
 
 async function diagram(code, scheme) {

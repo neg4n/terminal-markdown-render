@@ -32,30 +32,39 @@ const nestedBlocks = [
   "```js\nsix\n```",
 ].join("\n\n");
 
-test("code blocks are highlighted one at a time in document order, nested ones included", async () => {
-  const calls = [];
-  let running = 0;
-  async function highlight(code) {
-    running += 1;
-    calls.push({ code, running });
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    running -= 1;
-    return [{ type: "keyword", start: 0, end: code.length }];
+test("the code blocks of a document, nested ones included, go to the highlighter in one call in document order", async () => {
+  const batches = [];
+  async function highlight(codes) {
+    batches.push(codes);
+    return codes.map((code) => [{ type: "keyword", start: 0, end: code.length }]);
   }
   const body = await renderBody(nestedBlocks, highlight);
-  assert.deepEqual(calls, ["one", "two", "three", "four", "five", "six"].map((code) => ({ code, running: 1 })));
+  assert.deepEqual(batches, [["one", "two", "three", "four", "five", "six"]]);
   assert.equal(body.match(/<span class="t-keyword">/g).length, 6);
   assert.match(withoutButtons(body), /<div class="markdown-alert-content"><pre><code class="language-js"><span class="t-keyword">four<\/span>/);
 });
 
-test("a block whose highlighting fails renders as plain code and the page still renders", async () => {
-  async function highlight(code) {
-    if (code.startsWith("three")) throw new Error("lexer crashed");
-    return [{ type: "keyword", start: 0, end: code.length }];
+test("when the highlighter fails, every block renders as plain code and the page still renders", async () => {
+  async function highlight() {
+    throw new Error("lexer crashed");
   }
   const body = await renderBody(nestedBlocks.replace("three", "three <&>"), highlight);
   assert.match(body, /<code class="language-js">three &lt;&amp;&gt;\n<\/code>/);
-  assert.equal(body.match(/<span class="t-keyword">/g).length, 5);
+  assert.match(body, /<code class="language-js">six\n<\/code>/);
+  assert.doesNotMatch(body, /<span class="t-/);
+});
+
+test("a block the highlighter gives no spans renders as escaped code", async () => {
+  const body = await renderBody("```js\na <&> b\n```\n\n```js\nc\n```\n", async (codes) => codes.map(() => []));
+  assert.match(body, /<code class="language-js">a &#60;&#38;&#62; b\n<\/code>/);
+  assert.match(body, /<code class="language-js">c\n<\/code>/);
+});
+
+test("the same code in two blocks is sent once and painted in both", async () => {
+  const { highlight, batches } = fakeHighlighter();
+  const body = await renderBody("```js\nsame\n```\n\n```ts\nsame\n```\n", highlight);
+  assert.deepEqual(batches, [["same"]]);
+  assert.equal(body.match(/<span class="t-keyword">same<\/span>/g).length, 2);
 });
 
 const patch = [

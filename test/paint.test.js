@@ -5,7 +5,7 @@ const { renderBody } = require("./renderer");
 
 // Renders `code` in a js fence with a highlighter that returns `spans`, and returns the HTML inside <code>.
 async function paintWith(code, spans) {
-  const body = await renderBody("```js\n" + code + "\n```\n", async () => spans);
+  const body = await renderBody("```js\n" + code + "\n```\n", async () => [spans]);
   const inner = /<code class="language-js">([\s\S]*)<\/code>/.exec(body);
   if (!inner) throw new Error(`no highlighted code block in ${body}`);
   return inner[1];

@@ -15,15 +15,20 @@ const colors = {
   scheme: "dark",
 };
 
-// Marks the first word of each code block as a keyword and records every code block it was given.
+// Marks the first word of each code block as a keyword. Records every code block it was given in `calls`, and the
+// code blocks of each call in `batches`.
 function fakeHighlighter() {
   const calls = [];
-  async function highlight(code) {
-    calls.push(code);
-    const word = /^\w+/.exec(code);
-    return word ? [{ type: "keyword", start: 0, end: word[0].length }] : [];
+  const batches = [];
+  async function highlight(codes) {
+    calls.push(...codes);
+    batches.push([...codes]);
+    return codes.map((code) => {
+      const word = /^\w+/.exec(code);
+      return word ? [{ type: "keyword", start: 0, end: word[0].length }] : [];
+    });
   }
-  return { highlight, calls };
+  return { highlight, calls, batches };
 }
 
 // Renders a document and returns the contents of <main>: the document without the page's controls.

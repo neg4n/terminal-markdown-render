@@ -33,6 +33,30 @@ export function queueCalls<Input, Output>({
   };
 }
 
+// Splits items, in order, into runs whose lengths add up to at most maxLength. An item longer than that gets a run
+// of its own.
+export function splitByLength<Item>(
+  items: readonly Item[],
+  lengthOf: (item: Item) => number,
+  maxLength: number,
+): Item[][] {
+  const runs: Item[][] = [];
+  let run: Item[] = [];
+  let length = 0;
+  for (const item of items) {
+    const itemLength = lengthOf(item);
+    if (run.length > 0 && length + itemLength > maxLength) {
+      runs.push(run);
+      run = [];
+      length = 0;
+    }
+    run.push(item);
+    length += itemLength;
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+}
+
 // Runs `attempt`, and when it rejects calls `discard`, so the worker is replaced, and tries once more. A worker can
 // fail for a passing reason, such as a lost GPU device; a second rejection reaches the caller.
 export async function retryOnce<Output>(attempt: () => Promise<Output>, discard: () => void): Promise<Output> {
