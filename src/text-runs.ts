@@ -18,7 +18,9 @@ const LOOKAHEAD = 8;
 // paragraph at every token, which made a long paragraph of short tokens take quadratic time.
 //
 // marked's text rule runs to the end of the text when nothing stops it, so it is given the text only up to the next
-// place where it or an extension could stop, and the run is cut at an extension's character. Each run is then lexed
+// place where it or an extension could stop. A run that goes past that place is cut there: at an extension's
+// character so the extension sees it, and at a line end or `@`, where the rule does not stop, so the next run starts
+// there with all the text after it in view, as marked's own run would continue. Each run is then lexed
 // from a search that ends where the run ends, and the whole paragraph is searched about once. marked keeps one
 // override of a tokenizer, so every extension that needs this goes through here.
 export function textRuns(starts: string): MarkedExtension {
@@ -30,7 +32,7 @@ export function textRuns(starts: string): MarkedExtension {
         const at = stop.exec(src)?.index;
         if (at === undefined) return Tokenizer.prototype.inlineText.call(this, src);
         const token = Tokenizer.prototype.inlineText.call(this, src.slice(0, at + LOOKAHEAD));
-        if (!token || token.raw.length <= at || !starts.includes(src.charAt(at))) return token;
+        if (!token || token.raw.length <= at) return token;
         return Tokenizer.prototype.inlineText.call(this, src.slice(0, at));
       },
     },
