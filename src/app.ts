@@ -477,8 +477,10 @@ function requestUpdate(): void {
 // Patches the blocks of the page on screen that the file's new page changes, or reloads when it cannot: the page
 // on screen has no parts, as a notice has none; the file has no page now; the new page has another shell or a
 // block that does not stand on its own; the page refuses the patch. A page that changed meanwhile is planned
-// against again.
+// against again. A symlink pointed elsewhere is followed first, as a load follows it, so that the file announced,
+// synced and watched is the one the page shows.
 async function update(): Promise<void> {
+  retarget();
   const shown = screen;
   if (!shown || !page || shown.file !== watched) return reload();
   const reading = await readPage(shown.file);
