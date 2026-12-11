@@ -30,6 +30,7 @@ export type Highlight = (code: string) => Promise<readonly Span[]>;
 export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
 
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
+const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -63,6 +64,11 @@ async function toHtml(markdown: Marked, highlight: Highlight, source: string): P
 async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise<void> {
   const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
   if (!language || PLAIN_LANGUAGES.has(language)) return;
+  if (DIFF_LANGUAGES.has(language)) {
+    token.text = paintDiff(token.text);
+    token.escaped = true;
+    return;
+  }
   let spans: readonly Span[];
   try {
     spans = await highlight(token.text);
@@ -181,6 +187,26 @@ function paint(code: string, spans: readonly Span[]): string {
 
 const SPAN_TYPE = /^[a-z]+$/;
 
+// Wraps each line of a diff in a class read from its first characters. File headers come first, so `+++` and `---`
+// are not taken for an added or removed line. Newlines stay outside the spans and context lines stay bare.
+function paintDiff(code: string): string {
+  return code
+    .split("\n")
+    .map((line) => {
+      const type = diffLineType(line);
+      return type ? `<span class="t-${type}">${escapeHtml(line)}</span>` : escapeHtml(line);
+    })
+    .join("\n");
+}
+
+function diffLineType(line: string): string | undefined {
+  if (/^(?:\+\+\+|---|diff |index )/.test(line)) return "meta";
+  if (line.startsWith("+")) return "inserted";
+  if (line.startsWith("-")) return "deleted";
+  if (line.startsWith("@@")) return "hunk";
+  return undefined;
+}
+
 // Moves an offset that falls between the two halves of a surrogate pair to the start of the pair.
 function characterStart(code: string, offset: number): number {
   const isLowSurrogate = /[\uDC00-\uDFFF]/.test(code.charAt(offset));
@@ -233,5 +259,6 @@ function stylesheet(colors: PageColors): string {
   .t-comment { color: ${muted}; font-style: italic; } .t-string { color: ${green}; }
   .t-number, .t-constant { color: ${yellow}; } .t-keyword { color: ${magenta}; }
   .t-type { color: ${cyan}; } .t-function { color: ${accent}; }
+  .t-inserted { color: ${green}; } .t-deleted { color: ${red}; } .t-hunk { color: ${cyan}; } .t-meta { color: ${muted}; }
 `;
 }
