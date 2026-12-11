@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const { joinParts } = require("../dist/page-parts.js");
-const { applyPatch, MARKS, setGeneration } = require("../dist/page-script.js");
+const { applyPatch, MARKS, scrollToLine, setGeneration, TOP_LINE } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
 const { diagram, highlight, SOURCE } = require("./mixed");
@@ -120,6 +120,39 @@ test("a patch for another generation or other markers changes nothing and return
   assert.equal(mainOf(dom).innerHTML, html);
   assert.equal(dom.window.eval(applyPatch(patch, 5, 6)), true);
   assert.equal(dom.window.eval(applyPatch(patch, 5, 7)), false);
+});
+
+const DETAILS_PAGE =
+  "<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>" +
+  "<!--line:4--><p>hidden</p></details><!--line:6--><p>after</p><!--line:9--></main></body>";
+
+test("the scroll sync's markers skip what checkVisibility says is not shown, though it has a client rect", () => {
+  const { window } = pageOf(DETAILS_PAGE);
+  // As Chromium lays out the content of a closed details: a rect from its open layout, hidden by content-visibility.
+  window.Element.prototype.getClientRects = () => [{}];
+  window.Element.prototype.checkVisibility = function (options) {
+    assert.equal(options?.contentVisibilityAuto, true);
+    return !this.closest("details:not([open]) > :not(summary)");
+  };
+  const tops = new Map([["a", 10], ["DETAILS", 20], ["hidden", 25], ["after", 30]]);
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
+  };
+  Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
+  assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
+    [1, 10],
+    [3, 20],
+    [6, 30],
+    [9, 500],
+  ]);
+});
+
+test("a page without a main, such as a notice, has no markers, and the scroll scripts do not throw", () => {
+  const { window } = pageOf("<!doctype html><body><p>The file does not exist.</p></body>");
+  assert.equal(window.eval(`JSON.stringify(${MARKS})`), "[]");
+  Object.defineProperty(window, "scrollY", { value: 40 });
+  assert.equal(window.eval(TOP_LINE), 1);
+  assert.equal(window.eval(scrollToLine(5)), 1);
 });
 
 test("the scroll sync's markers skip the content of a closed details and lines that go back", () => {

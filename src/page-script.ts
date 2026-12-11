@@ -7,10 +7,12 @@ import type { Patch } from "./plan";
 //
 // marks() gives [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block,
 // in document order. A raw HTML element such as <details> can hold the blocks after it, so the markers are looked
-// for anywhere in <main>, which holds the document; page controls such as the outline come after it. A marker is
-// kept only when its line is past the last kept one, and when the element after it has a layout box: the content
-// of a closed <details> has none. A marker with no element after it stands for the document end. topLine and
-// scrollToLine both read this, so one stays the exact inverse of the other.
+// for anywhere in <main>, which holds the document; page controls such as the outline come after it. A page with
+// no <main>, such as a notice, has no markers. A marker is kept only when its line is past the last kept one, and
+// when the element after it is shown. Chromium keeps a layout box, with the rects of the open layout, for the
+// content of a closed <details> and hides it with content-visibility, so checkVisibility tells; where it is
+// missing, an element without client rects counts as not shown. A marker with no element after it stands for the
+// document end. topLine and scrollToLine both read this, so one stays the exact inverse of the other.
 //
 // topLine() gives the source line at the top of the viewport. Inside a block it interpolates by how far the block
 // has scrolled past the top.
@@ -34,6 +36,7 @@ const PAGE = `(globalThis[Symbol.for("terminal-markdown-render")] ??= (() => {
 
   function marks() {
     const main = document.querySelector("main");
+    if (!main) return [];
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_COMMENT);
     const marks = [];
     let last = 0;
@@ -44,12 +47,17 @@ const PAGE = `(globalThis[Symbol.for("terminal-markdown-render")] ??= (() => {
       for (let parent = node.parentElement; !next && parent && parent !== main; parent = parent.parentElement) {
         next = parent.nextElementSibling;
       }
-      if (next && next.getClientRects().length === 0) continue;
+      if (next && !isShown(next)) continue;
       const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
       last = Number(match[1]);
       marks.push([last, top]);
     }
     return marks;
+  }
+
+  function isShown(element) {
+    if (typeof element.checkVisibility === "function") return element.checkVisibility({ contentVisibilityAuto: true });
+    return element.getClientRects().length > 0;
   }
 
   function topLine() {
