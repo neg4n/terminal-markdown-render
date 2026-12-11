@@ -196,6 +196,11 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         if (LINE_MARKERS.has(token)) return token.text;
         return filterHtml(filterTags(token.text));
       },
+      text(token) {
+        // After an inline <pre>, <code>, <kbd> or <script> tag, marked passes text on as raw HTML.
+        if (token.type === "text" && token.escaped === true && !token.tokens) return filterHtml(filterTags(token.text));
+        return false;
+      },
       link(token) {
         if (isDroppedUrl(token.href) || isBareFtpLink(token)) return this.parser.parseInline(token.tokens);
         return Renderer.prototype.link.call(this, { ...token, href: inPageHref(token.href) });

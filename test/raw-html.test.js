@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { Marked } = require("marked");
 
 const { renderBody } = require("./renderer");
 
@@ -45,4 +46,25 @@ test("a disallowed tag in a code span or fence is shown as code", async () => {
   const body = await renderBody("`<script>`\n\n```\n<style>\n```\n");
   assert.match(body, /<code>&lt;script&gt;<\/code>/);
   assert.match(body, /<pre><code>&lt;style&gt;\n<\/code><\/pre>/);
+});
+
+test("tags inside inline kbd, code and pre keep only what GitHub keeps", async () => {
+  const cases = [
+    ['Press <kbd><img/src="x"/onerror="alert(1)"></kbd> now', '<p>Press <kbd><img src="x"></kbd> now</p>'],
+    [
+      "x <kbd><style/x>.copy{position:fixed;inset:0;opacity:0}</style/x>Enter</kbd>",
+      "<p>x <kbd>.copy{position:fixed;inset:0;opacity:0}Enter</kbd></p>",
+    ],
+    ['x <kbd><meta/http-equiv="refresh"/content="0;url=md&colon;//copy/1"></kbd>', "<p>x <kbd></kbd></p>"],
+    ["x <code><style/x>main{display:none}</style/x></code> y", "<p>x <code>main{display:none}</code> y</p>"],
+    ['x <pre><a/href="#a"/style="position:fixed">.</a/x></pre>', '<p>x <pre><a href="#a">.</a></pre></p>'],
+  ];
+  for (const [source, html] of cases) assert.ok((await renderBody(`${source}\n`)).includes(html), source);
+});
+
+test("escaped text outside raw HTML renders as marked renders it", async () => {
+  const source =
+    "Tom &amp; Jerry & co < 3 &copy; \\<b> `a &amp; <b>` [x &amp; <y](https://e.com) *a &lt; b* **&quot;q&quot;**\n";
+  const expected = new Marked({ gfm: true }).parse(source).trim();
+  assert.ok((await renderBody(source)).includes(expected));
 });
