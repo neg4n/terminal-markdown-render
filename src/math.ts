@@ -4,7 +4,7 @@ import path from "node:path";
 import type { MarkedExtension, Token, Tokens } from "marked";
 
 import { lazy } from "./lazy";
-import { createLru } from "./lru";
+import { createLru, textLength } from "./lru";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -139,13 +139,10 @@ function searcher(): Search {
 
 export type FormulaRenderer = (tex: string, display: boolean) => string;
 
-// KaTeX's HTML for the formulas rendered lately, up to this many characters of HTML.
-const FORMULA_BUDGET = 4_000_000;
-
 // Renders a formula with KaTeX, which gives the same HTML for the same TeX and display mode, so a formula rendered
-// lately is not rendered again.
-export function formulaRenderer(): FormulaRenderer {
-  const rendered = createLru<string, string>({ budget: FORMULA_BUDGET, measure: (_key, html) => html.length });
+// lately is not rendered again. The formulas kept, TeX and HTML together, add up to at most `budget` characters.
+export function formulaRenderer(budget: number): FormulaRenderer {
+  const rendered = createLru<string, string>({ budget, measure: textLength });
   return (tex, display) => {
     const key = `${display ? "display" : "inline"}:${tex}`;
     const cached = rendered.get(key);

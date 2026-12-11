@@ -11,6 +11,11 @@ interface LruOptions<Key, Value> {
   measure(key: Key, value: Value): number;
 }
 
+// The size of an entry whose key and value are both text: a long key takes as much memory as a long value.
+export function textLength(key: string, value: string): number {
+  return key.length + value.length;
+}
+
 interface Entry<Value> {
   value: Value;
   size: number;

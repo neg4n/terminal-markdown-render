@@ -8,7 +8,7 @@ import { emojiExtension, loadShortcodesFor } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
-import { createLru, type Lru } from "./lru";
+import { createLru, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
@@ -53,28 +53,36 @@ export interface RendererOptions {
   highlight: Highlight;
   // Without it, Mermaid blocks show as code.
   diagram?: Diagram;
+  // Without it, DEFAULT_BUDGETS.
+  budgets?: CacheBudgets;
 }
+
+// The most characters, keys and values together, that each cache keeps: the painted HTML of the code blocks
+// highlighted lately, keyed by their code; KaTeX's HTML of the formulas rendered lately, keyed by their TeX; the
+// images of the diagrams drawn lately, keyed by scheme and source.
+export interface CacheBudgets {
+  painted: number;
+  formulas: number;
+  images: number;
+}
+
+const DEFAULT_BUDGETS: CacheBudgets = { painted: 8_000_000, formulas: 4_000_000, images: 8_000_000 };
 
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
 const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const MATH_LANGUAGE = "math";
 const MERMAID_LANGUAGE = "mermaid";
 
-// The painted HTML of the code blocks highlighted lately, keyed by their code, up to this many characters of code.
-const PAINTED_BUDGET = 8_000_000;
-// The images of the diagrams drawn lately, keyed by scheme and source, up to this many characters of markup.
-const IMAGE_BUDGET = 8_000_000;
-
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function createRenderer({ highlight, diagram }: RendererOptions): Render {
+export function createRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): Render {
   let markdown: Markdown | undefined;
-  const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
-  const images = createLru<string, string>({ budget: IMAGE_BUDGET, measure: (_key, image) => image.length });
+  const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength });
+  const images = createLru<string, string>({ budget: budgets.images, measure: textLength });
   const inFlight = new Map<string, Promise<Highlighting>>();
   return async (source, title, colors, signal) => {
-    markdown ??= markdownFor();
+    markdown ??= markdownFor(budgets.formulas);
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
     const { html, headings, icons, math } = await toHtml(markdown, { highlight, painted, inFlight, draw }, source, signal);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
@@ -273,7 +281,7 @@ interface Parsed {
   icons: Set<Icon>;
 }
 
-function markdownFor(): Markdown {
+function markdownFor(formulaBudget: number): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   const codeBlocksByParser = new WeakMap<object, number>();
@@ -288,7 +296,7 @@ function markdownFor(): Markdown {
   const notes = footnotes(plain);
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
-  const renderFormula = formulaRenderer();
+  const renderFormula = formulaRenderer(formulaBudget);
   const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {
     const outer = writing;
