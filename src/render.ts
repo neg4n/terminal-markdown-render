@@ -8,6 +8,7 @@ import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
+import { createLru, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { MATH_TOKENS, mathExtension, mathStyle, renderMath } from "./math";
 import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
@@ -56,17 +57,21 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const MATH_LANGUAGE = "math";
 const MERMAID_LANGUAGE = "mermaid";
 
+// The painted HTML of the code blocks highlighted lately, keyed by their code, up to this many characters of code.
+const PAINTED_BUDGET = 8_000_000;
+
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer({ highlight, diagram }: RendererOptions): Render {
   let markdown: Promise<Markdown> | undefined;
+  const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
   return async (source, title, colors) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
     const draw = diagram && ((code: string) => diagram(code, colors.scheme));
-    const { html, headings, math } = await toHtml(await markdown, { highlight, draw }, source);
+    const { html, headings, math } = await toHtml(await markdown, { highlight, painted, draw }, source);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
@@ -80,7 +85,7 @@ export function createRenderer({ highlight, diagram }: RendererOptions): Render 
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
-  { highlight, draw }: BlockPainters,
+  { highlight, painted, draw }: BlockPainters,
   source: string,
 ): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
@@ -106,13 +111,15 @@ async function toHtml(
   // One at a time, in document order: the highlighter and the diagram window each do one thing at a time.
   for (const block of blocks) {
     if (languageOf(block) === MERMAID_LANGUAGE) await drawDiagram(block, draw);
-    else await highlightBlock(block, highlight);
+    else await highlightBlock(block, highlight, painted);
   }
   return { ...parse(tokens), math };
 }
 
 interface BlockPainters {
   highlight: Highlight;
+  // The highlighter gets no language, so the same code paints the same in every block.
+  painted: Lru<string, string>;
   draw: ((code: string) => Promise<string | null>) | undefined;
 }
 
@@ -136,11 +143,17 @@ function languageOf(token: Tokens.Code): string | undefined {
   return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
 }
 
-async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise<void> {
+async function highlightBlock(token: Tokens.Code, highlight: Highlight, painted: Lru<string, string>): Promise<void> {
   const language = languageOf(token);
   if (!language || PLAIN_LANGUAGES.has(language)) return;
   if (DIFF_LANGUAGES.has(language)) {
     token.text = paintDiff(token.text);
+    token.escaped = true;
+    return;
+  }
+  const cached = painted.get(token.text);
+  if (cached !== undefined) {
+    token.text = cached;
     token.escaped = true;
     return;
   }
@@ -151,7 +164,10 @@ async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise
     // The block stays plain code, so one failing block does not fail the page.
     return;
   }
-  token.text = paint(token.text, spans);
+  const html = paint(token.text, spans);
+  // No spans is also what a failed or timed-out call gives, so such a block is sent again next time.
+  if (spans.length > 0) painted.set(token.text, html);
+  token.text = html;
   token.escaped = true;
 }
 

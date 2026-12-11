@@ -1,0 +1,63 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const { createLru } = require("../dist/lru.js");
+
+// A cache whose entries measure as long as their values.
+function lengthLru(budget) {
+  return createLru({ budget, measure: (_key, value) => value.length });
+}
+
+test("a value set is got back", () => {
+  const lru = lengthLru(10);
+  lru.set("a", "one");
+  assert.equal(lru.get("a"), "one");
+  assert.equal(lru.get("b"), undefined);
+});
+
+test("over the budget, the least recently set entries go first", () => {
+  const lru = lengthLru(10);
+  lru.set("a", "xxxx");
+  lru.set("b", "xxxx");
+  lru.set("c", "xxxx");
+  assert.equal(lru.get("a"), undefined);
+  assert.equal(lru.get("b"), "xxxx");
+  assert.equal(lru.get("c"), "xxxx");
+});
+
+test("getting an entry makes it the most recently used", () => {
+  const lru = lengthLru(10);
+  lru.set("a", "xxxx");
+  lru.set("b", "xxxx");
+  lru.get("a");
+  lru.set("c", "xxxx");
+  assert.equal(lru.get("a"), "xxxx");
+  assert.equal(lru.get("b"), undefined);
+});
+
+test("an entry larger than the budget is not kept and leaves the others", () => {
+  const lru = lengthLru(10);
+  lru.set("a", "xxxx");
+  lru.set("big", "x".repeat(11));
+  assert.equal(lru.get("big"), undefined);
+  assert.equal(lru.get("a"), "xxxx");
+});
+
+test("setting a key again replaces its value and its size", () => {
+  const lru = lengthLru(10);
+  lru.set("a", "xxxxxxxx");
+  lru.set("a", "x");
+  lru.set("b", "xxxxxxxx");
+  assert.equal(lru.get("a"), "x");
+  assert.equal(lru.get("b"), "xxxxxxxx");
+  lru.set("a", "x".repeat(11));
+  assert.equal(lru.get("a"), undefined);
+});
+
+test("the measure sees the key too", () => {
+  const lru = createLru({ budget: 6, measure: (key, value) => key.length + value.length });
+  lru.set("abc", "abc");
+  lru.set("d", "e");
+  assert.equal(lru.get("abc"), undefined);
+  assert.equal(lru.get("d"), "e");
+});
