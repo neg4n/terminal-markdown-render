@@ -351,7 +351,8 @@ function markdownFor(formulaBudget: number): Markdown {
   // formula and a reference as written.
   let writing: Writing = "html";
   const plain = (): boolean => writing !== "html";
-  const notes = footnotes(plain);
+  const nesting = nestingLimit();
+  const notes = footnotes(plain, nesting.level);
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
   const renderFormula = formulaRenderer(formulaBudget);
@@ -378,7 +379,7 @@ function markdownFor(formulaBudget: number): Markdown {
     textRuns(emoji.starts + math.starts),
     notes.extension,
     lineMarkers,
-    nestingLimit(),
+    nesting.extension,
   ];
   const elements = new RawElements();
   const markdown = new Marked(...extensions, {

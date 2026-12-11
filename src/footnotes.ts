@@ -1,6 +1,7 @@
 import type { MarkedExtension, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
+import type { NestingLimit } from "./nesting";
 
 interface Definition {
   // As written in the definition; ids and links are made from it.
@@ -46,8 +47,9 @@ const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\
 // Notes are numbered by their first reference in the document's text, in reading order. The references in a note
 // count once the note is listed, so a note referenced only from a note that is not listed is not listed either.
 // The token objects are keys into these maps, so the renderers read typed data instead of marked's untyped fields.
-// While `plain()` is true a reference renders as its number alone, which heading slugs are made from.
-export function footnotes(plain: () => boolean): Footnotes {
+// While `plain()` is true a reference renders as its number alone, which heading slugs are made from. A definition's
+// content is lexed one `level` deeper, so a definition inside a definition counts against the nesting limit.
+export function footnotes(plain: () => boolean, level: NestingLimit["level"]): Footnotes {
   const definitionsByDocument = new WeakMap<Token[], Map<string, Definition>>();
   // The note a reference token points to, from lexing, and its number and occurrence, from `section`.
   const targets = new WeakMap<object, Definition>();
@@ -70,7 +72,7 @@ export function footnotes(plain: () => boolean): Footnotes {
           if (!definition) return undefined;
           const definitions = definitionsFor(this.lexer.tokens);
           const key = normalize(definition.label);
-          const content = this.lexer.blockTokens(definition.text, []);
+          const content = level(this.lexer, () => this.lexer.blockTokens(definition.text, []));
           // As in cmark-gfm, the first definition of a label wins.
           if (!definitions.has(key)) definitions.set(key, { label: definition.label, content, references: 0, number: 0 });
           return { type: "footnoteDefinition", raw: definition.raw };
