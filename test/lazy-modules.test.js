@@ -1,0 +1,52 @@
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const { createRenderer } = require("../dist/render.js");
+const { DOCUMENTS } = require("./lazy-modules-child");
+const { colors, fakeHighlighter } = require("./renderer");
+
+// Renders the named documents in a new process. The first entry is the state before any render.
+function renderInNewProcess(names) {
+  const output = execFileSync(process.execPath, [path.join(__dirname, "lazy-modules-child.js"), ...names], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  return JSON.parse(output);
+}
+
+function expectedPage(name) {
+  return createRenderer({ highlight: fakeHighlighter().highlight })(DOCUMENTS[name], "test", colors);
+}
+
+test("loading the renderer and rendering a plain document loads none of the packages loaded on first use", () => {
+  const [before, plain] = renderInNewProcess(["plain"]);
+  assert.deepEqual(before.loaded, []);
+  assert.deepEqual(plain.loaded, []);
+  assert.match(plain.page, /<h1 id="plain">Plain<a /);
+});
+
+test("each document loads what it needs when it comes, and renders as in a process that has everything", async () => {
+  const orders = [
+    ["math", "emoji", "html", "frontmatter"],
+    ["frontmatter", "html", "emoji", "math"],
+  ];
+  const packages = { math: "katex", emoji: "gemoji", html: "htmlparser2", frontmatter: "yaml" };
+  for (const order of orders) {
+    const [, ...results] = renderInNewProcess(order);
+    const wanted = new Set();
+    for (const [index, name] of order.entries()) {
+      wanted.add(packages[name]);
+      assert.deepEqual(results[index].loaded, [...wanted].sort(), `${order} at ${name}`);
+      assert.equal(results[index].page, await expectedPage(name), `${order} at ${name}`);
+    }
+  }
+});
+
+test("the mixed document renders to its captured page as the first render of a new process", () => {
+  const [, mixed] = renderInNewProcess(["mixed"]);
+  assert.equal(mixed.page, fs.readFileSync(path.join(__dirname, "fixtures", "mixed.html"), "utf8"));
+  assert.deepEqual(mixed.loaded, ["gemoji", "htmlparser2", "katex", "yaml"]);
+});

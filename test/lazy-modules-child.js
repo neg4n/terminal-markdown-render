@@ -1,0 +1,40 @@
+// Run as `node lazy-modules-child.js <document>...`: renders the named documents in order, each with a new renderer,
+// and prints as JSON, for each, the page and which of the packages loaded on first use had been loaded by then.
+// Required, it only gives the documents.
+
+const DOCUMENTS = {
+  plain: "# Plain\n\nA README with a [link](other.md), `code`, a time of 10:30 and 5 > 3.\n\n```js\nconst a = 1;\n```\n",
+  math: "# Math\n\nEuler: $e^{i\\pi} = -1$\n",
+  emoji: "# Emoji\n\nParty :tada:\n",
+  html: "# HTML\n\n<kbd>Ctrl</kbd> and <b>bold</b>\n",
+  frontmatter: "---\ntitle: Front\n---\n\n# Body\n",
+};
+
+const PACKAGE = /\/node_modules\/(katex|yaml|gemoji|htmlparser2)\//;
+
+async function main(names) {
+  const loaded = new Set();
+  require("node:module").registerHooks({
+    load(url, context, nextLoad) {
+      const name = PACKAGE.exec(url)?.[1];
+      if (name) loaded.add(name);
+      return nextLoad(url, context);
+    },
+  });
+  const { createRenderer } = require("../dist/render.js");
+  const { colors, fakeHighlighter } = require("./renderer");
+  const mixed = require("./mixed");
+  const results = [{ page: null, loaded: [...loaded].sort() }];
+  for (const name of names) {
+    const page =
+      name === "mixed"
+        ? mixed.comparable(await createRenderer(mixed)(mixed.SOURCE, "mixed.md", colors))
+        : await createRenderer({ highlight: fakeHighlighter().highlight })(DOCUMENTS[name], "test", colors);
+    results.push({ page, loaded: [...loaded].sort() });
+  }
+  process.stdout.write(JSON.stringify(results));
+}
+
+if (require.main === module) void main(process.argv.slice(2));
+
+module.exports = { DOCUMENTS };

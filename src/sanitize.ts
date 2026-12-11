@@ -1,8 +1,9 @@
 import { ALLOWED_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES, URL_ATTRIBUTES } from "./html-allowlist";
+import { lazy } from "./lazy";
 import { PAGE_ID_PREFIX } from "./outline";
 import { inPageHref, isDroppedUrl } from "./urls";
 
-export type HtmlFilter = (html: string) => string;
+type HtmlFilter = (html: string) => string;
 
 interface Attribute {
   name: string;
@@ -15,8 +16,20 @@ interface OpenTag {
   attributes: Attribute[];
 }
 
+// Loads the filter when the text holds a `<`, which all raw HTML starts with.
+export async function loadHtmlFilterFor(text: string): Promise<void> {
+  if (text.includes("<")) await htmlFilter.load();
+}
+
+// Raw HTML as GitHub keeps it. A document with raw HTML has a `<`, so loadHtmlFilterFor loaded the filter for it.
+export function filterHtml(html: string): string {
+  const filter = htmlFilter.loaded();
+  if (!filter) throw new Error("the HTML filter was used before it was loaded");
+  return filter(html);
+}
+
 // htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
-export async function loadHtmlFilter(): Promise<HtmlFilter> {
+const htmlFilter = lazy<HtmlFilter>(async () => {
   const { Tokenizer, QuoteType } = await import("htmlparser2");
   return (html) => {
     let out = "";
@@ -85,7 +98,7 @@ export async function loadHtmlFilter(): Promise<HtmlFilter> {
     // A tag left open at the end is shown as text, so it cannot take in the markup that follows this token.
     return out + escapeOpeningBrackets(html.slice(consumed));
   };
-}
+});
 
 // The first of each attribute counts, as in a browser. The names are lower case.
 function openTagHtml({ name, attributes }: OpenTag): string {

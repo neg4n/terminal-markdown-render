@@ -4,16 +4,16 @@ import type { MarkedExtension, Parser, Token, Tokens } from "marked";
 import { alertOptions } from "./alerts";
 import { copyHref } from "./copy";
 import { diagramImage } from "./diagram-image";
-import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
+import { emojiExtension, loadShortcodesFor } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { createLru, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { formulaRenderer, MATH_TOKENS, mathExtension, mathStyle } from "./math";
+import { formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
 import { outline, type OutlineHeading } from "./outline";
-import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
+import { filterHtml, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -69,15 +69,13 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer({ highlight, diagram }: RendererOptions): Render {
-  let markdown: Promise<Markdown> | undefined;
+  let markdown: Markdown | undefined;
   const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
   const images = createLru<string, string>({ budget: IMAGE_BUDGET, measure: (_key, image) => image.length });
   return async (source, title, colors, signal) => {
-    markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
-      markdownFor(shortcodes, filterHtml),
-    );
+    markdown ??= markdownFor();
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { html, headings, icons, math } = await toHtml(await markdown, { highlight, painted, draw }, source, signal);
+    const { html, headings, icons, math } = await toHtml(markdown, { highlight, painted, draw }, source, signal);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
@@ -96,7 +94,10 @@ async function toHtml(
   signal: AbortSignal | undefined,
 ): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
-  const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
+  const text = source.replace(/\r\n?/g, "\n");
+  // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing.
+  await Promise.all([loadMathFor(text), loadShortcodesFor(text), loadHtmlFilterFor(text)]);
+  const { token: front, body } = await frontmatter.split(text);
   const lexed = markdown.lexer(body);
   if (front) lexed.unshift(front);
   const section = footnotes.section(lexed, (inside, visit) => {
@@ -235,7 +236,7 @@ interface Parsed {
   icons: Set<Icon>;
 }
 
-function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
+function markdownFor(): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   const codeBlocksByParser = new WeakMap<object, number>();
@@ -249,7 +250,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   const plain = (): boolean => writing !== "html";
   const notes = footnotes(plain);
   const front = frontmatter();
-  const emoji = emojiExtension(shortcodes, () => writing === "slug");
+  const emoji = emojiExtension(() => writing === "slug");
   const renderFormula = formulaRenderer();
   const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {

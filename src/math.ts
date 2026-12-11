@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { renderToString } from "katex";
 import type { MarkedExtension, Token, Tokens } from "marked";
 
+import { lazy } from "./lazy";
 import { createLru } from "./lru";
 import type { InlineExtension } from "./text-runs";
 
@@ -13,6 +13,16 @@ interface Formula {
 }
 
 export const MATH_TOKENS = new Set(["math", "mathBlock"]);
+
+const katex = lazy(async () => (await import("katex")).default);
+
+// A formula needs a `$`, and a math block names math in its fence.
+const ANY_MATH = /\$|(?:```|~~~)[ \t]*math/i;
+
+// Loads KaTeX when the text may hold a formula or a math block.
+export async function loadMathFor(text: string): Promise<void> {
+  if (ANY_MATH.test(text)) await katex.load();
+}
 
 // GitHub's math: `$…$` and `` $`…`$ `` inline, `$$…$$` inline or on lines of its own, rendered by KaTeX. A `$`
 // opens only when no whitespace follows it and closes only when no whitespace or backslash comes before it and no
@@ -140,7 +150,9 @@ export function formulaRenderer(): FormulaRenderer {
     const key = `${display ? "display" : "inline"}:${tex}`;
     const cached = rendered.get(key);
     if (cached !== undefined) return cached;
-    const html = renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
+    const loaded = katex.loaded();
+    if (!loaded) throw new Error("KaTeX was used before it was loaded");
+    const html = loaded.renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
     rendered.set(key, html);
     return html;
   };
