@@ -12,6 +12,7 @@ const RULE_STOPS = "\\\\<!\\[`*~_\\n@";
 // marked's text rule looks a few characters ahead, for `://` after `http` and the like, so a run is lexed with that
 // many characters after the place it is cut.
 const LOOKAHEAD = 8;
+const LEADING_RUN = /^(?:`+|~+)/;
 
 // A run of plain text ends before the next character an extension's token can start with, so the extension's
 // tokenizer sees it. This takes the place of `start` functions, which marked calls with the whole rest of the
@@ -28,7 +29,8 @@ export function textRuns(starts: string): MarkedExtension {
   return {
     tokenizer: {
       inlineText(src) {
-        stop.lastIndex = 1;
+        // marked's rule takes a leading run of backticks or tildes whole, so the run is not cut inside it.
+        stop.lastIndex = LEADING_RUN.exec(src)?.[0].length ?? 1;
         const at = stop.exec(src)?.index;
         if (at === undefined) return Tokenizer.prototype.inlineText.call(this, src);
         const token = Tokenizer.prototype.inlineText.call(this, src.slice(0, at + LOOKAHEAD));

@@ -62,3 +62,53 @@ test("an email after a line break links the whole address", async () => {
   const body = await renderBody("line1\nmail bob@example.com\n");
   assert.deepEqual(links(body), ['<a href="mailto:bob@example.com">bob@example.com</a>']);
 });
+
+// A small seeded generator, so a failure names a case that can be run again.
+function random(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PIECES = ["`", "``", "`", "~", "~~", "(", ")", "a", "b", " ", "\n", "*", "_", "\\", "[", "]", "<", "!"];
+
+// The page without what the renderer adds on purpose: line markers, heading ids and permalinks.
+function shown(html) {
+  return html
+    .replace(/<!--line:\d+-->/g, "")
+    .replace(/<a class="anchor" [^>]*>[\s\S]*?<\/a>/g, "")
+    .replace(/<(h\d) id="[^"]*">/g, "<$1>");
+}
+
+test("text without emoji or math renders as marked renders it, in paragraphs and headings", async () => {
+  let compared = 0;
+  for (let seed = 1; seed <= 6000; seed++) {
+    const next = random(seed);
+    let text = "";
+    for (let length = 1 + Math.floor(next() * 14); length > 0; length--) {
+      text += PIECES[Math.floor(next() * PIECES.length)];
+    }
+    const source = seed % 2 === 0 ? `# x${text.replace(/\n/g, " ")}\n` : `x${text}\n`;
+    // Lines that start a code fence or a list make more than one block; the comparison is about inline text.
+    const blocks = plain.lexer(source).filter((token) => token.type !== "space");
+    if (blocks.length !== 1 || !["paragraph", "heading"].includes(blocks[0].type)) continue;
+    compared += 1;
+    assert.equal(shown(await renderBody(source)), shown(plain.parse(source)), `seed ${seed}: ${JSON.stringify(source)}`);
+  }
+  assert.ok(compared > 5000, `only ${compared} cases were one paragraph or heading`);
+});
+
+test("a run of backticks or tildes stays one run", async () => {
+  assert.equal(await renderBody("``(`\n"), "<!--line:1--><p>``(`</p>\n<!--line:2-->");
+  for (const mark of ["`", "~"]) {
+    const started = performance.now();
+    await renderBody(`a${mark.repeat(64_000)}\n`);
+    // Plain marked takes a few milliseconds; cut into one run per character this took seven seconds.
+    assert.ok(performance.now() - started < 1000, `${mark}: ${performance.now() - started} ms`);
+  }
+});
