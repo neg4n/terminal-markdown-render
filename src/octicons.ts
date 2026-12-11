@@ -1,6 +1,6 @@
 /*
  * Page icons: Octicons from @primer/octicons 19.43.0, https://github.com/primer/octicons
- * (build/svg/link-16.svg, copy-16.svg, check-16.svg).
+ * (build/svg/link-16.svg, copy-16.svg, check-16.svg, list-unordered-16.svg).
  *
  * MIT License
  *
@@ -40,4 +40,8 @@ export const COPY_ICON = icon(
 
 export const CHECK_ICON = icon(
   '<path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/>',
+);
+
+export const LIST_ICON = icon(
+  '<path d="M5.75 2.5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5ZM2 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1-6a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/>',
 );

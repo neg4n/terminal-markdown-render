@@ -9,6 +9,7 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
+import { outline, type OutlineHeading } from "./outline";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -50,21 +51,21 @@ export function createRenderer(highlight: Highlight): Render {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
-    const body = await toHtml(await markdown, highlight, source);
+    const { html, headings } = await toHtml(await markdown, highlight, source);
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${stylesheet(colors)}</style></head>
-<body>${body}</body></html>`;
+<body><main>${html}</main>${outline(headings)}</body></html>`;
   };
 }
 
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
-  { markdown, frontmatter, footnotes }: Markdown,
+  { markdown, frontmatter, footnotes, parse }: Markdown,
   highlight: Highlight,
   source: string,
-): Promise<string> {
+): Promise<Parsed> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
   const lexed = markdown.lexer(body);
@@ -81,7 +82,7 @@ async function toHtml(
     if (isCode(token)) blocks.push(token);
   });
   for (const block of blocks) await highlightBlock(block, highlight);
-  return markdown.parser(tokens);
+  return parse(tokens);
 }
 
 async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise<void> {
@@ -107,12 +108,21 @@ interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
+  parse(tokens: Token[]): Parsed;
+}
+
+interface Parsed {
+  html: string;
+  // The headings that got an id, in document order.
+  headings: OutlineHeading[];
 }
 
 function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   const codeBlocksByParser = new WeakMap<object, number>();
+  // The headings of the document being parsed. Parsing is synchronous, so one document is parsed at a time.
+  let headings: OutlineHeading[] = [];
   // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
   let slugging = false;
   const plain = (): boolean => slugging;
@@ -155,6 +165,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         const content = this.parser.parseInline(tokens);
         // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
+        headings.push({ depth, id, text });
         // GitHub labels the permalink with the text the slug is made from.
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${LINK_ICON}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
@@ -167,7 +178,12 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
       },
     },
   });
-  return { markdown, frontmatter: front, footnotes: notes };
+  function parse(tokens: Token[]): Parsed {
+    headings = [];
+    const html = markdown.parser(tokens);
+    return { html, headings };
+  }
+  return { markdown, frontmatter: front, footnotes: notes, parse };
 }
 
 // The page cannot run scripts, so the button is a link the app intercepts. It holds both icons; the stylesheet shows
@@ -307,7 +323,7 @@ function stylesheet(colors: PageColors): string {
   .anchor[href] { position: absolute; left: -24px; top: 0; width: 24px; height: 1.25em; display: flex; align-items: center; opacity: 0; color: ${fg}; }
   .anchor svg { fill: currentColor; }
   h1:hover > .anchor, h2:hover > .anchor, h3:hover > .anchor, h4:hover > .anchor, h5:hover > .anchor, h6:hover > .anchor, .anchor:focus-visible { opacity: 1; }
-  body > :first-child { margin-top: 0; }
+  main > :first-child { margin-top: 0; }
   p, ul, ol, pre, table, blockquote, .markdown-alert { margin: 0 0 1em; }
   ul, ol { padding-left: 2em; } ol ol { list-style-type: lower-roman; } ol ol ol { list-style-type: lower-alpha; }
   li + li { margin-top: 0.25em; } li > ul, li > ol { margin: 0.25em 0 0; }
@@ -334,9 +350,17 @@ function stylesheet(colors: PageColors): string {
   th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
-  body > img { display: block; margin: 0 0 1em; }
+  main > img { display: block; margin: 0 0 1em; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
+  .outline-toggle { position: fixed; top: 8px; right: 8px; display: flex; padding: 6px; border: 1px solid ${hairline}; border-radius: 6px; background: ${field}; color: ${muted}; cursor: pointer; }
+  .outline-toggle:hover, .outline-toggle:focus-visible { color: ${fg}; } .outline-toggle svg { fill: currentColor; }
+  .outline { position: fixed; inset: 44px 8px auto auto; margin: 0; padding: 6px 0; max-width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 60px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 6px; font-size: 14px; }
+  .outline ul { list-style: none; margin: 0; padding: 0; } .outline li + li { margin-top: 0; }
+  .outline a[href] { display: block; padding: 3px 12px; color: ${fg}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outline a[href]:hover { background: ${field}; text-decoration: none; }
+  .outline-level-1 a[href] { padding-left: 28px; } .outline-level-2 a[href] { padding-left: 44px; } .outline-level-3 a[href] { padding-left: 60px; }
+  .outline-level-4 a[href] { padding-left: 76px; } .outline-level-5 a[href] { padding-left: 92px; }
   .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .markdown-alert { border-left: 3px solid var(--alert); padding: 2px 0 2px 14px; }

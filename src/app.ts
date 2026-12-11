@@ -29,10 +29,11 @@ const SYNC_SETTLE_MS = 150;
 
 // [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block. The last
 // marker has no element after it and stands for the document end. TOP_LINE and scrollToLine both read this, so
-// one stays the exact inverse of the other.
+// one stays the exact inverse of the other. The markers are children of <main>, which holds the document; page
+// controls such as the outline come after it.
 const MARKS = `(() => {
   const marks = [];
-  for (const node of document.body.childNodes) {
+  for (const node of document.querySelector("main").childNodes) {
     const match = node.nodeType === Node.COMMENT_NODE ? /^line:(\\d+)$/.exec(node.data) : null;
     if (!match) continue;
     const next = node.nextElementSibling;

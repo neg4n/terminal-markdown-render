@@ -26,12 +26,12 @@ function fakeHighlighter() {
   return { highlight, calls };
 }
 
-// Renders a document and returns the contents of <body>.
+// Renders a document and returns the contents of <main>: the document without the page's controls.
 async function renderBody(source, highlight = fakeHighlighter().highlight) {
   const html = await createRenderer(highlight)(source, "test", colors);
-  const body = /<body>([\s\S]*)<\/body>/.exec(html);
-  if (!body) throw new Error(`no <body> in the rendered page: ${html}`);
-  return body[1];
+  const main = /<body><main>([\s\S]*)<\/main>/.exec(html);
+  if (!main) throw new Error(`no <main> in the rendered page: ${html}`);
+  return main[1];
 }
 
 // The rendered page without heading permalinks and code block copy buttons, for tests about something else.
