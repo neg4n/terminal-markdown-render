@@ -2,7 +2,8 @@ import type { Patch } from "./plan";
 
 // The functions the app calls in the page. The page's own scripts are blocked, so the app evaluates these with
 // executeJavaScript; each script below defines them on its first call in a document, under a symbol, which no
-// element id can shadow. `generation` is the number the app gave the page it served or patched last.
+// element id can shadow. `generation` is the number the app gave the page it served or patched last: the app stamps
+// it in the head of each page it serves, and each patch sets the next.
 //
 // marks() gives [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block,
 // in document order. A raw HTML element such as <details> can hold the blocks after it, so the markers are looked
@@ -23,7 +24,13 @@ import type { Patch } from "./plan";
 // one the patch was planned against or anything fails. It replaces only the nodes of the blocks that changed, so
 // the others keep their state, such as an open <details> or a loaded image.
 const PAGE = `(globalThis[Symbol.for("terminal-markdown-render")] ??= (() => {
-  const api = { generation: 0, marks, topLine, scrollToLine, patch };
+  const api = { generation: stamp(), marks, topLine, scrollToLine, patch };
+
+  // The generation the app stamped in the head, or 0 for a page it did not stamp.
+  function stamp() {
+    const meta = document.head?.querySelector(':scope > meta[name="tmr.generation"]');
+    return meta ? Number(meta.content) : 0;
+  }
 
   function marks() {
     const main = document.querySelector("main");
@@ -149,6 +156,13 @@ export const TOP_LINE = `${PAGE}.topLine()`;
 
 export function scrollToLine(line: number): string {
   return `${PAGE}.scrollToLine(${line})`;
+}
+
+// The generation of the page on screen.
+export const GENERATION = `${PAGE}.generation`;
+
+export function generationMeta(generation: number): string {
+  return `<meta name="tmr.generation" content="${generation}">`;
 }
 
 export function setGeneration(generation: number): string {

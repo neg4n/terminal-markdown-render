@@ -13,7 +13,7 @@ import { createHighlighter } from "./highlight";
 import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, renderFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
-import { applyPatch, scrollToLine, setGeneration, TOP_LINE } from "./page-script";
+import { applyPatch, GENERATION, generationMeta, scrollToLine, TOP_LINE } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
 import { planUpdate } from "./plan";
 import { createPageRenderer, likelyNeeds } from "./render";
@@ -89,11 +89,16 @@ interface Shown {
 // The render in progress for each file, so a request for the same content can share it and a request for other
 // content can stop it.
 const rendering = new Map<string, Rendering>();
-// The parts of the page last served for each file, until a page finishes loading and takes the one for its file.
-const served = new Map<string, Omit<Shown, "file">>();
+// The parts of the pages lately served for each file, by the generation stamped in each, until a page finishes
+// loading and takes the one it was built from. A document that shows itself as an image is served again for the
+// image, so the latest answer need not be the page's.
+const served = new Map<string, Map<number, PageParts>>();
+const SERVED_PER_FILE = 4;
 // The page on screen, when it is a page of the watched file that a save can patch.
 let screen: Shown | null = null;
 let generations = 0;
+// Counts the navigations, so the answer of a page that is being replaced is not taken for the next one's.
+let navigations = 0;
 let updating = false;
 let updateAgain = false;
 let page: WebViewHandle | null = null;
@@ -159,7 +164,10 @@ page = root.loadURL(documentUrl(mainFile), {
 });
 page.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
-  else screen = null;
+  else {
+    screen = null;
+    navigations += 1;
+  }
 });
 page.webContents.on("input-event", (_event, input) => {
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
@@ -447,6 +455,7 @@ function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }
 // Never rejects.
 async function reload(): Promise<void> {
   screen = null;
+  navigations += 1;
   restoreLine = clientLine === null ? await evaluate(TOP_LINE, TOP_LINE_MS) : null;
   try {
     page?.reload();
@@ -502,13 +511,35 @@ async function update(): Promise<void> {
   screen = { file: shown.file, parts: reading.page.parts, generation };
 }
 
-// The page that finished loading can be patched when it is the page last served for its file.
+// The page that finished loading can be patched when the app knows the parts of the answer it was built from, which
+// the page tells by the generation stamped in it. A page with no stamp the app knows is reloaded on the next save.
 function takeServed(url: string): void {
   const target = localMarkdown(url);
-  const entry = target === null ? undefined : served.get(target);
+  const answers = target === null ? undefined : served.get(target);
   served.clear();
-  screen = target !== null && entry ? { file: target, ...entry } : null;
-  if (screen) void callPage(setGeneration(screen.generation));
+  screen = null;
+  const navigation = (navigations += 1);
+  if (target === null || !answers) return;
+  void callPage(GENERATION).then((generation) => {
+    if (typeof generation !== "number" || navigation !== navigations) return;
+    const parts = answers.get(generation);
+    if (parts) screen = { file: target, parts, generation };
+  });
+}
+
+function remember(target: string, generation: number, parts: PageParts): void {
+  const answers = served.get(target) ?? new Map<number, PageParts>();
+  answers.set(generation, parts);
+  for (const oldest of answers.keys()) {
+    if (answers.size <= SERVED_PER_FILE) break;
+    answers.delete(oldest);
+  }
+  served.set(target, answers);
+}
+
+// The page with its generation in a <meta> of its head, where nothing the document writes can go.
+function stamped(html: string, generation: number): string {
+  return html.replace("<head>", () => `<head>${generationMeta(generation)}`);
 }
 
 // Never rejects: a file that cannot be shown gets a page that says why.
@@ -516,14 +547,14 @@ async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
   const reading = await readPage(target);
   switch (reading.kind) {
-    case "page":
-      served.set(target, { parts: reading.page.parts, generation: ++generations });
-      return htmlResponse(reading.page.html, 200);
+    case "page": {
+      const generation = ++generations;
+      remember(target, generation, reading.page.parts);
+      return htmlResponse(stamped(reading.page.html, generation), 200);
+    }
     case "notice":
-      served.delete(target);
       return notice(target, reading.notice);
     case "stopped":
-      served.delete(target);
       // Only a render for other content stops this one, and the page that asked for it is already gone.
       return new Response(null, { status: 503 });
   }

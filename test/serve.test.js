@@ -35,6 +35,8 @@ const url = "md://local" + pathToFileURL(file).pathname;
 const documentWith = (letter) => "```js\n" + letter.repeat(2000) + "\n```\n\n![self](README.md?1)\n";
 
 const answer = async (response) => ({ status: response.status, body: await response.text() });
+// The page without the generation the app stamps in each answer.
+const unstamped = (body) => body.replace(/<meta name="tmr\.generation" content="\d+">/, "");
 
 test("a navigation and an image request for the same unchanged file both get the page", async () => {
   fs.writeFileSync(file, documentWith("a"));
@@ -47,7 +49,8 @@ test("a navigation and an image request for the same unchanged file both get the
   assert.equal(shown.status, 200);
   assert.equal(imaged.status, 200);
   assert.match(shown.body, /<span class="t-keyword">a<\/span>a/);
-  assert.equal(imaged.body, shown.body);
+  assert.notEqual(imaged.body, shown.body);
+  assert.equal(unstamped(imaged.body), unstamped(shown.body));
 });
 
 test("a request for a changed file stops the render in flight and gets the new page", async () => {
