@@ -3,6 +3,7 @@ import type { Parser, Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { copyHref } from "./copy";
+import { diagramImage } from "./diagram-image";
 import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
@@ -119,15 +120,17 @@ interface BlockPainters {
   draw: ((code: string) => Promise<string | null>) | undefined;
 }
 
-// The SVG drawn for each Mermaid block that could be drawn.
+// The image of each Mermaid block that could be drawn.
 const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 
-// A diagram that cannot be drawn leaves the block as plain code.
+// A diagram that cannot be drawn, or whose drawing is not an SVG document, leaves the block as plain code. Mermaid's
+// SVG keeps HTML and CSS from the document, so the page shows it as an image and never as markup.
 async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<void> {
   if (!draw) return;
   try {
     const svg = await draw(token.text);
-    if (svg !== null) DIAGRAMS.set(token, svg);
+    const image = svg === null ? null : diagramImage(svg);
+    if (image !== null) DIAGRAMS.set(token, image);
   } catch {
     // The block stays plain code, so one failing diagram does not fail the page.
   }
@@ -249,8 +252,8 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
       },
       code(token) {
         if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderMath(token.text, true)}</div>\n`;
-        const svg = DIAGRAMS.get(token);
-        if (svg !== undefined) return `<div class="mermaid">${svg}</div>\n`;
+        const image = DIAGRAMS.get(token);
+        if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
         const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
@@ -431,7 +434,7 @@ function stylesheet(colors: PageColors): string {
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
   main > img { display: block; margin: 0 0 1em; }
-  .mermaid { margin: 0 0 1em; text-align: center; } .mermaid svg { max-width: 100%; height: auto; }
+  .mermaid { margin: 0 0 1em; text-align: center; } .mermaid img { max-width: 100%; height: auto; }
   .math-block { margin: 0 0 1em; overflow-x: auto; overflow-y: hidden; }
   .katex-display { overflow-x: auto; overflow-y: hidden; } .math-block > .katex-display { margin: 0; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }

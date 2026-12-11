@@ -33,6 +33,17 @@ export function queueCalls<Input, Output>({
   };
 }
 
+// Runs `attempt`, and when it rejects calls `discard`, so the worker is replaced, and tries once more. A worker can
+// fail for a passing reason, such as a lost GPU device; a second rejection reaches the caller.
+export async function retryOnce<Output>(attempt: () => Promise<Output>, discard: () => void): Promise<Output> {
+  try {
+    return await attempt();
+  } catch {
+    discard();
+    return attempt();
+  }
+}
+
 function withTimeout<Output>(
   run: () => Promise<Output>,
   onTimeout: () => void,

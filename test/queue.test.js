@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { queueCalls } = require("../dist/queue.js");
+const { queueCalls, retryOnce } = require("../dist/queue.js");
 
 const LIMITS = { maxLength: 50, timeoutMs: 50 };
 const SPANS = [{ type: "keyword", start: 0, end: 3 }];
@@ -93,4 +93,33 @@ test("a queue measures its input as told and falls back to its own value, as the
   assert.equal(await render({ code: "hang", scheme: "dark" }), null);
   assert.equal(await render({ code: "a", scheme: "light" }), "<svg>a</svg>");
   assert.deepEqual(seen, ["dark", "light"]);
+});
+
+// A worker that fails its first `failures` calls, as a window that lost its GPU device does until replaced.
+function flakyWorker(failures) {
+  const events = [];
+  let calls = 0;
+  const attempt = async () => {
+    calls += 1;
+    events.push(`attempt ${calls}`);
+    if (calls <= failures) throw new Error(`failure ${calls}`);
+    return "spans";
+  };
+  const discard = () => events.push("discard");
+  return { attempt, discard, events };
+}
+
+test("retryOnce replaces a failed worker and tries again once", async () => {
+  const flaky = flakyWorker(1);
+  assert.equal(await retryOnce(flaky.attempt, flaky.discard), "spans");
+  assert.deepEqual(flaky.events, ["attempt 1", "discard", "attempt 2"]);
+});
+
+test("retryOnce passes on a second failure, and does not retry a success", async () => {
+  const broken = flakyWorker(2);
+  await assert.rejects(retryOnce(broken.attempt, broken.discard), /failure 2/);
+  assert.deepEqual(broken.events, ["attempt 1", "discard", "attempt 2"]);
+  const working = flakyWorker(0);
+  assert.equal(await retryOnce(working.attempt, working.discard), "spans");
+  assert.deepEqual(working.events, ["attempt 1"]);
 });

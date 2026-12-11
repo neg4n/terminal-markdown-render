@@ -11,15 +11,32 @@ async function render(source, options, scheme = "dark") {
 
 const flowchart = "```mermaid\ngraph TD\n  A --> B\n```\n";
 
-test("a Mermaid block shows the SVG its diagram function returns, drawn for the terminal's scheme", async () => {
+// The images of the Mermaid diagrams in a page, each as the SVG it shows.
+function diagramSvgs(body) {
+  return [...body.matchAll(/<div class="mermaid"><img alt="Mermaid diagram" src="data:image\/svg\+xml;base64,([^"]*)"><\/div>/g)].map(
+    (match) => Buffer.from(match[1], "base64").toString("utf8"),
+  );
+}
+
+test("a Mermaid block shows the SVG its diagram function returns as an image, drawn for the terminal's scheme", async () => {
   const calls = [];
+  const svg = '<svg id="d"><style>#d{fill:red}</style><foreignObject><div style="position:fixed">A</div></foreignObject></svg>';
   const diagram = async (code, scheme) => {
     calls.push({ code, scheme });
-    return '<svg id="d"><style>#d{fill:red}</style><g/></svg>';
+    return svg;
   };
   const body = await render(flowchart, { highlight: fakeHighlighter().highlight, diagram }, "light");
   assert.deepEqual(calls, [{ code: "graph TD\n  A --> B", scheme: "light" }]);
-  assert.equal(body, '<!--line:1--><div class="mermaid"><svg id="d"><style>#d{fill:red}</style><g/></svg></div>\n<!--line:5-->');
+  assert.deepEqual(diagramSvgs(body), [svg]);
+  assert.match(body, /^<!--line:1--><div class="mermaid"><img [^>]*><\/div>\n<!--line:5-->$/);
+});
+
+test("a drawing that is not an SVG document leaves a plain code block", async () => {
+  for (const drawing of ['<div style="position:fixed">x</div>', "", " <svg></svg>"]) {
+    const body = await render(flowchart, { highlight: fakeHighlighter().highlight, diagram: async () => drawing });
+    assert.match(body, /<code class="language-mermaid">/);
+    assert.doesNotMatch(body, /class="mermaid"|position:fixed/);
+  }
 });
 
 test("diagrams and code blocks are worked through one at a time in document order", async () => {
@@ -56,12 +73,12 @@ test("one failing diagram does not keep the others from showing", async () => {
   };
   const body = await render("```mermaid\nbad\n```\n\n```mermaid\ngood\n```\n", { highlight: fakeHighlighter().highlight, diagram });
   assert.match(body, /<code class="language-mermaid">bad\n<\/code>/);
-  assert.match(body, /<div class="mermaid"><svg>good<\/svg><\/div>/);
+  assert.deepEqual(diagramSvgs(body), ["<svg>good</svg>"]);
 });
 
 test("a diagram is centred and scales down to the page width", async () => {
   const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })("", "test", colors);
   const style = /<style>([\s\S]*)<\/style>/.exec(html)[1];
   assert.match(style, /\.mermaid \{[^}]*text-align: center;/);
-  assert.match(style, /\.mermaid svg \{ max-width: 100%; height: auto; \}/);
+  assert.match(style, /\.mermaid img \{ max-width: 100%; height: auto; \}/);
 });

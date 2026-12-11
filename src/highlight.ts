@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueCalls } from "./queue";
+import { queueCalls, retryOnce } from "./queue";
 import type { Highlight, Span } from "./render";
 
 interface Lexer {
@@ -11,21 +11,24 @@ interface Lexer {
   ready: Promise<Electron.WebContents>;
 }
 
+// A lexer that fails is replaced and the code tried once more; a second failure turns highlighting off until the
+// app restarts.
 export function createHighlighter(): Highlight {
   let lexer: Lexer | null = null;
   let failed = false;
+  // A lexer that failed or stopped answering is thrown away; the next call loads a fresh one.
+  const discard = (): void => {
+    if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
+    lexer = null;
+  };
+  const lexOnce = async (code: string): Promise<readonly Span[]> => {
+    lexer ??= openLexer();
+    const spans: unknown = await (await lexer.ready).executeJavaScript(`lex(${JSON.stringify(code)})`);
+    return toSpans(spans, code);
+  };
   const highlight = queueCalls<string, readonly Span[]>({
-    async run(code) {
-      if (failed) return [];
-      lexer ??= openLexer();
-      const spans: unknown = await (await lexer.ready).executeJavaScript(`lex(${JSON.stringify(code)})`);
-      return toSpans(spans, code);
-    },
-    // A lexer that stopped answering is thrown away; the next call loads a fresh one.
-    onTimeout() {
-      if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
-      lexer = null;
-    },
+    run: (code) => (failed ? Promise.resolve([]) : retryOnce(() => lexOnce(code), discard)),
+    onTimeout: discard,
     lengthOf: (code) => code.length,
     // Code over the limit, or code that takes too long, renders as plain code.
     fallback: [],
@@ -38,6 +41,7 @@ export function createHighlighter(): Highlight {
       // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
       if (!failed) fs.writeSync(2, `terminal-markdown-render: code highlighting is off: ${String(error)}\n`);
       failed = true;
+      discard();
       return [];
     }
   };
