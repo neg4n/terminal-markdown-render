@@ -13,6 +13,7 @@ import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
+import { decodeSource } from "./source";
 import { startSync } from "./sync";
 
 const SCHEME = "md";
@@ -284,7 +285,7 @@ async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
   let source: string;
   try {
-    source = await fs.promises.readFile(target, "utf8");
+    source = decodeSource(await fs.promises.readFile(target));
   } catch (error) {
     return notice(target, readFailure(error));
   }
