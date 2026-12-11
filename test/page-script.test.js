@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const { joinParts } = require("../dist/page-parts.js");
-const { applyPatch, MARKS, scrollToLine, setGeneration, TOP_LINE } = require("../dist/page-script.js");
+const { applyPatch, INSTALL, MARKS, scrollToLine, setGeneration, TOP_LINE } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
 const { diagram, highlight, SOURCE } = require("./mixed");
@@ -22,6 +22,7 @@ const MIXED = SOURCE.replace(/<details>[\s\S]*?<\/details>\n/, "<details><summar
 function pageOf(html) {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
   dom.window.scrollTo = () => {};
+  dom.window.eval(INSTALL);
   return dom;
 }
 

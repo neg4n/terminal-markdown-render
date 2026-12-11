@@ -21,7 +21,7 @@ import {
 } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
-import { applyPatch, GENERATION, generationMeta, scrollToLine, TOP_LINE } from "./page-script";
+import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
 import { planUpdate } from "./plan";
 import { createPageRenderer, likelyNeeds } from "./render";
@@ -83,12 +83,11 @@ async function startWindowsFor(target: string): Promise<void> {
 }
 interface Rendered {
   parts: PageParts;
-  html: string;
   // See RenderedParts.
   highlighting: Promise<boolean> | null;
 }
 // A page served, with the stat key its file had before the page read it.
-interface Answer extends Omit<Rendered, "html"> {
+interface Answer extends Rendered {
   stat: string;
 }
 interface Rendering {
@@ -207,6 +206,8 @@ page.webContents.on("input-event", (_event, input) => {
 });
 page.webContents.on("did-finish-load", () => {
   loadsFinished += 1;
+  // The page evaluates scripts in the order they are sent, so this runs before any call below.
+  void callPage(INSTALL);
   if (page) {
     follow(page.webContents.getURL());
     takeServed(page.webContents.getURL());
@@ -638,9 +639,8 @@ async function serve(target: string): Promise<Response> {
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
-      const { parts, highlighting } = reading.page;
-      remember(target, generation, { parts, highlighting, stat: reading.stat });
-      return htmlResponse(stamped(reading.page.html, generation), 200);
+      remember(target, generation, { ...reading.page, stat: reading.stat });
+      return htmlResponse(stamped(joinParts(reading.page.parts), generation), 200);
     }
     case "notice":
       return notice(target, reading.notice);
@@ -682,7 +682,7 @@ function renderingOf(target: string, source: string, colors: PageColors): Render
     colorsKey,
     controller,
     page: render(source, path.basename(target), colors, controller.signal, { highlightWait: HIGHLIGHT_WAIT_MS }).then(
-      ({ highlighting, ...parts }) => ({ parts, html: joinParts(parts), highlighting }),
+      ({ highlighting, ...parts }) => ({ parts, highlighting }),
     ),
   };
   rendering.set(target, job);

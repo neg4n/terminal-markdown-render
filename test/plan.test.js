@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL } = require("../dist/page-parts.js");
-const { applyPatch, setGeneration } = require("../dist/page-script.js");
+const { applyPatch, INSTALL, setGeneration } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { random } = require("./page-edits");
 
@@ -50,6 +50,7 @@ test("a patch turns the page on screen into the new page, for random edits", () 
   const outlines = ["<li>a</li>", "<li>b</li>"];
   // One page in jsdom, which each round sets to the page on screen and patches with the page function.
   const { window } = new JSDOM(joinParts(parts([], { outline: outlines[0] })), { runScripts: "outside-only" });
+  window.eval(INSTALL);
   const main = window.document.querySelector("main");
   const list = window.document.querySelector("ul");
   for (let round = 0; round < 2000; round++) {
