@@ -7,6 +7,7 @@ import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { createHighlighter } from "./highlight";
+import { decodePath } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
 import { startSync } from "./sync";
@@ -118,7 +119,11 @@ const sync = startSync({
   },
 });
 
-protocol.handle(SCHEME, (request) => serve(decodeURIComponent(new URL(request.url).pathname)));
+protocol.handle(SCHEME, (request) => {
+  const { pathname } = new URL(request.url);
+  const target = decodePath(pathname);
+  return target === null ? notFound(pathname) : serve(target);
+});
 
 page = root.loadURL(documentUrl(path.resolve(file)), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
@@ -143,11 +148,13 @@ page.onChange((state) => follow(state.url));
 function keepInPane(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const target = new URL(url);
-  const local = target.protocol === `${SCHEME}:` ? decodeURIComponent(target.pathname) : null;
-  if (local && isMarkdown(local)) return true;
+  const local = target.protocol === `${SCHEME}:`;
+  // An undecodable path names no file: a Markdown link to it shows the not found page, any other reveals nothing.
+  const file = local ? decodePath(target.pathname) : null;
+  if (local && isMarkdown(file ?? target.pathname)) return true;
   if (Date.now() - lastInput > CLICK_MS) return false;
-  if (local) shell.showItemInFolder(local);
-  else if (EXTERNAL_SCHEMES.has(target.protocol)) void shell.openExternal(target.href);
+  if (file) shell.showItemInFolder(file);
+  else if (!local && EXTERNAL_SCHEMES.has(target.protocol)) void shell.openExternal(target.href);
   return false;
 }
 
@@ -247,17 +254,19 @@ async function reload(): Promise<void> {
 }
 
 async function serve(target: string): Promise<Response> {
-  if (!fs.existsSync(target)) {
-    return new Response(`Not found: ${target}`, {
-      status: 404,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
+  if (!fs.existsSync(target)) return notFound(target);
   if (!isMarkdown(target)) return net.fetch(pathToFileURL(target).toString());
   const source = await fs.promises.readFile(target, "utf8");
   const html = await render(source, path.basename(target), pageColors(root.info.colors));
   return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
+  });
+}
+
+function notFound(target: string): Response {
+  return new Response(`Not found: ${target}`, {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8" },
   });
 }
 
@@ -269,8 +278,8 @@ function localMarkdown(url: string): string | null {
   if (!URL.canParse(url)) return null;
   const parsed = new URL(url);
   if (parsed.protocol !== `${SCHEME}:`) return null;
-  const target = decodeURIComponent(parsed.pathname);
-  return isMarkdown(target) ? target : null;
+  const target = decodePath(parsed.pathname);
+  return target !== null && isMarkdown(target) ? target : null;
 }
 
 function isMarkdown(target: string): boolean {
