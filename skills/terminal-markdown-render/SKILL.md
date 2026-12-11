@@ -39,5 +39,6 @@ Mermaid diagrams and math do not render. They show as plain code or text, so use
 
 - `unrecognized terminal` or `could not open pane`: the command cannot open a pane in this terminal. Give the user the command to run in a pane of their own.
 - `no such file`: the path is wrong, or the file is not written yet.
+- `not a file`: the path is a directory, or a symlink to a file that does not exist.
 
 The preview needs a terminal with the Kitty graphics protocol, such as Rex, kitty, Ghostty or WezTerm.

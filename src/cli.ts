@@ -8,6 +8,7 @@ import { callerTty, cannotOpenPanes, detect } from "@zenbu-labs/pixel/terminal";
 import type { Direction } from "@zenbu-labs/pixel/terminal";
 
 import { CLI_PID_ENV } from "./alive";
+import { fileProblem, placement } from "./args";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
        terminal-markdown-render --skill
@@ -42,7 +43,9 @@ async function main(): Promise<void> {
     return;
   }
   const options = parseOptions(commandLine);
-  if (options.split || !process.stdout.isTTY) {
+  const where = placement(options, process.stdout.isTTY);
+  if (where.kind === "invalid") fail(where.reason);
+  if (where.kind === "pane") {
     await openPane(options);
     return;
   }
@@ -57,7 +60,8 @@ function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLin
   const [input, ...extra] = positionals;
   if (!input || extra.length > 0) fail(USAGE.trimEnd());
   const file = path.resolve(input);
-  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) fail(`no such file: ${file}`);
+  const problem = fileProblem(file);
+  if (problem) fail(problem);
   return { file, split: parseDirection(values.split), size: parseSize(values.size) };
 }
 
