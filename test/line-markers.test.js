@@ -22,3 +22,8 @@ test("blocks nested in a list get no markers of their own", async () => {
   const body = await renderBody("- one\n\n  nested paragraph\n");
   assert.deepEqual([...body.matchAll(/<!--line:(\d+)-->/g)].map((match) => match[1]), ["1", "4"]);
 });
+
+test("a document with tens of thousands of blocks renders with its markers", async () => {
+  const body = await renderBody("word\n\n".repeat(40_000));
+  assert.match(body, /<!--line:79999--><p>word<\/p>\n<!--line:80001-->$/);
+});

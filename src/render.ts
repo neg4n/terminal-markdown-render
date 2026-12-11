@@ -85,8 +85,10 @@ function markLines<T extends Token[]>(tokens: T): T {
   }
   const last = tokens.at(-1);
   marked.push(lineMarker(last && !last.raw.endsWith("\n") ? line + 1 : line));
-  // Rewrites in place so the array keeps the lexer's `links` property.
-  tokens.splice(0, tokens.length, ...marked);
+  // Rewrites in place so the array keeps the lexer's `links` property. A loop, because spreading tens of thousands
+  // of tokens into one call exceeds the engine's argument limit.
+  tokens.length = 0;
+  for (const token of marked) tokens.push(token);
   return tokens;
 }
 
