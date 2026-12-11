@@ -224,7 +224,11 @@ async function evaluate(expression: string): Promise<number | null> {
 
 function follow(url: string): void {
   const shown = localMarkdown(url);
-  if (!shown || shown === watched) return;
+  if (!shown) return;
+  if (shown === watched) {
+    retarget();
+    return;
+  }
   if (watched) fs.unwatchFile(watched, onFileChange);
   watched = shown;
   shownFile = realpath(shown);
@@ -236,6 +240,17 @@ function follow(url: string): void {
   fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
   sync.send({ file: shownFile });
+}
+
+// A symlink pointed at another file shows that file, which editors know by its own real path. The line an
+// editor asked for belonged to the previous file; editors answer the announcement with their line.
+function retarget(): void {
+  if (!watched) return;
+  const real = realpath(watched);
+  if (real === shownFile) return;
+  shownFile = real;
+  clientLine = null;
+  sync.send({ file: real });
 }
 
 function realpath(target: string): string {
