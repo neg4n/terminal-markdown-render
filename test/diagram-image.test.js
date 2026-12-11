@@ -38,9 +38,20 @@ test("a root with a height, a comma-separated viewBox and a > in a value is size
   );
 });
 
-test("a root without a usable viewBox stays as it is", () => {
-  for (const root of ['<svg width="100%" xmlns="http://www.w3.org/2000/svg">', '<svg viewBox="0 0 0 10" width="5">']) {
-    assert.equal(shownSvg(diagramImage(root + body)), root + body);
+test("a root without a viewBox stays as it is", () => {
+  const root = '<svg width="100%" xmlns="http://www.w3.org/2000/svg">';
+  assert.equal(shownSvg(diagramImage(root + body)), root + body);
+});
+
+test("a viewBox of decimal numbers sizes the root, in any of their written forms", () => {
+  const root = '<svg viewBox="-1.5e1 +2 1E2 .5">';
+  assert.match(shownSvg(diagramImage(root + body)), /^<svg viewBox="-1.5e1 \+2 1E2 .5" width="100" height="0.5">/);
+});
+
+test("a viewBox that is not four decimal numbers with a positive finite size is not a diagram", () => {
+  const viewBoxes = ["0 0 0x10 0x10", "0 0 0 10", "0 0 10 -1", "0 0 1e999 10", "0 0 10", "0 0 10 10 10", "0 0 10px 10"];
+  for (const viewBox of [...viewBoxes, "0 0 Infinity 10", "0 0 NaN 10", "0 0  10", ",0 0 10 10", "0 0 1_0 10"]) {
+    assert.equal(diagramImage(`<svg viewBox="${viewBox}">${body}`), null, viewBox);
   }
 });
 
