@@ -29,6 +29,7 @@ A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` o
 
 - GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks.
 - Fenced code blocks, highlighted when the fence names a language. A block over 100,000 characters shows uncolored. A `diff` or `patch` block shows added lines green, removed lines red and hunk headers cyan.
+- Footnotes: `[^1]` in the text and `[^1]: note` anywhere in the file. Indent a note's further paragraphs by four spaces. The notes show at the end of the page.
 - Emoji shortcodes such as `:tada:`, with GitHub's names. GitHub's image-only ones such as `:octocat:` stay text.
 - GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`.
 - Images from a relative path or from the web. A root-relative path such as `/docs/logo.png` points at the repository root, as on GitHub; links work the same way.

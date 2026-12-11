@@ -3,6 +3,8 @@ import type { Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
+import { footnotes, type Footnotes } from "./footnotes";
+import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
@@ -37,7 +39,7 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer(highlight: Highlight): Render {
-  let markdown: Promise<Marked> | undefined;
+  let markdown: Promise<Markdown> | undefined;
   return async (source, title, colors) => {
     markdown ??= loadShortcodes().then(markdownFor);
     const body = await toHtml(await markdown, highlight, source);
@@ -50,8 +52,12 @@ export function createRenderer(highlight: Highlight): Render {
 
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
-async function toHtml(markdown: Marked, highlight: Highlight, source: string): Promise<string> {
-  const tokens = markLines(markdown.lexer(source));
+async function toHtml({ markdown, footnotes }: Markdown, highlight: Highlight, source: string): Promise<string> {
+  const lexed = markdown.lexer(source);
+  const section = footnotes.section(lexed);
+  const tokens = markLines(lexed);
+  // Before the closing marker, so that marker still stands for the end of the document.
+  if (section) tokens.splice(tokens.length - 1, 0, section);
   const extensionWalk = markdown.defaults.walkTokens;
   const blocks: Tokens.Code[] = [];
   markdown.walkTokens(tokens, (token) => {
@@ -82,12 +88,18 @@ async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise
   token.escaped = true;
 }
 
-function markdownFor(shortcodes: Shortcodes): Marked {
+interface Markdown {
+  markdown: Marked;
+  footnotes: Footnotes;
+}
+
+function markdownFor(shortcodes: Shortcodes): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
   let slugging = false;
-  return new Marked(markedGitHubAlerts(alertOptions), emojiExtension(shortcodes, () => slugging), {
+  const footnoteMarkdown = footnotes(() => slugging);
+  const markdown = new Marked(markedGitHubAlerts(alertOptions), emojiExtension(shortcodes, () => slugging), footnoteMarkdown.extension, {
     gfm: true,
     renderer: {
       html({ text }) {
@@ -119,6 +131,7 @@ function markdownFor(shortcodes: Shortcodes): Marked {
       },
     },
   });
+  return { markdown, footnotes: footnoteMarkdown };
 }
 
 // Puts <!--line:N--> before each top-level block, N being its 1-based source line, and one after the last block
@@ -230,10 +243,6 @@ function unescapeHtml(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
 function stylesheet(colors: PageColors): string {
   const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan } = colors;
   return `
@@ -265,6 +274,8 @@ function stylesheet(colors: PageColors): string {
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
+  .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .markdown-alert { border-left: 3px solid var(--alert); padding: 2px 0 2px 14px; }
   .markdown-alert-title { display: flex; align-items: center; gap: 8px; color: var(--alert); font-weight: 600; margin-bottom: 0.4em; }
   .markdown-alert-icon { display: flex; } .markdown-alert-icon svg { fill: currentColor; }

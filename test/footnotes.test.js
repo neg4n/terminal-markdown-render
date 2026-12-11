@@ -1,0 +1,73 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const { fakeHighlighter, renderBody } = require("./renderer");
+
+const notes = [
+  "Text with a note[^1] and another[^named] and repeat[^1].",
+  "",
+  "[^1]: First note.",
+  "[^named]: Named note with **bold**.",
+  "",
+  "    indented continuation para",
+  "",
+  "After the notes.",
+  "",
+].join("\n");
+
+test("references link to their notes, numbered by first reference", async () => {
+  const body = await renderBody(notes);
+  const ref = (label, id, number) =>
+    `<sup><a href="#fn-${label}" id="${id}" data-footnote-ref aria-describedby="footnote-label">${number}</a></sup>`;
+  assert.ok(
+    body.includes(
+      `<p>Text with a note${ref("1", "fnref-1", 1)} and another${ref("named", "fnref-named", 2)} ` +
+        `and repeat${ref("1", "fnref-1-2", 1)}.</p>`,
+    ),
+  );
+});
+
+test("one section at the end lists the notes with a back link per reference", async () => {
+  const body = await renderBody(notes);
+  assert.equal(body.match(/<section/g).length, 1);
+  const section = /<section data-footnotes class="footnotes">([\s\S]*)<\/section>\n<!--line:9-->$/.exec(body)[1];
+  assert.equal(
+    section,
+    [
+      '<h2 id="footnote-label" class="sr-only">Footnotes</h2>',
+      "<ol>",
+      '<li id="fn-1">',
+      '<p>First note. <a href="#fnref-1" data-footnote-backref aria-label="Back to reference 1">↩</a> ' +
+        '<a href="#fnref-1-2" data-footnote-backref aria-label="Back to reference 1-2">↩<sup>2</sup></a></p>',
+      "</li>",
+      '<li id="fn-named">',
+      "<p>Named note with <strong>bold</strong>.</p>",
+      '<p>indented continuation para <a href="#fnref-named" data-footnote-backref aria-label="Back to reference 2">↩</a></p>',
+      "</li>",
+      "</ol>",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("blocks after a definition keep their line markers", async () => {
+  const body = await renderBody(notes);
+  assert.match(body, /<!--line:8--><p>After the notes.<\/p>/);
+  const source = "Ref[^a].\n\n[^a]: lazy\ncontinued\n\n    ```js\n    code\n    ```\n# After\n\npara\n";
+  const { highlight, calls } = fakeHighlighter();
+  const nested = await renderBody(source, highlight);
+  assert.match(nested, /<!--line:9--><h1 id="after">After<\/h1>\n<!--line:11--><p>para<\/p>/);
+  assert.deepEqual(calls, ["code"]);
+  assert.match(nested, /<p>lazy\ncontinued<\/p>\n<pre><code class="language-js"><span class="t-keyword">code<\/span>/);
+});
+
+test("a note ending in a list gets its back link after the list", async () => {
+  const body = await renderBody("Nested[^n].\n\n[^n]: Para one.\n\n    - list in note\n");
+  assert.match(body, /<ul>\n<li>list in note<\/li>\n<\/ul>\n<a href="#fnref-n" data-footnote-backref[^>]*>↩<\/a>\n<\/li>/);
+});
+
+test("unreferenced notes are dropped and references without a note stay text", async () => {
+  const body = await renderBody("Missing[^nope] here.\n\n[^unused]: Never referenced.\n");
+  assert.match(body, /<p>Missing\[\^nope\] here.<\/p>/);
+  assert.doesNotMatch(body, /Never referenced|<section/);
+});
