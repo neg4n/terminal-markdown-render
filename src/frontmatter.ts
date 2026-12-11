@@ -35,6 +35,11 @@ export function frontmatter(): Frontmatter {
     if (!match || yaml === undefined) return { token: undefined, body: source };
     const body = source.slice(match[0].length);
     const document = parseDocument(yaml);
+    // Empty front matter shows nothing. A space token still counts its lines for the line markers.
+    if (document.errors.length === 0 && document.contents === null) {
+      const space: Tokens.Space = { type: "space", raw: match[0] };
+      return { token: space, body };
+    }
     if (document.errors.length > 0 || !isMap(document.contents)) {
       const code: Tokens.Code = { type: "code", raw: match[0], lang: "yaml", text: yaml.replace(/\n$/, "") };
       return { token: code, body };
@@ -62,9 +67,9 @@ function cell(node: unknown): string {
   return `<div>${escapeHtml(text(node))}</div>`;
 }
 
-// A scalar's value as text, an empty value as nothing, and an alias as written.
+// A scalar as written, so `1.10` stays `1.10`, an empty value as nothing, and an alias as written.
 function text(node: unknown): string {
-  if (isScalar(node)) return node.value === null ? "" : String(node.value);
+  if (isScalar(node)) return node.value === null ? "" : (node.source ?? String(node.value));
   if (isAlias(node)) return `*${node.source}`;
   return node === null || node === undefined ? "" : String(node);
 }

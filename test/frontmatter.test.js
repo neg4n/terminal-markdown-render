@@ -30,6 +30,17 @@ test("front matter that is not a YAML mapping shows as a yaml code block", async
   assert.match(scalar, /<code class="language-yaml"><span class="t-keyword">just<\/span> text\n<\/code>/);
 });
 
+test("front matter values show as written", async () => {
+  const source = "---\nversion: 1.10\nzip: 01234\nhex: 0x1F\nbig: 12345678901234567890\ne: 1e3\nok: yes\nquoted: 'a''b'\nnone: ~\n---\n";
+  const cells = [...(await renderBody(source)).matchAll(/<td><div>([^<]*)<\/div><\/td>/g)].map((match) => match[1]);
+  assert.deepEqual(cells, ["1.10", "01234", "0x1F", "12345678901234567890", "1e3", "yes", "a&#39;b", ""]);
+});
+
+test("empty front matter shows nothing and keeps the line markers right", async () => {
+  const body = await renderBody("---\n---\nText.\n");
+  assert.equal(body, "<!--line:3--><p>Text.</p>\n<!--line:4-->");
+});
+
 test("dashes after the start of the document are a rule and a heading", async () => {
   const later = withoutButtons(await renderBody("text\n\n---\na: b\n---\n"));
   assert.match(later, /<hr>\n<!--line:4--><h2 id="a-b">a: b<\/h2>/);
