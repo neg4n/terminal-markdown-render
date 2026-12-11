@@ -62,6 +62,9 @@ function markdownFor(highlight: Highlight): Marked {
       token.escaped = true;
     },
     renderer: {
+      html({ text }) {
+        return filterTags(text);
+      },
       heading({ tokens, depth }) {
         const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
         slugsByParser.set(this.parser, slugs);
@@ -94,6 +97,15 @@ function markLines<T extends Token[]>(tokens: T): T {
 
 function lineMarker(line: number): Tokens.HTML {
   return { type: "html", raw: "", text: `<!--line:${line}-->`, block: true, pre: false };
+}
+
+// GFM's tagfilter: the opening `<` of these tags becomes `&lt;`, so a stray `<textarea>` or `<style>` in the source
+// cannot swallow or restyle the rest of the page. The name has to end the tag name, as in cmark-gfm.
+const DISALLOWED_TAG =
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\v\f\r>]|\/>|$))/gi;
+
+function filterTags(html: string): string {
+  return html.replace(DISALLOWED_TAG, "&lt;");
 }
 
 function slugify(text: string): string {
