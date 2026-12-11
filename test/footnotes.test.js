@@ -120,6 +120,13 @@ test("a heading does not take an id the footnotes use", async () => {
   assert.deepEqual(ids(note), ["fn-a-1", "fnref-a-2-1", "fnref-a", "fnref-a-2", "footnote-label", "fn-a"]);
 });
 
+test("references in an alert and in a listed note are numbered in reading order", async () => {
+  const body = await renderBody("> [!NOTE]\n> See[^b].\n\nThen[^a].\n\n[^a]: A, with[^c].\n[^b]: B.\n[^c]: C.\n");
+  const numbers = [...body.matchAll(/href="#fn-(\w)"[^>]*>(\d)</g)].map((match) => `${match[1]}${match[2]}`);
+  assert.deepEqual(numbers, ["b1", "a2", "c3"]);
+  assert.deepEqual([...body.matchAll(/<li id="fn-(\w)">/g)].map((match) => match[1]), ["b", "a", "c"]);
+});
+
 test("a heading keeps an id that the document's footnotes do not use", async () => {
   assert.deepEqual(ids(await renderBody("# Footnote label\n\n# fn-a\n")), ["footnote-label", "fn-a"]);
   const unused = await renderBody("# fn-b\n\n# fn-a\n\n# fnref-a-2\n\ntext [^a]\n\n[^a]: note\n\n[^b]: unused\n");

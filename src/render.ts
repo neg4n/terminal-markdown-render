@@ -170,19 +170,23 @@ async function toHtml(
   const { token: front, body } = await frontmatter.split(text);
   const lexed = markdown.lexer(body);
   if (front) lexed.unshift(front);
-  const section = footnotes.section(lexed, (inside, visit) => {
-    markdown.walkTokens(inside, visit);
-  });
+  const citations = footnotes.citations(lexed);
   const tokens = markLines(lexed);
   const end = tokens.splice(-1);
   const extensionWalk = markdown.defaults.walkTokens;
   const codes: Tokens.Code[] = [];
   let math = false;
-  markdown.walkTokens(section ? [...tokens, section] : tokens, (token) => {
+  const visit = (token: Token): void => {
+    citations?.cite(token);
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
     else if (isCode(token)) codes.push(token);
+  };
+  markdown.walkTokens(tokens, visit);
+  // The notes the document lists, walked after its text as their section comes after it.
+  const section = citations?.section((content) => {
+    markdown.walkTokens(content, visit);
   });
   // The HTML filter decodes the character references in info strings.
   if (codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();

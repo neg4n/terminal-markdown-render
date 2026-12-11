@@ -20,14 +20,21 @@ interface Reference {
   readonly id: string;
 }
 
-// Calls `visit` with each token of `tokens` and every token inside it, in reading order.
-export type Walk = (tokens: Token[], visit: (token: Token) => void) => void;
+// The references of one document, numbered as the document's walk meets them.
+export interface Citations {
+  // Called with each token of the document's text and every token inside it, in reading order.
+  cite(token: Token): void;
+  // Calls `walk` with the content of each listed note, in turn, after the document's text: a listed note can
+  // reference further notes, which are listed after it. `walk` cites each token inside. Gives the section that lists
+  // the referenced notes, or undefined if none is.
+  section(walk: (content: Token[]) => void): Tokens.Generic | undefined;
+}
 
 export interface Footnotes {
   extension: MarkedExtension;
-  // Numbers the references of the document lexed into `tokens` and gives the section that lists the referenced
-  // notes, or undefined if none is.
-  section(tokens: Token[], walk: Walk): Tokens.Generic | undefined;
+  // The citations of the document lexed into `tokens`, or undefined when it defines no note, so no token in it is a
+  // reference.
+  citations(tokens: Token[]): Citations | undefined;
   // The ids the section and the references to its notes take, as the browser reads them.
   ids(section: Tokens.Generic): string[];
 }
@@ -119,7 +126,8 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
     ],
   };
 
-  function section(tokens: Token[], walk: Walk): Tokens.Generic | undefined {
+  function citations(tokens: Token[]): Citations | undefined {
+    if ((definitionsByDocument.get(tokens)?.size ?? 0) === 0) return undefined;
     const cited: Definition[] = [];
     const used = new Set<string>();
     const cite = (token: Token): void => {
@@ -132,17 +140,17 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
       definition.references.push(id);
       references.set(token, { label: definition.label, number: definition.number, id });
     };
-    walk(tokens, cite);
-    // A listed note can reference further notes, which are listed after it.
-    for (let index = 0; index < cited.length; index++) {
-      const definition = cited[index];
-      if (definition) walk(definition.content, cite);
-    }
-    if (cited.length === 0) return undefined;
-    // The notes' content goes in `tokens` so that walking the document reaches the code blocks in them.
-    const token = { type: "footnotes", raw: "", tokens: cited.flatMap((definition) => definition.content) };
-    sections.set(token, cited);
-    return token;
+    const section = (walk: (content: Token[]) => void): Tokens.Generic | undefined => {
+      for (let index = 0; index < cited.length; index++) {
+        const definition = cited[index];
+        if (definition) walk(definition.content);
+      }
+      if (cited.length === 0) return undefined;
+      const token = { type: "footnotes", raw: "", tokens: cited.flatMap((definition) => definition.content) };
+      sections.set(token, cited);
+      return token;
+    };
+    return { cite, section };
   }
 
   function ids(section: Tokens.Generic): string[] {
@@ -151,7 +159,7 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
     return reserved;
   }
 
-  return { extension, section, ids };
+  return { extension, citations, ids };
 }
 
 function uniqueId(used: Set<string>, base: string): string {
