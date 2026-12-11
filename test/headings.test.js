@@ -1,11 +1,33 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { renderBody } = require("./renderer");
+const { createRenderer } = require("../dist/render.js");
+const { colors, fakeHighlighter, renderBody, withoutAnchors } = require("./renderer");
 
 test("a heading gets its slug as id", async () => {
-  const body = await renderBody("## Getting Started, Fast!\n");
+  const body = withoutAnchors(await renderBody("## Getting Started, Fast!\n"));
   assert.match(body, /<h2 id="getting-started-fast">Getting Started, Fast!<\/h2>/);
+});
+
+test("a heading with an id ends in a labelled link to itself with the link icon", async () => {
+  const body = await renderBody('## Say "hi" & a < b\n');
+  const heading = /<h2 id="say-hi--a--b">Say &quot;hi&quot; &amp; a &lt; b(<a [^>]*>)(<svg [\s\S]*?<\/svg>)<\/a><\/h2>/.exec(body);
+  assert.ok(heading, body);
+  assert.equal(heading[1], '<a class="anchor" href="#say-hi--a--b" aria-label="Permalink: Say &#34;hi&#34; &#38; a &#60; b">');
+  assert.match(heading[2], /aria-hidden="true"/);
+});
+
+test("a heading without an id has no permalink", async () => {
+  const body = await renderBody("# !!!\n");
+  assert.equal(body, "<!--line:1--><h1>!!!</h1>\n<!--line:2-->");
+});
+
+test("the permalink sits in the left gutter and shows on hover or focus", async () => {
+  const html = await createRenderer(fakeHighlighter().highlight)("", "test", colors);
+  const style = /<style>([\s\S]*)<\/style>/.exec(html)[1];
+  assert.match(style, /\.anchor\[href\] \{ position: absolute; left: -24px;[^}]*opacity: 0;/);
+  assert.match(style, /h2:hover > \.anchor/);
+  assert.match(style, /\.anchor:focus-visible \{ opacity: 1; \}/);
 });
 
 test("a repeated heading gets a numbered id", async () => {

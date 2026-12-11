@@ -1,11 +1,11 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { fakeHighlighter, renderBody } = require("./renderer");
+const { fakeHighlighter, renderBody, withoutAnchors } = require("./renderer");
 
 test("front matter shows as a table of keys and values, lists and mappings as nested tables", async () => {
   const source = "---\ntitle: Example <b>\ntags: [a, b]\nauthor:\n  name: X\n---\n\n# After\n";
-  const body = await renderBody(source);
+  const body = withoutAnchors(await renderBody(source));
   const table =
     "<table><thead><tr><th>title</th><th>tags</th><th>author</th></tr></thead><tbody><tr>" +
     "<td><div>Example &#60;b&#62;</div></td>" +
@@ -31,8 +31,8 @@ test("front matter that is not a YAML mapping shows as a yaml code block", async
 });
 
 test("dashes after the start of the document are a rule and a heading", async () => {
-  const later = await renderBody("text\n\n---\na: b\n---\n");
+  const later = withoutAnchors(await renderBody("text\n\n---\na: b\n---\n"));
   assert.match(later, /<hr>\n<!--line:4--><h2 id="a-b">a: b<\/h2>/);
-  const quoted = await renderBody("> ---\n> a: b\n> ---\n");
+  const quoted = withoutAnchors(await renderBody("> ---\n> a: b\n> ---\n"));
   assert.match(quoted, /<blockquote>\n<hr>\n<h2 id="a-b">a: b<\/h2>/);
 });

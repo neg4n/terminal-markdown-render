@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { renderBody } = require("./renderer");
+const { renderBody, withoutAnchors } = require("./renderer");
 
 test("known shortcodes become emoji, also next to text and to each other", async () => {
   const body = await renderBody(":tada: :+1: :thumbsup: :heart: and text:tada:no :+1::rocket:\n");
@@ -32,7 +32,7 @@ test("shortcodes in code, raw HTML, link destinations and autolinks stay as writ
 });
 
 test("a heading's id is made from the shortcode and its text shows the emoji", async () => {
-  const body = await renderBody("## Hello :tada:\n\n## Emoji **:rocket:** here\n");
+  const body = withoutAnchors(await renderBody("## Hello :tada:\n\n## Emoji **:rocket:** here\n"));
   assert.match(body, /<h2 id="hello-tada">Hello 🎉<\/h2>/);
   assert.match(body, /<h2 id="emoji-rocket-here">Emoji <strong>🚀<\/strong> here<\/h2>/);
 });

@@ -34,4 +34,9 @@ async function renderBody(source, highlight = fakeHighlighter().highlight) {
   return body[1];
 }
 
-module.exports = { colors, fakeHighlighter, renderBody };
+// The rendered page without the permalink icons of its headings, for tests about something else.
+function withoutAnchors(html) {
+  return html.replace(/<a class="anchor" [^>]*>[\s\S]*?<\/a>/g, "");
+}
+
+module.exports = { colors, fakeHighlighter, renderBody, withoutAnchors };

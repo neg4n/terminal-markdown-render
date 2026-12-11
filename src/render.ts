@@ -7,6 +7,7 @@ import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
+import { LINK_ICON } from "./octicons";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -149,9 +150,12 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
           slugging = false;
         }
         const id = uniqueSlug(slugs, slugify(text));
+        const content = this.parser.parseInline(tokens);
         // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
-        const attribute = id === "" ? "" : ` id="${id}"`;
-        return `<h${depth}${attribute}>${this.parser.parseInline(tokens)}</h${depth}>\n`;
+        if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
+        // GitHub labels the permalink with the text the slug is made from.
+        const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${LINK_ICON}</a>`;
+        return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
     },
   });
@@ -284,6 +288,10 @@ function stylesheet(colors: PageColors): string {
   h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid ${hairline}; }
   h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid ${hairline}; }
   h3 { font-size: 1.1em; } h4, h5, h6 { font-size: 1em; } h6 { color: ${muted}; }
+  h1, h2, h3, h4, h5, h6 { position: relative; }
+  .anchor[href] { position: absolute; left: -24px; top: 0; width: 24px; height: 1.25em; display: flex; align-items: center; opacity: 0; color: ${fg}; }
+  .anchor svg { fill: currentColor; }
+  h1:hover > .anchor, h2:hover > .anchor, h3:hover > .anchor, h4:hover > .anchor, h5:hover > .anchor, h6:hover > .anchor, .anchor:focus-visible { opacity: 1; }
   body > :first-child { margin-top: 0; }
   p, ul, ol, pre, table, blockquote, .markdown-alert { margin: 0 0 1em; }
   ul, ol { padding-left: 2em; } ol ol { list-style-type: lower-roman; } ol ol ol { list-style-type: lower-alpha; }
