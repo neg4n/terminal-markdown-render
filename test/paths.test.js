@@ -1,7 +1,19 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { decodePath } = require("../dist/paths.js");
+const { decodePath, hasMarkdownExtension } = require("../dist/paths.js");
+
+test("hasMarkdownExtension accepts the Markdown extensions in any case", () => {
+  for (const name of ["a.md", "a.markdown", "a.mdown", "a.mkdn", "a.mkd", "a.mdx", "/x/README.MD", "b.MdX"]) {
+    assert.equal(hasMarkdownExtension(name), true, name);
+  }
+});
+
+test("hasMarkdownExtension rejects other files", () => {
+  for (const name of ["notes.txt", "README", "image.png", "a.md.bak", "/x/md", "a.mdxx"]) {
+    assert.equal(hasMarkdownExtension(name), false, name);
+  }
+});
 
 test("decodePath decodes percent escapes", () => {
   assert.equal(decodePath("/notes/my%20file.md"), "/notes/my file.md");

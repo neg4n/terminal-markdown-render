@@ -9,7 +9,7 @@ import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 import { createHighlighter } from "./highlight";
 import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
 import type { Notice } from "./notice";
-import { decodePath } from "./paths";
+import { decodePath, hasMarkdownExtension } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
 import { startSync } from "./sync";
@@ -81,6 +81,8 @@ const CSP = [
 
 const file = process.argv[2];
 if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
+// The file the preview was started with renders as Markdown whatever its extension.
+const mainFile = path.resolve(file);
 
 const render = createRenderer(createHighlighter());
 let page: WebViewHandle | null = null;
@@ -127,7 +129,7 @@ protocol.handle(SCHEME, (request) => {
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
 
-page = root.loadURL(documentUrl(path.resolve(file)), {
+page = root.loadURL(documentUrl(mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
 page.webContents.on("will-navigate", (event) => {
@@ -317,7 +319,7 @@ function localMarkdown(url: string): string | null {
 }
 
 function isMarkdown(target: string): boolean {
-  return /\.(md|markdown)$/i.test(target);
+  return target === mainFile || hasMarkdownExtension(target);
 }
 
 function pageColors(terminal: TerminalColors): PageColors {

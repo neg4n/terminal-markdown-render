@@ -15,7 +15,7 @@ terminal-markdown-render path/to/file.md
 
 When an agent runs the command, the preview opens in a new pane to the right of the agent's pane and the command returns at once with exit code 0. The preview keeps running in that pane until the user quits it with `q` or `ctrl+c`.
 
-- The file must exist, so write it first.
+- The file must exist, so write it first. It renders as Markdown whatever its extension.
 - `--split right|left|down|up` picks the side. `--size 0.4` sets the new pane's share of the split, from 0.2 to 0.95.
 - If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. The first run downloads a browser runtime of about 260 MB, so tell the user before you start it.
 
@@ -23,7 +23,7 @@ When an agent runs the command, the preview opens in a new pane to the right of 
 
 The preview reloads when the file changes on disk and keeps its scroll position. After an edit, do nothing. A second run opens a second preview of the same file.
 
-A link to another `.md` file opens that file in the same preview, and the preview then reloads when that file changes. Web links open in the user's browser.
+A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` or `.mdx`) opens that file in the same preview, and the preview then reloads when that file changes. Web links open in the user's browser.
 
 ## What renders
 
