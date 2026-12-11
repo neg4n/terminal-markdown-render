@@ -77,13 +77,13 @@ test("a save to a document whose raw HTML spans blocks patches, and one whose ra
   assert.deepEqual(await save(`${PLAIN}\n<div>\n\n*a*</b>\n`), { reloads: 1, patches: 0 });
 });
 
-test("a save that adds the first formula or the first code block reloads", async () => {
+test("a save that adds the first formula reloads, and one that adds the first code block patches", async () => {
   await save(PLAIN);
   await show();
   assert.deepEqual(await save(`${PLAIN}\nA formula $x^2$.\n`), { reloads: 1, patches: 0 });
   await save(PLAIN);
   await show();
-  assert.deepEqual(await save(`${PLAIN}\n\`\`\`js\nconst x = 1;\n\`\`\`\n`), { reloads: 1, patches: 0 });
+  assert.deepEqual(await save(`${PLAIN}\n\`\`\`js\nconst x = 1;\n\`\`\`\n`), { reloads: 0, patches: 1 });
 });
 
 test("a file that cannot be shown, and a notice on screen, reload", async () => {

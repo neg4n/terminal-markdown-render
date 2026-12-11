@@ -20,13 +20,10 @@ export function iconUse(icon: Icon): string {
   return `<svg aria-hidden="true" width="16" height="16"><use href="#${iconId(icon)}"/></svg>`;
 }
 
-// One hidden SVG that defines each icon in `icons` once, or nothing when there are none. It takes no space, and it
-// goes before <main> so that <main> keeps only the document.
-export function iconSprite(icons: ReadonlySet<Icon>): string {
-  const symbols = [...ICON_PATHS]
-    .filter(([icon]) => icons.has(icon))
-    .map(([icon, paths]) => `<symbol id="${iconId(icon)}" viewBox="0 0 16 16">${paths}</symbol>`)
-    .join("");
-  if (symbols === "") return "";
-  return `<svg aria-hidden="true" width="0" height="0" style="position: absolute">${symbols}</svg>`;
-}
+// One hidden SVG that defines each icon once. Every page has all of them, so that the page's shell stays the same
+// when its first heading or code block comes or its last goes. It takes no space, and it goes before <main> so that
+// <main> keeps only the document.
+const SYMBOLS = [...ICON_PATHS]
+  .map(([icon, paths]) => `<symbol id="${iconId(icon)}" viewBox="0 0 16 16">${paths}</symbol>`)
+  .join("");
+export const ICON_SPRITE = `<svg aria-hidden="true" width="0" height="0" style="position: absolute">${SYMBOLS}</svg>`;

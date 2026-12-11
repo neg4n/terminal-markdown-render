@@ -43,12 +43,12 @@ test("a top line read the page never answers still reloads, and later saves stil
   await app.show();
   hangOnce((script) => script.endsWith(".topLine()"));
   const reloads = pane.reloads;
-  // The first code block changes the page's shell, so the page reloads.
-  write(`${PLAIN}\n\`\`\`js\nx\n\`\`\`\n`);
+  // The first formula changes the page's shell, so the page reloads.
+  write(`${PLAIN}\nA formula $x^2$.\n`);
   assert.ok(await until(() => pane.reloads === reloads + 1, 1500), "the reload goes on without the top line");
   app.answer = null;
   await app.show();
-  assert.deepEqual(await app.save(`${PLAIN.replace("One", "Third")}\n\`\`\`js\nx\n\`\`\`\n`), { reloads: 0, patches: 1 });
+  assert.deepEqual(await app.save(`${PLAIN.replace("One", "Third")}\nA formula $x^2$.\n`), { reloads: 0, patches: 1 });
   assert.match(app.text(), /Third paragraph/);
   fs.rmSync(file);
   const before = pane.reloads;

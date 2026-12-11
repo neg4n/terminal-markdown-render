@@ -40,8 +40,8 @@ test("a save while the page navigates to another document reloads instead of pat
 test("a save after a reload was asked for, before the page loaded again, reloads instead of patching", async () => {
   await app.save(PLAIN);
   await app.show();
-  // The first code block changes the page's shell.
-  assert.deepEqual(await app.save(CODE("x")), { reloads: 1, patches: 0 });
+  // The first formula changes the page's shell.
+  assert.deepEqual(await app.save(`${PLAIN}\nA formula $x^2$.\n`), { reloads: 1, patches: 0 });
   assert.deepEqual(await app.save(PLAIN.replace("One", "Eins")), { reloads: 1, patches: 0 });
 });
 

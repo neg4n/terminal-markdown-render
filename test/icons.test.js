@@ -19,7 +19,7 @@ function icons(html) {
   return { defined, used };
 }
 
-test("each icon a page uses is defined once before main, and every button refers to it", async () => {
+test("each icon is defined once before main, and every button refers to it", async () => {
   const html = await page("# One\n\n```js\na\n```\n\n## Two\n\n```\nb\n```\n");
   const { defined, used } = icons(html);
   assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check"]);
@@ -38,12 +38,11 @@ test("each icon a page uses is defined once before main, and every button refers
   );
 });
 
-test("a page defines only the icons it uses", async () => {
-  assert.deepEqual(icons(await page("# Only a heading\n")).defined, ["tmr.icon-link"]);
-  assert.deepEqual(icons(await page("```\ncode\n```\n")).defined, ["tmr.icon-copy", "tmr.icon-check"]);
-  const plain = await page("Just text, and a heading with no id:\n\n# !!!\n");
-  assert.deepEqual(icons(plain), { defined: [], used: [] });
-  assert.match(plain, /<body><main>/);
+test("a page defines every icon whether it uses it or not, so its shell does not change with its blocks", async () => {
+  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check"];
+  assert.deepEqual(icons(await page("# Only a heading\n")).defined, all);
+  assert.deepEqual(icons(await page("```\ncode\n```\n")).defined, all);
+  assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), { defined: all, used: [] });
 });
 
 test("raw HTML cannot take the id or name of an icon or the outline, however it spells it", async () => {
@@ -72,7 +71,7 @@ test("raw HTML keeps an id that only looks like a reserved one", async () => {
   }
 });
 
-test("every icon a page draws is in its sprite, and every icon in its sprite is drawn", async () => {
+test("every icon a page draws is in its sprite", async () => {
   const documents = [
     "",
     "# Heading\n",
@@ -82,10 +81,9 @@ test("every icon a page draws is in its sprite, and every icon in its sprite is 
   ];
   for (const source of documents) {
     const html = await page(source);
-    const sprite = /<body>(<svg [^>]*>(?:<symbol [\s\S]*?<\/symbol>)+<\/svg>)?<main>/.exec(html);
+    const sprite = /<body>(<svg [^>]*>(?:<symbol [\s\S]*?<\/symbol>)+<\/svg>)<main>/.exec(html);
     assert.ok(sprite, source);
-    const symbols = new Set([...(sprite[1] ?? "").matchAll(/<symbol id="([^"]+)"/g)].map((match) => match[1]));
-    const drawn = new Set([...html.matchAll(/<use href="#([^"]+)"/g)].map((match) => match[1]));
-    assert.deepEqual([...drawn].sort(), [...symbols].sort(), source);
+    const symbols = new Set([...sprite[1].matchAll(/<symbol id="([^"]+)"/g)].map((match) => match[1]));
+    for (const [, id] of html.matchAll(/<use href="#([^"]+)"/g)) assert.ok(symbols.has(id), `${source}: ${id}`);
   }
 });

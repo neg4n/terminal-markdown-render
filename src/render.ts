@@ -11,7 +11,7 @@ import { escapeHtml } from "./html";
 import { createLru, Renders, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { fitsKatex, formulaRenderer, loadMath, MATH_TOKENS, mathExtension, mathStyle } from "./math";
-import { iconSprite, iconUse, type Icon } from "./icons";
+import { ICON_SPRITE, iconUse } from "./icons";
 import { nestingLimit } from "./nesting";
 import { outlineAround, outlineEntries, type OutlineHeading } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
@@ -142,7 +142,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
     let finished = false;
     try {
       const draw = diagram && ((code: string) => drawImage(code, colors.scheme, { diagram, images, drawing }, use));
-      const { prelude, blocks, tail, patchable, headings, icons, math, highlighting, diagrams } = await toHtml(
+      const { prelude, blocks, tail, patchable, headings, math, highlighting, diagrams } = await toHtml(
         markdown,
         { highlight, painted, inFlight, draw, use },
         source,
@@ -155,7 +155,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
       const shell = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body>${iconSprite(icons)}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
+<body>${ICON_SPRITE}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
       finished = true;
       return { shell, blocks, tail, outline: entries, patchable, highlighting, diagrams };
     } finally {
@@ -181,7 +181,7 @@ async function toHtml(
   signal: AbortSignal | undefined,
   { highlightWait, diagramWait }: RenderOptions,
 ): Promise<
-  Pick<Parsed, "headings" | "icons"> & Content & Pick<RenderedParts, "highlighting" | "diagrams"> & { math: boolean }
+  Pick<Parsed, "headings"> & Content & Pick<RenderedParts, "highlighting" | "diagrams"> & { math: boolean }
 > {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
@@ -529,8 +529,6 @@ interface Parsed {
   balanced: boolean;
   // The headings that got an id, in document order.
   headings: OutlineHeading[];
-  // The icons the page refers to.
-  icons: Set<Icon>;
 }
 
 function markdownFor(formulaBudget: number, renders: Renders): Markdown {
@@ -539,7 +537,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
   const codeBlocksByParser = new WeakMap<object, number>();
   // The headings of the document being parsed. Parsing is synchronous, so one document is parsed at a time.
   let headings: OutlineHeading[] = [];
-  let icons = new Set<Icon>();
   // What is being written: the page, a heading's slug text, or plain text such as a heading's label or an image's
   // alt text. GitHub makes the slug of `## Hi :tada:` from the shortcode; plain text shows the emoji. Both show a
   // formula and a reference as written.
@@ -614,7 +611,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
         const text = textOf(this.parser, tokens, "text").trim();
         headings.push({ depth, id, text });
-        icons.add("link");
         // GitHub labels the permalink with the heading's text.
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${iconUse("link")}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
@@ -631,7 +627,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
         const word = infoWord(token);
         const plainPre = Renderer.prototype.code.call(this, { ...token, lang: "" }).replace(/\n$/, "");
         const pre = word ? plainPre.replace(/^<pre><code>/, `<pre><code class="language-${escapeHtml(word)}">`) : plainPre;
-        icons.add("copy").add("check");
         return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
       },
     },
@@ -644,7 +639,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
     use: number,
   ): Parsed {
     headings = [];
-    icons = new Set();
     parsing = use;
     elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
@@ -664,7 +658,7 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
     });
     const notes = section ? parser.parse([section]) : "";
     const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    return { prelude: first?.html ?? "", blocks, notes, endLine, balanced: elements.balanced, headings, icons };
+    return { prelude: first?.html ?? "", blocks, notes, endLine, balanced: elements.balanced, headings };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }

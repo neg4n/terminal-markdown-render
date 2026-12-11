@@ -17,6 +17,6 @@ test("the page styles keys, disclosures, definition lists, marks, aligned images
 test("images that are top-level raw HTML stack as blocks, as GitHub's paragraphs do", async () => {
   const renderer = createRenderer({ highlight: fakeHighlighter().highlight });
   const html = await renderer('<img src="a.png" alt="a">\n<img src="b.png" alt="b">\n', "test", colors);
-  assert.match(html, /<body><main><!--line:1--><img src="a.png" alt="a">\n<img src="b.png" alt="b">/);
+  assert.match(html, /<\/svg><main><!--line:1--><img src="a.png" alt="a">\n<img src="b.png" alt="b">/);
   assert.match(/<style>([\s\S]*)<\/style>/.exec(html)[1], /\smain > img \{ display: block;/);
 });
