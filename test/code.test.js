@@ -22,3 +22,38 @@ test("a fenced block in a plain-text language is not highlighted", async () => {
   await renderBody("```text\nconst a = 1;\n```\n", highlight);
   assert.deepEqual(calls, []);
 });
+
+const nestedBlocks = [
+  "```js\none\n```",
+  "- item\n\n  ```js\n  two\n  ```",
+  "> quote\n>\n> ```js\n> three\n> ```",
+  "> [!NOTE]\n> ```js\n> four\n> ```",
+  "> [!TIP]\n> - item\n>\n>   ```js\n>   five\n>   ```",
+  "```js\nsix\n```",
+].join("\n\n");
+
+test("code blocks are highlighted one at a time in document order, nested ones included", async () => {
+  const calls = [];
+  let running = 0;
+  async function highlight(code) {
+    running += 1;
+    calls.push({ code, running });
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    running -= 1;
+    return [{ type: "keyword", start: 0, end: code.length }];
+  }
+  const body = await renderBody(nestedBlocks, highlight);
+  assert.deepEqual(calls, ["one", "two", "three", "four", "five", "six"].map((code) => ({ code, running: 1 })));
+  assert.equal(body.match(/<span class="t-keyword">/g).length, 6);
+  assert.match(body, /<div class="markdown-alert-content"><pre><code class="language-js"><span class="t-keyword">four<\/span>/);
+});
+
+test("a block whose highlighting fails renders as plain code and the page still renders", async () => {
+  async function highlight(code) {
+    if (code.startsWith("three")) throw new Error("lexer crashed");
+    return [{ type: "keyword", start: 0, end: code.length }];
+  }
+  const body = await renderBody(nestedBlocks.replace("three", "three <&>"), highlight);
+  assert.match(body, /<code class="language-js">three &lt;&amp;&gt;\n<\/code>/);
+  assert.equal(body.match(/<span class="t-keyword">/g).length, 5);
+});

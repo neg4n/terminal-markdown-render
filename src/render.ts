@@ -34,9 +34,9 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 export function createRenderer(highlight: Highlight): Render {
-  const markdown = markdownFor(highlight);
+  const markdown = markdownFor();
   return async (source, title, colors) => {
-    const body = await markdown.parse(source, { async: true });
+    const body = await toHtml(markdown, highlight, source);
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${stylesheet(colors)}</style></head>
@@ -44,23 +44,40 @@ export function createRenderer(highlight: Highlight): Render {
   };
 }
 
-function markdownFor(highlight: Highlight): Marked {
+// Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
+// Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
+async function toHtml(markdown: Marked, highlight: Highlight, source: string): Promise<string> {
+  const tokens = markLines(markdown.lexer(source));
+  const extensionWalk = markdown.defaults.walkTokens;
+  const blocks: Tokens.Code[] = [];
+  markdown.walkTokens(tokens, (token) => {
+    // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
+    extensionWalk?.(token);
+    if (isCode(token)) blocks.push(token);
+  });
+  for (const block of blocks) await highlightBlock(block, highlight);
+  return markdown.parser(tokens);
+}
+
+async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise<void> {
+  const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
+  if (!language || PLAIN_LANGUAGES.has(language)) return;
+  let spans: readonly Span[];
+  try {
+    spans = await highlight(token.text);
+  } catch {
+    // The block stays plain code, so one failing block does not fail the page.
+    return;
+  }
+  token.text = paint(token.text, spans);
+  token.escaped = true;
+}
+
+function markdownFor(): Marked {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   return new Marked(markedGitHubAlerts(alertOptions), {
     gfm: true,
-    hooks: {
-      processAllTokens(tokens) {
-        return markLines(tokens);
-      },
-    },
-    async walkTokens(token: Token) {
-      if (!isCode(token)) return;
-      const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
-      if (!language || PLAIN_LANGUAGES.has(language)) return;
-      token.text = paint(token.text, await highlight(token.text));
-      token.escaped = true;
-    },
     renderer: {
       html({ text }) {
         return filterTags(text);
