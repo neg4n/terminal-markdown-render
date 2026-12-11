@@ -23,17 +23,12 @@ interface OpenTag {
   attributes: Attribute[];
 }
 
-// Loads the filter when the text holds a `<`, which all raw HTML starts with.
-export async function loadHtmlFilterFor(text: string): Promise<void> {
-  if (text.includes("<")) await loadHtmlFilter();
-}
-
 export async function loadHtmlFilter(): Promise<void> {
   await html.load();
 }
 
-// Raw HTML as GitHub keeps it, its tags counted in `elements`. A document with raw HTML has a `<`,
-// so loadHtmlFilterFor loaded the filter for it.
+// Raw HTML as GitHub keeps it, its tags counted in `elements`. The renderer loads the filter for a document whose
+// tokens hold raw HTML.
 export function filterHtml(source: string, elements: RawElements): string {
   return loadedHtml().filter(source, elements);
 }

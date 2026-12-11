@@ -4,6 +4,8 @@
 
 const DOCUMENTS = {
   plain: "# Plain\n\nA README with a [link](other.md), `code`, a time of 10:30 and 5 > 3.\n\n```js\nconst a = 1;\n```\n",
+  // Its `<` are in a code span, a code block, an autolink and prose, none of them raw HTML.
+  angles: "# Angles\n\n`a < b`, <https://example.com>, 3 < 5 and a <-- arrow.\n\n```js\nif (a < b) f(<div />);\n```\n",
   math: "# Math\n\nEuler: $e^{i\\pi} = -1$\n",
   emoji: "# Emoji\n\nParty :tada:\n",
   html: "# HTML\n\n<kbd>Ctrl</kbd> and <b>bold</b>\n",

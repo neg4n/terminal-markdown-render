@@ -31,6 +31,13 @@ test("loading the renderer and rendering a plain document loads none of the pack
   assert.match(plain.page, /<h1 id="plain">Plain<a /);
 });
 
+test("a document whose `<` are in code and links but not in raw HTML loads no HTML package", () => {
+  const [, angles] = renderInNewProcess(["angles"]);
+  assert.deepEqual(angles.loaded, []);
+  assert.match(angles.page, /<code>a &lt; b<\/code>, <a href="https:\/\/example.com">https:\/\/example.com<\/a>/);
+  assert.match(angles.page, /3 &lt; 5 and a &lt;-- arrow/);
+});
+
 test("each document loads what it needs when it comes, and renders as in a process that has everything", () => {
   const orders = [
     ["math", "emoji", "html", "settled", "frontmatter"],

@@ -16,7 +16,7 @@ import { nestingLimit } from "./nesting";
 import { outlineAround, outlineEntries, type OutlineHeading } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
 import { RawElements } from "./raw-elements";
-import { decodeInfoString, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
+import { decodeInfoString, filterHtml, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { settle } from "./settle";
 import { textRuns } from "./text-runs";
@@ -166,7 +166,7 @@ async function toHtml(
   const text = source.replace(/\r\n?/g, "\n");
   // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
   // before parsing once the tokens show it.
-  await Promise.all([loadShortcodesFor(text), loadHtmlFilterFor(text)]);
+  await loadShortcodesFor(text);
   const { token: front, body } = await frontmatter.split(text);
   const lexed = markdown.lexer(body);
   if (front) lexed.unshift(front);
@@ -176,20 +176,23 @@ async function toHtml(
   const extensionWalk = markdown.defaults.walkTokens;
   const codes: Tokens.Code[] = [];
   let math = false;
+  // Raw HTML, block or inline, is an `html` token. The text marked passes on as raw HTML follows an inline one.
+  let html = false;
   const visit = (token: Token): void => {
     citations?.cite(token);
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
     else if (isCode(token)) codes.push(token);
+    else if (token.type === "html") html = true;
   };
   markdown.walkTokens(tokens, visit);
   // The notes the document lists, walked after its text as their section comes after it.
   const section = citations?.section((content) => {
     markdown.walkTokens(content, visit);
   });
-  // The HTML filter decodes the character references in info strings.
-  if (codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
+  // The HTML filter writes raw HTML and decodes the character references in info strings.
+  if (html || codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
   const codeBlocks: Tokens.Code[] = [];
   const diagrams: Tokens.Code[] = [];
   for (const code of codes) {
