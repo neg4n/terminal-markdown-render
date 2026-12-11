@@ -68,6 +68,11 @@ test("a heading's id is made from the formula as written", async () => {
   assert.match(body, /<h2 id="area-r2">Area <span class="katex">/);
 });
 
+test("an image's alt text has the formula as written", async () => {
+  const body = await renderBody("![The $x^2$ formula :tada:](a.png) and $y$\n");
+  assert.ok(body.includes('<img src="a.png" alt="The $x^2$ formula 🎉"> and <span class="katex">'), body);
+});
+
 async function style(source) {
   const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(source, "test", colors);
   return /<style>([\s\S]*)<\/style>/.exec(html)[1];

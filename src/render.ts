@@ -156,6 +156,8 @@ async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise
   token.escaped = true;
 }
 
+type Writing = "html" | "slug" | "text";
+
 interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
@@ -175,25 +177,29 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   const codeBlocksByParser = new WeakMap<object, number>();
   // The headings of the document being parsed. Parsing is synchronous, so one document is parsed at a time.
   let headings: OutlineHeading[] = [];
-  // What is being written: the page, a heading's slug text or a heading's label. GitHub makes the slug of
-  // `## Hi :tada:` from the shortcode; the label shows the emoji. Both show a formula and a reference as written.
-  let writing: "html" | "slug" | "label" = "html";
+  // What is being written: the page, a heading's slug text, or plain text such as a heading's label or an image's
+  // alt text. GitHub makes the slug of `## Hi :tada:` from the shortcode; plain text shows the emoji. Both show a
+  // formula and a reference as written.
+  let writing: Writing = "html";
   const plain = (): boolean => writing !== "html";
   const notes = footnotes(plain);
   const front = frontmatter();
   const emoji = emojiExtension(shortcodes, () => writing === "slug");
   const math = mathExtension(plain);
+  const writingAs = <T>(mode: Writing, write: () => T): T => {
+    const outer = writing;
+    writing = mode;
+    try {
+      return write();
+    } finally {
+      writing = outer;
+    }
+  };
   // A heading's text as a browser shows it: raw HTML tags add nothing, the text between them counts.
   const headingText = new TextRenderer();
   headingText.html = () => "";
-  const textOf = (parser: Parser, tokens: Token[], mode: "slug" | "label"): string => {
-    writing = mode;
-    try {
-      return unescapeHtml(parser.parseInline(tokens, headingText));
-    } finally {
-      writing = "html";
-    }
-  };
+  const textOf = (parser: Parser, tokens: Token[], mode: "slug" | "text"): string =>
+    writingAs(mode, () => unescapeHtml(parser.parseInline(tokens, headingText)));
   const extensions = [
     front.extension,
     markedGitHubAlerts(alertOptions),
@@ -220,9 +226,13 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         return Renderer.prototype.link.call(this, { ...token, href: inPageHref(token.href) });
       },
       image(token) {
-        if (!isDroppedUrl(token.href)) return false;
-        // GitHub keeps such an image without a source. marked's markup starts with the source attribute.
-        return Renderer.prototype.image.call(this, { ...token, href: "" }).replace(/^<img src=""/, "<img");
+        const dropped = isDroppedUrl(token.href);
+        // marked writes the alt text with its text renderer, which writes extension tokens as the page would.
+        const html = writingAs("text", () =>
+          Renderer.prototype.image.call(this, dropped ? { ...token, href: "" } : token),
+        );
+        // GitHub keeps an image with a dropped URL without a source. marked's markup starts with the source attribute.
+        return dropped ? html.replace(/^<img src=""/, "<img") : html;
       },
       heading({ tokens, depth }) {
         const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
@@ -231,7 +241,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         const content = this.parser.parseInline(tokens);
         // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
-        const text = textOf(this.parser, tokens, "label").trim();
+        const text = textOf(this.parser, tokens, "text").trim();
         headings.push({ depth, id, text });
         // GitHub labels the permalink with the heading's text.
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${LINK_ICON}</a>`;
