@@ -6,6 +6,7 @@ import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
+import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { createHighlighter } from "./highlight";
 import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
 import type { Notice } from "./notice";
@@ -113,6 +114,10 @@ const root = createRoot({
     void reload();
   },
 });
+
+// A SIGKILL of the CLI or of pixel's launcher reaches nobody, so the app checks that both are still running.
+const cliPid = parsePid(process.env[CLI_PID_ENV]);
+whenAnyExits(cliPid === null ? [process.ppid] : [process.ppid, cliPid], () => root.stop());
 
 const sync = startSync({
   onConnect(reply) {

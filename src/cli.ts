@@ -7,6 +7,8 @@ import { parseArgs } from "node:util";
 import { callerTty, cannotOpenPanes, detect } from "@zenbu-labs/pixel/terminal";
 import type { Direction } from "@zenbu-labs/pixel/terminal";
 
+import { CLI_PID_ENV } from "./alive";
+
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
        terminal-markdown-render --skill
 
@@ -21,6 +23,9 @@ Keys: q or ctrl+c quits.
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
 
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
+
+// pixel passes these on to Electron, and the CLI then exits with pixel.
+const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
 
 interface Options {
   file: string;
@@ -119,7 +124,11 @@ function withRexSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 function preview(file: string): Promise<number> {
   const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
   const app = path.join(__dirname, "app.js");
-  const child = spawn(process.execPath, [pixel, app, "--", file], { stdio: "inherit" });
+  const child = spawn(process.execPath, [pixel, app, "--", file], {
+    stdio: "inherit",
+    env: { ...process.env, [CLI_PID_ENV]: String(process.pid) },
+  });
+  for (const signal of FORWARDED_SIGNALS) process.on(signal, () => child.kill(signal));
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code ?? 1));

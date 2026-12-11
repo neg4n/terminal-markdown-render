@@ -3,6 +3,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { isAlive } from "./alive";
+
 // Scroll sync with editors. Each preview listens on <state dir>/terminal-markdown-render/<pid>.sock and speaks
 // JSON lines: {"file"} says which file the preview shows, {"file", "line"} says which source line is at the top
 // of a view of that file. Sync is optional, so no failure here reaches the app.
@@ -93,15 +95,6 @@ function entries(dir: string): string[] {
     return fs.readdirSync(dir);
   } catch {
     return [];
-  }
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
   }
 }
 
