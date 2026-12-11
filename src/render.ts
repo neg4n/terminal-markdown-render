@@ -42,7 +42,9 @@ export interface Span {
 // One span list per code, in order.
 export type Highlight = (codes: readonly string[]) => Promise<readonly (readonly Span[])[]>;
 
-export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
+// A render whose signal is aborted rejects with the signal's reason before its next call to the highlighter or the
+// diagram function. What those calls gave before stays cached.
+export type Render = (source: string, title: string, colors: PageColors, signal?: AbortSignal) => Promise<string>;
 
 // The SVG of a Mermaid diagram, or null when it cannot be drawn.
 export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | null>;
@@ -70,12 +72,12 @@ export function createRenderer({ highlight, diagram }: RendererOptions): Render 
   let markdown: Promise<Markdown> | undefined;
   const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
   const images = createLru<string, string>({ budget: IMAGE_BUDGET, measure: (_key, image) => image.length });
-  return async (source, title, colors) => {
+  return async (source, title, colors, signal) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { html, headings, math } = await toHtml(await markdown, { highlight, painted, draw }, source);
+    const { html, headings, math } = await toHtml(await markdown, { highlight, painted, draw }, source, signal);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
@@ -91,6 +93,7 @@ async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
   { highlight, painted, draw }: BlockPainters,
   source: string,
+  signal: AbortSignal | undefined,
 ): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
@@ -114,9 +117,14 @@ async function toHtml(
     else if (isCode(token) && languageOf(token) === MERMAID_LANGUAGE) diagrams.push(token);
     else if (isCode(token)) blocks.push(token);
   });
+  signal?.throwIfAborted();
   await highlightBlocks(blocks, highlight, painted);
   // One at a time, in document order: the diagram window does one thing at a time.
-  for (const block of diagrams) await drawDiagram(block, draw);
+  for (const block of diagrams) {
+    signal?.throwIfAborted();
+    await drawDiagram(block, draw);
+  }
+  signal?.throwIfAborted();
   return { ...parse(tokens), math };
 }
 
