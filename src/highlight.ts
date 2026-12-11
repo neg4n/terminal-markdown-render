@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueCalls, retryOnce, splitByLength } from "./queue";
+import { queueCalls, retryOnce, splitByLength, TimedOut, timeLimit } from "./queue";
 import type { Highlight, Span } from "./render";
 
 interface Lexer {
@@ -16,39 +16,57 @@ const MAX_CODE_LENGTH = 100_000;
 // The codes of a document go to the hidden page in calls of at most this many characters, so a call has no more to
 // lex within the timeout than a single code of the longest length sent.
 const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
+// A fresh lexer sets up its GPU pipeline on its first lex, which on a software adapter takes about 8 seconds.
+const START_UP_MS = 30_000;
+const CALL_MS = 10_000;
+// After this many renders in a row lose highlighting to a timeout, highlighting is off until the app restarts.
+const TIMED_OUT_RENDERS = 2;
 
-// A lexer that fails is replaced and the call tried once more; a second failure turns highlighting off until the
-// app restarts. A call that fails or takes too long gives each of its codes no spans.
+// A lexer that fails or takes too long is replaced and the call tried once more. A call that still fails turns
+// highlighting off until the app restarts; one that still takes too long gives its codes, and those of the calls
+// after it in the same render, no spans.
 export function createHighlighter(): Highlight {
   let lexer: Lexer | null = null;
   let failed = false;
+  let timedOutRenders = 0;
   // A lexer that failed or stopped answering is thrown away; the next call loads a fresh one.
   const discard = (): void => {
     if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
     lexer = null;
   };
+  // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
+  const log = (line: string): void => {
+    fs.writeSync(2, `terminal-markdown-render: ${line}\n`);
+  };
+  const turnOff = (reason: string): void => {
+    if (!failed) log(`code highlighting is off: ${reason}`);
+    failed = true;
+    discard();
+  };
   const lexOnce = async (codes: readonly string[]): Promise<Span[][]> => {
-    lexer ??= openLexer();
-    const lists: unknown = await (await lexer.ready).executeJavaScript(lexScript(codes));
+    const { ready } = (lexer ??= openLexer());
+    const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the lexer");
+    const lists: unknown = await timeLimit(() => page.executeJavaScript(lexScript(codes)), CALL_MS, discard, "lexing");
     return toSpanLists(lists, codes);
   };
-  const call = queueCalls<readonly string[], readonly (readonly Span[])[]>({
-    run: (codes) => (failed ? Promise.resolve([]) : retryOnce(() => lexOnce(codes), discard)),
-    onTimeout: discard,
+  // The retry runs inside the queued call, so it never runs alongside the next call.
+  const call = queueCalls<readonly string[], readonly (readonly Span[])[] | null>({
+    run: (codes) => (failed ? Promise.resolve(null) : retryOnce(() => lexOnce(codes), discard)),
     lengthOf: totalLength,
-    // A call that takes too long gives no span lists, so its code renders as plain code.
+    maxLength: MAX_CALL_LENGTH,
     fallback: [],
-    limits: { maxLength: MAX_CALL_LENGTH, timeoutMs: 10_000 },
   });
-  const lexCall = async (codes: readonly string[]): Promise<readonly (readonly Span[])[]> => {
+  // The span lists of a call, null once highlighting is off, or "timed out".
+  const lexCall = async (codes: readonly string[]): Promise<readonly (readonly Span[])[] | null | "timed out"> => {
     try {
       return await call(codes);
     } catch (error) {
-      // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
-      if (!failed) fs.writeSync(2, `terminal-markdown-render: code highlighting is off: ${String(error)}\n`);
-      failed = true;
-      discard();
-      return [];
+      if (error instanceof TimedOut) {
+        log(`code highlighting timed out: ${error.message}`);
+        return "timed out";
+      }
+      turnOff(String(error));
+      return null;
     }
   };
   // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
@@ -56,11 +74,22 @@ export function createHighlighter(): Highlight {
     // Each code is sent once, so a call that fails cannot replace the spans an earlier call gave a repeated code.
     const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH);
     const spans = new Map<string, readonly Span[]>();
+    let highlighted = false;
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
-      if (signal?.aborted) break;
+      if (signal?.aborted || failed) break;
       const lists = await lexCall(batch);
+      if (lists === "timed out") {
+        timedOutRenders += 1;
+        if (timedOutRenders >= TIMED_OUT_RENDERS) {
+          turnOff(`${TIMED_OUT_RENDERS} renders in a row timed out`);
+        }
+        return codes.map((code) => spans.get(code) ?? []);
+      }
+      if (lists === null) break;
+      highlighted = true;
       batch.forEach((code, index) => spans.set(code, lists[index] ?? []));
     }
+    if (highlighted) timedOutRenders = 0;
     return codes.map((code) => spans.get(code) ?? []);
   };
 }
@@ -88,8 +117,12 @@ async function loadLexer(window: BrowserWindow): Promise<Electron.WebContents> {
     // gpu-lexer needs WebGPU, which only exists in a secure context; a file:// page is one, data: and about:blank are not.
     await window.loadFile(blankPage());
     const bundle = await fs.promises.readFile(require.resolve("gpu-lexer"), "base64");
+    // gpu-lexer has no ready signal, so a one-character lex sets up its pipeline before the first call.
     await window.webContents.executeJavaScript(
-      `import("data:text/javascript;base64,${bundle}").then((lexer) => { globalThis.lex = lexer.parse; })`,
+      `import("data:text/javascript;base64,${bundle}").then(async (lexer) => {
+  globalThis.lex = lexer.parse;
+  await lexer.parse("x");
+})`,
     );
     return window.webContents;
   } catch (error) {

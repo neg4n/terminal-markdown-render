@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueCalls, retryOnce } from "./queue";
+import { queueCalls, retryOnce, TimedOut, timeLimit } from "./queue";
 import type { Diagram } from "./render";
 import type { ColorScheme } from "./scheme";
 
@@ -37,17 +37,21 @@ export function createDiagrams(): Diagram {
     const svg: unknown = await page.executeJavaScript(renderScript(code, scheme, `tmr-diagram-${drawn}`));
     return typeof svg === "string" ? svg : null;
   };
+  // A drawing that takes too long is not tried again: the next diagram gets the fresh window.
+  const attempt = (call: DiagramCall): Promise<string | null> =>
+    timeLimit(() => drawOnce(call), 10_000, discard, "drawing a diagram");
   const draw = queueCalls<DiagramCall, string | null>({
-    run: (call) => (failed ? Promise.resolve(null) : retryOnce(() => drawOnce(call), discard)),
-    onTimeout: discard,
+    run: (call) =>
+      failed ? Promise.resolve(null) : retryOnce(() => attempt(call), discard, (error) => !(error instanceof TimedOut)),
     lengthOf: ({ code }) => code.length,
+    maxLength: 50_000,
     fallback: null,
-    limits: { maxLength: 50_000, timeoutMs: 10_000 },
   });
   return async (code, scheme) => {
     try {
       return await draw({ code, scheme });
     } catch (error) {
+      if (error instanceof TimedOut) return null;
       // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
       if (!failed) fs.writeSync(2, `terminal-markdown-render: Mermaid diagrams are off: ${String(error)}\n`);
       failed = true;

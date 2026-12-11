@@ -6,13 +6,15 @@ const os = require("node:os");
 const path = require("node:path");
 
 // The hidden windows the highlighter opens. A window's executeJavaScript evaluates the script highlight.ts builds,
-// with `lex` from `hidden.lex`. When `hidden.gate` is set, a call waits for the promise it returns.
+// with `lex` from `hidden.lex`. When `hidden.gate` is set, a call waits for the promise it returns. When
+// `hidden.startUp` is set, loading the gpu-lexer bundle, with its first lex, waits for the promise it returns.
 const hidden = {
   windows: [],
   // The scripts of the calls each window was given, in order.
   scripts: [],
   lex: async (code) => [{ type: "keyword", start: 0, end: Math.min(1, code.length) }],
   gate: null,
+  startUp: null,
 };
 
 class BrowserWindow {
@@ -33,17 +35,21 @@ class BrowserWindow {
   }
   run(script) {
     // The gpu-lexer bundle.
-    if (script.startsWith("import(")) return Promise.resolve();
+    if (script.startsWith("import(")) return this.pend(() => hidden.startUp?.());
     hidden.scripts.push(script);
+    return this.pend(() =>
+      Promise.resolve(hidden.gate?.(script)).then(() => new Function("lex", `return ${script}`)(hidden.lex)),
+    );
+  }
+  // Runs work, rejecting when the window is destroyed first.
+  pend(work) {
     return new Promise((resolve, reject) => {
       this.pending.add(reject);
       const settle = (done) => (value) => {
         this.pending.delete(reject);
         done(value);
       };
-      Promise.resolve(hidden.gate?.(script))
-        .then(() => new Function("lex", `return ${script}`)(hidden.lex))
-        .then(settle(resolve), settle(reject));
+      Promise.resolve().then(work).then(settle(resolve), settle(reject));
     });
   }
 }

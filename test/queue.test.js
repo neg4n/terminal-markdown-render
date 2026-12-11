@@ -1,15 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { queueCalls, retryOnce } = require("../dist/queue.js");
+const { queueCalls, retryOnce, TimedOut, timeLimit } = require("../dist/queue.js");
 
-const LIMITS = { maxLength: 50, timeoutMs: 50 };
+const TIME_LIMIT = 50;
 const SPANS = [{ type: "keyword", start: 0, end: 3 }];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A queue of highlighter calls, as the highlighter sets it up.
-function lexQueue(lex, onTimeout = () => {}) {
-  return queueCalls({ run: lex, lengthOf: (code) => code.length, onTimeout, fallback: [], limits: LIMITS });
+function lexQueue(lex) {
+  return queueCalls({ run: lex, lengthOf: (code) => code.length, maxLength: 50, fallback: [] });
 }
 
 test("input over the length limit is not run and gets the fallback", async () => {
@@ -44,26 +44,50 @@ test("calls run one at a time, in order", async () => {
   );
 });
 
-test("a call that never answers gets the fallback and the next call still runs", async () => {
+test("a call that never answers within its time limit rejects, and the next call still runs", async () => {
   let timeouts = 0;
-  const highlight = lexQueue(
-    (code) => (code === "hang" ? new Promise(() => {}) : Promise.resolve(SPANS)),
-    () => timeouts++,
+  const highlight = lexQueue((code) =>
+    timeLimit(() => (code === "hang" ? new Promise(() => {}) : Promise.resolve(SPANS)), TIME_LIMIT, () => timeouts++, "lexing"),
   );
   const hung = highlight("hang");
   const next = highlight("fine");
-  assert.deepEqual(await hung, []);
+  await assert.rejects(hung, (error) => error instanceof TimedOut && error.message === "lexing took over 0.05 seconds");
   assert.equal(timeouts, 1);
   assert.deepEqual(await next, SPANS);
   assert.equal(timeouts, 1);
 });
 
-test("an answer after the timeout is dropped", async () => {
-  const highlight = lexQueue(async () => {
-    await sleep(LIMITS.timeoutMs * 3);
+test("an answer after the time limit is dropped", async () => {
+  const slow = async () => {
+    await sleep(TIME_LIMIT * 3);
     return SPANS;
-  });
-  assert.deepEqual(await highlight("slow"), []);
+  };
+  await assert.rejects(timeLimit(slow, TIME_LIMIT, () => {}, "lexing"), TimedOut);
+});
+
+test("a call that is retried after its time limit runs its retry before the next call", async () => {
+  const events = [];
+  let attempts = 0;
+  const highlight = lexQueue((code) =>
+    retryOnce(
+      () =>
+        timeLimit(
+          async () => {
+            attempts += 1;
+            events.push(`start ${code}`);
+            if (code === "hang" && attempts === 1) await new Promise(() => {});
+            events.push(`end ${code}`);
+            return SPANS;
+          },
+          TIME_LIMIT,
+          () => events.push("timeout"),
+          "lexing",
+        ),
+      () => events.push("discard"),
+    ),
+  );
+  await Promise.all([highlight("hang"), highlight("next")]);
+  assert.deepEqual(events, ["start hang", "timeout", "discard", "start hang", "end hang", "start next", "end next"]);
 });
 
 test("an error reaches the caller and later calls still run", async () => {
@@ -82,17 +106,15 @@ test("a queue measures its input as told and falls back to its own value, as the
   const render = queueCalls({
     run: async ({ code, scheme }) => {
       seen.push(scheme);
-      return code === "hang" ? new Promise(() => {}) : `<svg>${code}</svg>`;
+      return `<svg>${code}</svg>`;
     },
     lengthOf: ({ code }) => code.length,
-    onTimeout: () => {},
+    maxLength: 50,
     fallback: null,
-    limits: LIMITS,
   });
   assert.equal(await render({ code: "x".repeat(51), scheme: "dark" }), null);
-  assert.equal(await render({ code: "hang", scheme: "dark" }), null);
   assert.equal(await render({ code: "a", scheme: "light" }), "<svg>a</svg>");
-  assert.deepEqual(seen, ["dark", "light"]);
+  assert.deepEqual(seen, ["light"]);
 });
 
 // A worker that fails its first `failures` calls, as a window that lost its GPU device does until replaced.
@@ -122,6 +144,12 @@ test("retryOnce passes on a second failure, and does not retry a success", async
   const working = flakyWorker(0);
   assert.equal(await retryOnce(working.attempt, working.discard), "spans");
   assert.deepEqual(working.events, ["attempt 1"]);
+});
+
+test("retryOnce passes on a failure it is told not to retry", async () => {
+  const flaky = flakyWorker(1);
+  await assert.rejects(retryOnce(flaky.attempt, flaky.discard, () => false), /failure 1/);
+  assert.deepEqual(flaky.events, ["attempt 1"]);
 });
 
 test("splitByLength keeps the order and keeps each run within the length, an over-long item alone", () => {

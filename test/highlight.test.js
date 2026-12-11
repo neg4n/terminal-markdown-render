@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const { mock, test } = require("node:test");
 
 const { hidden, settle } = require("./fake-electron");
@@ -72,20 +73,121 @@ test("a call that fails once is tried again in a fresh window", async () => {
   assert.equal(windows[1].isDestroyed(), false);
 });
 
-test("a call that takes too long gives its codes no spans and its window is destroyed", async (t) => {
-  t.after(() => {
-    hidden.gate = null;
-  });
+const NEVER = () => new Promise(() => {});
+
+// Mocks setTimeout for the test, so the hidden window's delays and the highlighter's time limits run on a clock the
+// test moves; makes the window take `startUp` ms to load and `call` ms per call, or never answer for NEVER; and
+// records the lines written to stderr.
+function slowWindow(t, { startUp = 0, call }) {
   mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => mock.timers.reset());
-  recordCalls();
-  // The window never answers.
-  hidden.gate = () => new Promise(() => {});
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A wait of 0 ms would still take a tick of the mocked clock, a second here.
+  hidden.startUp = startUp ? () => wait(startUp) : null;
+  hidden.gate = call === NEVER ? NEVER : call ? () => wait(call) : null;
+  const writeSync = fs.writeSync;
+  const lines = [];
+  mock.method(fs, "writeSync", (fd, text, ...rest) => (fd === 2 ? lines.push(text) : writeSync(fd, text, ...rest)));
+  t.after(() => {
+    hidden.startUp = null;
+    hidden.gate = null;
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+  return lines;
+}
+
+// Moves the clock a second at a time until the promise settles, and returns its value and the seconds it took.
+async function timed(promise) {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (let seconds = 0; seconds <= 600; seconds++) {
+    await settle();
+    if (settled) return { value: await promise, seconds };
+    mock.timers.tick(1000);
+  }
+  throw new Error("still waiting after 600 seconds");
+}
+
+const fourCalls = ["a", "b", "c", "d"].map((letter) => letter.repeat(60_000));
+const TIMED_OUT = "terminal-markdown-render: code highlighting timed out: lexing took over 10 seconds\n";
+
+test("a lexer that takes 8 seconds to start and 3 seconds a call highlights every call", async (t) => {
+  const lines = slowWindow(t, { startUp: 8000, call: 3000 });
   const firstWindow = hidden.windows.length;
+  const firstScript = hidden.scripts.length;
+  const { value, seconds } = await timed(createHighlighter()(fourCalls));
+  assert.deepEqual(value, fourCalls.map(spansOf));
+  assert.equal(seconds, 8 + 4 * 3);
+  assert.equal(hidden.windows.length - firstWindow, 1);
+  assert.equal(hidden.scripts.length - firstScript, 4);
+  assert.deepEqual(lines, []);
+});
+
+test("a lexer that never answers gives the page after one call and its retry, and says so", async (t) => {
+  const lines = slowWindow(t, { call: NEVER });
+  const firstWindow = hidden.windows.length;
+  const firstScript = hidden.scripts.length;
+  const { value, seconds } = await timed(createHighlighter()(fourCalls));
+  assert.deepEqual(value, [[], [], [], []]);
+  assert.equal(seconds, 2 * 10);
+  assert.equal(hidden.scripts.length - firstScript, 2);
+  assert.deepEqual(
+    hidden.windows.slice(firstWindow).map((window) => window.isDestroyed()),
+    [true, true],
+  );
+  assert.deepEqual(lines, [TIMED_OUT]);
+});
+
+test("a timed-out call's retry and the next render's call never run at the same time", async (t) => {
+  slowWindow(t, { call: NEVER });
+  let most = 0;
+  hidden.gate = () => {
+    const running = hidden.windows.filter((window) => !window.isDestroyed()).map((window) => window.pending.size);
+    most = Math.max(most, running.reduce((total, size) => total + size, 0));
+    return NEVER();
+  };
   const highlight = createHighlighter();
-  const answer = highlight(["a", "b"]);
-  await settle();
-  mock.timers.tick(10_000);
-  assert.deepEqual(await answer, [[], []]);
-  assert.equal(hidden.windows[firstWindow].isDestroyed(), true);
+  await timed(Promise.all([highlight(["a"]), highlight(["b"])]));
+  assert.equal(most, 1);
+});
+
+test("two renders in a row that time out turn highlighting off, and the third sends nothing", async (t) => {
+  const lines = slowWindow(t, { call: NEVER });
+  const highlight = createHighlighter();
+  await timed(highlight(fourCalls));
+  await timed(highlight(fourCalls));
+  const sent = hidden.scripts.length;
+  assert.deepEqual(await timed(highlight(fourCalls)), { value: [[], [], [], []], seconds: 0 });
+  assert.equal(hidden.scripts.length, sent);
+  assert.deepEqual(lines, [
+    TIMED_OUT,
+    TIMED_OUT,
+    "terminal-markdown-render: code highlighting is off: 2 renders in a row timed out\n",
+  ]);
+});
+
+test("a render that highlights resets the count of renders that timed out", async (t) => {
+  const lines = slowWindow(t, { call: NEVER });
+  const highlight = createHighlighter();
+  await timed(highlight(["a"]));
+  hidden.gate = null;
+  assert.deepEqual((await timed(highlight(["a"]))).value, [keyword]);
+  hidden.gate = NEVER;
+  await timed(highlight(["a"]));
+  hidden.gate = null;
+  assert.deepEqual((await timed(highlight(["b"]))).value, [spansOf("b")]);
+  assert.deepEqual(lines, [TIMED_OUT, TIMED_OUT]);
+});
+
+test("a lexer that does not start within 30 seconds is replaced, and the call tried once more", async (t) => {
+  const lines = slowWindow(t, { call: 0 });
+  let starts = 0;
+  hidden.startUp = () => (starts++ === 0 ? NEVER() : Promise.resolve());
+  const { value, seconds } = await timed(createHighlighter()(["a"]));
+  assert.deepEqual(value, [keyword]);
+  assert.equal(seconds, 30);
+  assert.deepEqual(lines, []);
 });
