@@ -8,7 +8,7 @@ import { emojiExtension, loadShortcodesFor } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
-import { createLru, textLength, type Lru } from "./lru";
+import { createLru, Renders, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { fitsKatex, formulaRenderer, loadMath, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
@@ -114,26 +114,35 @@ export function createRenderer(options: RendererOptions): Render {
 
 export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): RenderParts {
   let markdown: Markdown | undefined;
-  const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength });
-  const images = createLru<string, string>({ budget: budgets.images, measure: textLength });
+  // What the renders in progress and the last finished one use stays in the caches, outside their budgets.
+  const renders = new Renders();
+  const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength, renders });
+  const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
   const inFlight = new Map<string, Promise<Highlighting>>();
   return async (source, title, colors, signal) => {
-    markdown ??= markdownFor(budgets.formulas);
-    const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { prelude, blocks, tail, patchable, headings, icons, math } = await toHtml(
-      markdown,
-      { highlight, painted, inFlight, draw },
-      source,
-      signal,
-    );
-    // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
-    const style = stylesheet(colors) + (math ? await mathStyle() : "");
-    const entries = outlineEntries(headings);
-    const shell = `<!doctype html>
+    markdown ??= markdownFor(budgets.formulas, renders);
+    const use = renders.begin();
+    let finished = false;
+    try {
+      const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images, use));
+      const { prelude, blocks, tail, patchable, headings, icons, math } = await toHtml(
+        markdown,
+        { highlight, painted, inFlight, draw, use },
+        source,
+        signal,
+      );
+      // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
+      const style = stylesheet(colors) + (math ? await mathStyle() : "");
+      const entries = outlineEntries(headings);
+      const shell = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
 <body>${iconSprite(icons)}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
-    return { shell, blocks, tail, outline: entries, patchable };
+      finished = true;
+      return { shell, blocks, tail, outline: entries, patchable };
+    } finally {
+      renders.end(use, finished);
+    }
   };
 }
 
@@ -198,6 +207,7 @@ async function toHtml(
     section,
     end,
     section ? footnotes.ids(section) : [],
+    painters.use,
   );
   if (balanced) {
     const patchable = !held && prelude === "";
@@ -216,6 +226,8 @@ interface BlockPainters {
   inFlight: Map<string, Promise<Highlighting>>;
   // The image of a diagram, or null.
   draw: ((code: string) => Promise<string | null>) | undefined;
+  // The id of the render, which keeps what it uses in the caches.
+  use: number;
 }
 
 // The image of each Mermaid block that could be drawn.
@@ -240,13 +252,14 @@ async function drawImage(
   scheme: ColorScheme,
   diagram: Diagram,
   images: Lru<string, string>,
+  use: number,
 ): Promise<string | null> {
   const key = `${scheme}:${code}`;
-  const cached = images.get(key);
+  const cached = images.get(key, use);
   if (cached !== undefined) return cached;
   const svg = await diagram(code, scheme);
   const image = svg === null ? null : diagramImage(svg);
-  if (image !== null) images.set(key, image);
+  if (image !== null) images.set(key, image, use);
   return image;
 }
 
@@ -284,7 +297,7 @@ type Highlighting = { kind: "painted"; html: string } | { kind: "failed" } | { k
 // the signal of the render that sent it, so it can leave codes unsent, and this render then sends those itself.
 async function highlightBlocks(
   tokens: Tokens.Code[],
-  { highlight, painted, inFlight }: Omit<BlockPainters, "draw">,
+  { highlight, painted, inFlight, use }: Omit<BlockPainters, "draw">,
   signal: AbortSignal | undefined,
 ): Promise<void> {
   const missed: Tokens.Code[] = [];
@@ -293,7 +306,7 @@ async function highlightBlocks(
     if (!language || PLAIN_LANGUAGES.has(language)) continue;
     if (DIFF_LANGUAGES.has(language)) setPainted(token, paintDiff(token.text));
     else {
-      const cached = painted.get(token.text);
+      const cached = painted.get(token.text, use);
       if (cached === undefined) missed.push(token);
       else setPainted(token, cached);
     }
@@ -314,7 +327,7 @@ async function highlightBlocks(
       fresh.forEach((code, index) => {
         const result: Promise<Highlighting> = call.then((lists) => {
           if (inFlight.get(code) === result) inFlight.delete(code);
-          return settleHighlighting(code, spansAt(lists, index), signal, painted);
+          return settleHighlighting(code, spansAt(lists, index), signal, painted, use);
         });
         inFlight.set(code, result);
         waits.set(code, result);
@@ -323,8 +336,11 @@ async function highlightBlocks(
     const unsent: string[] = [];
     for (const [code, result] of waits) {
       const highlighting = await result;
-      if (highlighting.kind === "painted") html.set(code, highlighting.html);
-      else if (highlighting.kind === "unsent") unsent.push(code);
+      if (highlighting.kind === "painted") {
+        html.set(code, highlighting.html);
+        // Painted for another render, it is used by this one too.
+        painted.get(code, use);
+      } else if (highlighting.kind === "unsent") unsent.push(code);
     }
     wanted = unsent;
   }
@@ -366,11 +382,12 @@ function settleHighlighting(
   spans: readonly Span[] | undefined,
   signal: AbortSignal | undefined,
   painted: Lru<string, string>,
+  use: number,
 ): Highlighting {
   if (spans === undefined) return { kind: "failed" };
   if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
   const html = paint(code, spans);
-  if (spans.length > 0) painted.set(code, html);
+  if (spans.length > 0) painted.set(code, html, use);
   return { kind: "painted", html };
 }
 
@@ -386,7 +403,8 @@ interface Markdown {
   frontmatter: Frontmatter;
   footnotes: Footnotes;
   // The document's tokens, its footnotes section and its closing line marker. Headings get no id in `reserved`.
-  parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[]): Parsed;
+  // `use` is the id of the render.
+  parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[], use: number): Parsed;
 }
 
 interface Parsed {
@@ -405,7 +423,7 @@ interface Parsed {
   icons: Set<Icon>;
 }
 
-function markdownFor(formulaBudget: number): Markdown {
+function markdownFor(formulaBudget: number, renders: Renders): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   const codeBlocksByParser = new WeakMap<object, number>();
@@ -421,7 +439,9 @@ function markdownFor(formulaBudget: number): Markdown {
   const notes = footnotes(plain, nesting.level);
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
-  const renderFormula = formulaRenderer(formulaBudget);
+  // The render whose document is being parsed, which keeps the formulas it uses.
+  let parsing: number | undefined;
+  const renderFormula = formulaRenderer(formulaBudget, renders, () => parsing);
   const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {
     const outer = writing;
@@ -506,9 +526,16 @@ function markdownFor(formulaBudget: number): Markdown {
       },
     },
   });
-  function parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[]): Parsed {
+  function parse(
+    document: Token[],
+    section: Token | undefined,
+    end: Token[],
+    reserved: readonly string[],
+    use: number,
+  ): Parsed {
     headings = [];
     icons = new Set();
+    parsing = use;
     elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));

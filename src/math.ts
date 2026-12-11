@@ -5,7 +5,7 @@ import type { MarkedExtension, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
 import { lazy } from "./lazy";
-import { createLru, textLength } from "./lru";
+import { createLru, textLength, type Renders } from "./lru";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -151,14 +151,15 @@ export function fitsKatex(tex: string): boolean {
 export type FormulaRenderer = (tex: string, display: boolean) => string | null;
 
 // Renders a formula with KaTeX, which gives the same HTML for the same TeX and display mode, so a formula rendered
-// lately is not rendered again. The formulas kept, TeX and HTML together, add up to at most `budget` characters.
-// KaTeX shows a formula it cannot parse as an error, but it can still throw, as a stack overflow does for a few
-// thousand nested square roots; such a formula is not kept, since that can depend on the stack it was rendered on.
-export function formulaRenderer(budget: number): FormulaRenderer {
-  const rendered = createLru<string, string>({ budget, measure: textLength });
+// lately is not rendered again. The formulas kept, TeX and HTML together, add up to at most `budget` characters,
+// besides those `renders` keeps; `use` gives the render a formula is rendered for. KaTeX shows a formula it cannot
+// parse as an error, but it can still throw, as a stack overflow does for a few thousand nested square roots; such a
+// formula is not kept, since that can depend on the stack it was rendered on.
+export function formulaRenderer(budget: number, renders: Renders, use: () => number | undefined): FormulaRenderer {
+  const rendered = createLru<string, string>({ budget, measure: textLength, renders });
   return (tex, display) => {
     const key = `${display ? "display" : "inline"}:${tex}`;
-    const cached = rendered.get(key);
+    const cached = rendered.get(key, use());
     if (cached !== undefined) return cached;
     const loaded = katex.loaded();
     if (!loaded) throw new Error("KaTeX was used before it was loaded");
@@ -168,7 +169,7 @@ export function formulaRenderer(budget: number): FormulaRenderer {
     } catch {
       return null;
     }
-    rendered.set(key, html);
+    rendered.set(key, html, use());
     return html;
   };
 }
