@@ -100,3 +100,10 @@ test("renderFailure carries the error message", () => {
   const notice = renderFailure(new RangeError("Maximum call stack size exceeded"));
   assert.match(notice.reason, /could not be rendered: Maximum call stack size exceeded/);
 });
+
+test("renderFailure says when a document is nested too deeply", async () => {
+  const { createRenderer } = require("../dist/render.js");
+  const render = createRenderer({ highlight: async (codes) => codes.map(() => []) });
+  const error = await render(`${">".repeat(101)} a\n`, "t", COLORS).catch((reason) => reason);
+  assert.equal(renderFailure(error).reason, "The document is nested too deeply to preview.");
+});

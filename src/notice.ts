@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { NestingTooDeep } from "./nesting";
 import type { PageColors } from "./render";
 
 // The page shown instead of a document that cannot be shown: the file's name, its full path, and why.
@@ -54,6 +55,7 @@ export function readFailure(error: unknown): Notice {
 }
 
 export function renderFailure(error: unknown): Notice {
+  if (error instanceof NestingTooDeep) return { status: 500, reason: "The document is nested too deeply to preview." };
   return { status: 500, reason: `The file could not be rendered: ${errorMessage(error)}` };
 }
 

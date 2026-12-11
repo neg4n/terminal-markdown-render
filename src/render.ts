@@ -12,6 +12,7 @@ import { createLru, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
+import { nestingLimit } from "./nesting";
 import { outline, type OutlineHeading } from "./outline";
 import { filterHtml, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
@@ -320,6 +321,7 @@ function markdownFor(formulaBudget: number): Markdown {
     textRuns(emoji.starts + math.starts),
     notes.extension,
     lineMarkers,
+    nestingLimit(),
   ];
   const markdown = new Marked(...extensions, {
     gfm: true,
