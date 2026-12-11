@@ -17,9 +17,21 @@ export function placement(
 
 // Why file cannot be previewed, or null when it can.
 export function fileProblem(file: string): string | null {
-  const stats = fs.statSync(file, { throwIfNoEntry: false });
+  const stats = existing(() => fs.statSync(file, { throwIfNoEntry: false }));
   if (stats?.isFile()) return null;
   if (stats) return `not a file: ${file}`;
-  if (fs.lstatSync(file, { throwIfNoEntry: false })) return `not a file: ${file} (a symlink to a missing target)`;
+  if (existing(() => fs.lstatSync(file, { throwIfNoEntry: false }))) {
+    return `not a file: ${file} (a symlink to a missing target)`;
+  }
   return `no such file: ${file}`;
+}
+
+// A path below a file, such as a.md/x, does not exist either: stat fails with ENOTDIR instead of ENOENT.
+function existing(stat: () => fs.Stats | undefined): fs.Stats | undefined {
+  try {
+    return stat();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOTDIR") return undefined;
+    throw error;
+  }
 }

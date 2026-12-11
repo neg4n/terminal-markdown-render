@@ -96,6 +96,15 @@ test("servingProblem refuses what is not a regular file, and Markdown over 32 Mi
   assert.equal((await servingProblem(path.join(dir, "missing.md"), 32 * MiB)).status, 404);
 });
 
+test("a path below a file is a missing file", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-notice-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "a.md");
+  fs.writeFileSync(file, "x");
+  assert.deepEqual(await servingProblem(path.join(file, "x"), Infinity), { status: 404, reason: "The file does not exist." });
+  assert.deepEqual(readFailure(readError(path.join(file, "x"))), { status: 404, reason: "The file does not exist." });
+});
+
 test("renderFailure carries the error message", () => {
   const notice = renderFailure(new RangeError("Maximum call stack size exceeded"));
   assert.match(notice.reason, /could not be rendered: Maximum call stack size exceeded/);

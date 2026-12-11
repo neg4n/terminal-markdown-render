@@ -48,7 +48,8 @@ export async function servingProblem(file: string, maxBytes: number): Promise<No
 
 export function readFailure(error: unknown): Notice {
   const code = error instanceof Error && "code" in error ? error.code : null;
-  if (code === "ENOENT") return NOT_FOUND;
+  // A path below a file, such as a.md/x, fails with ENOTDIR.
+  if (code === "ENOENT" || code === "ENOTDIR") return NOT_FOUND;
   if (code === "EACCES" || code === "EPERM") return { status: 403, reason: "Permission to read the file is denied." };
   if (code === "EISDIR") return { status: 500, reason: "This is a directory, not a file." };
   return { status: 500, reason: `The file could not be read: ${errorMessage(error)}` };

@@ -41,6 +41,15 @@ test("a missing path is no such file", (t) => {
   assert.match(result.stderr, /no such file/);
 });
 
+test("a path below a file is no such file", (t) => {
+  const file = path.join(tempDir(t), "a.md");
+  fs.writeFileSync(file, "x");
+  const below = path.join(file, "x");
+  const result = run(below);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.trim(), `terminal-markdown-render: no such file: ${below}`);
+});
+
 test("--size without --split is refused when the preview would take over a terminal", () => {
   const where = placement({ split: null, size: 0.4 }, true);
   assert.equal(where.kind, "invalid");
