@@ -235,7 +235,12 @@ function stylesheet(colors: PageColors): string {
   h3 { font-size: 1.1em; } h4, h5, h6 { font-size: 1em; } h6 { color: ${muted}; }
   body > :first-child { margin-top: 0; }
   p, ul, ol, pre, table, blockquote, .markdown-alert { margin: 0 0 1em; }
+  ul, ol { padding-left: 2em; } ol ol { list-style-type: lower-roman; } ol ol ol { list-style-type: lower-alpha; }
   li + li { margin-top: 0.25em; } li > ul, li > ol { margin: 0.25em 0 0; }
+  dl { margin: 0 0 1em; } dt { font-weight: 600; font-style: italic; margin-top: 1em; } dd { margin: 0 0 1em; padding-left: 1em; }
+  details { margin: 0 0 1em; } summary { cursor: pointer; } details[open] > summary { margin-bottom: 0.5em; }
+  kbd { font: 12px/1 ${MONO_FONT}; padding: 3px 5px; border: 1px solid ${hairline}; border-bottom-width: 2px; border-radius: 4px; background: ${field}; }
+  mark { background: ${yellow}; color: ${bg}; }
   li:has(> input[type="checkbox"]), li:has(> p > input[type="checkbox"]) { list-style: none; }
   li > input[type="checkbox"], li > p > input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; }
   a { color: ${accent}; text-decoration: none; } a:hover { text-decoration: underline; }
@@ -249,6 +254,7 @@ function stylesheet(colors: PageColors): string {
   th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
+  img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
   .markdown-alert { border-left: 3px solid var(--alert); padding: 2px 0 2px 14px; }
   .markdown-alert-title { display: flex; align-items: center; gap: 8px; color: var(--alert); font-weight: 600; margin-bottom: 0.4em; }
   .markdown-alert-icon { display: flex; } .markdown-alert-icon svg { fill: currentColor; }
