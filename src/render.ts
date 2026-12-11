@@ -132,18 +132,33 @@ function isCode(token: Token): token is Tokens.Code {
   return token.type === "code";
 }
 
+// Wraps each span's text in a class for its type. Spans run in order: a span that starts before the end of the
+// previous one starts where that one ended. A span is skipped when its type is not a plain word, when its bounds are
+// not integers, or when it is empty or reaches past the code after that, so every character of the code is written
+// exactly once.
 function paint(code: string, spans: readonly Span[]): string {
   let html = "";
   let cursor = 0;
   for (const { type, start, end } of spans) {
-    if (start > cursor) html += escapeHtml(code.slice(cursor, start));
-    const from = Math.max(start, cursor);
-    if (end <= from) continue;
-    const text = escapeHtml(code.slice(from, end));
+    if (!SPAN_TYPE.test(type) || !Number.isInteger(start) || !Number.isInteger(end)) continue;
+    const from = Math.max(characterStart(code, start), cursor);
+    const to = characterStart(code, end);
+    if (to <= from || to > code.length) continue;
+    html += escapeHtml(code.slice(cursor, from));
+    const text = escapeHtml(code.slice(from, to));
     html += type === "plain" ? text : `<span class="t-${type}">${text}</span>`;
-    cursor = end;
+    cursor = to;
   }
   return html + escapeHtml(code.slice(cursor));
+}
+
+const SPAN_TYPE = /^[a-z]+$/;
+
+// Moves an offset that falls between the two halves of a surrogate pair to the start of the pair.
+function characterStart(code: string, offset: number): number {
+  const isLowSurrogate = /[\uDC00-\uDFFF]/.test(code.charAt(offset));
+  const followsHighSurrogate = /[\uD800-\uDBFF]/.test(code.charAt(offset - 1));
+  return offset > 0 && isLowSurrogate && followsHighSurrogate ? offset - 1 : offset;
 }
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
