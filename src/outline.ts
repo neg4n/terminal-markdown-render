@@ -8,8 +8,11 @@ export interface OutlineHeading {
   text: string;
 }
 
-// The id has a dot, which a heading slug never has, so no heading can take it.
-const OUTLINE_ID = "tmr.outline";
+// The ids the page gives its own elements start with this. It has a dot, which a heading slug never has, so no
+// heading can take such an id, and the HTML filter drops it from raw HTML.
+export const PAGE_ID_PREFIX = "tmr.";
+
+const OUTLINE_ID = `${PAGE_ID_PREFIX}outline`;
 
 // A button at the top right that opens a list of links to the headings, for a document with at least two headings.
 // It uses the popover attribute, which opens and closes the list without a script. Each entry is indented by its

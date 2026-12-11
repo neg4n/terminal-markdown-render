@@ -1,5 +1,6 @@
 import { ALLOWED_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES, URL_ATTRIBUTES } from "./html-allowlist";
-import { isDroppedUrl } from "./urls";
+import { PAGE_ID_PREFIX } from "./outline";
+import { inPageHref, isDroppedUrl } from "./urls";
 
 export type HtmlFilter = (html: string) => string;
 
@@ -101,14 +102,18 @@ function openTagHtml({ name, attributes }: OpenTag): string {
 function isAllowed(element: string, { name, value }: Attribute): boolean {
   if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
   if (value === undefined) return true;
+  if ((name === "id" || name === "name") && value.startsWith(PAGE_ID_PREFIX)) return false;
   if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);
   if (name === "srcset") return !value.split(",").some((candidate) => isDroppedUrl(candidate.trim()));
   return true;
 }
 
-// The value stays as written, character references included, so the browser reads it as it would have.
+// The value stays as written, character references included, so the browser reads it as it would have. A link to
+// `#user-content-name` points at `#name`, as a Markdown link does.
 function attributeHtml({ name, value }: Attribute): string {
-  return value === undefined ? ` ${name}` : ` ${name}="${value.replace(/"/g, "&quot;")}"`;
+  if (value === undefined) return ` ${name}`;
+  const written = name === "href" ? inPageHref(value) : value;
+  return ` ${name}="${written.replace(/"/g, "&quot;")}"`;
 }
 
 // A `<` left in text could start a tag together with text that follows a dropped tag.

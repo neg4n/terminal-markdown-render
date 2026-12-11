@@ -100,3 +100,13 @@ test("the renderer's own markup is not filtered", async () => {
   assert.match(body, /<span class="markdown-alert-icon"><svg [^>]*><path d="/);
   assert.match(body, /<!--line:4--><ul>\n<li><input checked="" disabled="" type="checkbox">/);
 });
+
+test("raw HTML cannot take an id or name the page uses for itself", async () => {
+  const body = await renderBody('<a id="tmr.outline"></a><a name="tmr.x">n</a><span id="tmr-ok">s</span>\n');
+  assert.ok(body.includes('<a></a><a>n</a><span id="tmr-ok">s</span>'), body);
+});
+
+test("a raw link to #user-content-name points at #name, as a Markdown link does", async () => {
+  const body = await renderBody('<a href="#user-content-usage">usage</a>\n');
+  assert.ok(body.includes('<a href="#usage">usage</a>'), body);
+});
