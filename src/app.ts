@@ -16,7 +16,7 @@ import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { applyPatch, scrollToLine, setGeneration, TOP_LINE } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
 import { planUpdate } from "./plan";
-import { createPageRenderer } from "./render";
+import { createPageRenderer, likelyNeeds } from "./render";
 import type { PageColors } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
@@ -48,7 +48,19 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 // The file the preview was started with renders as Markdown whatever its extension.
 const mainFile = path.resolve(file);
 
-const render = createPageRenderer({ highlight: createHighlighter(), diagram: createDiagrams() });
+const highlighter = createHighlighter();
+const diagrams = createDiagrams();
+const render = createPageRenderer({ highlight: highlighter, diagram: diagrams });
+// The hidden windows take most of a second to start, so the ones the main file needs start now, alongside the
+// pane, instead of when its first render asks for them.
+void startWindowsFor(mainFile).catch(() => {});
+
+async function startWindowsFor(target: string): Promise<void> {
+  if (await servingProblem(target, MAX_MARKDOWN_BYTES)) return;
+  const needs = likelyNeeds(decodeSource(await fs.promises.readFile(target)));
+  if (needs.highlight) highlighter.start();
+  if (needs.diagram) diagrams.start();
+}
 interface Rendered {
   parts: PageParts;
   html: string;

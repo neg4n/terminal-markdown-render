@@ -12,6 +12,11 @@ interface Lexer {
   ready: Promise<Electron.WebContents>;
 }
 
+export interface Highlighter extends Highlight {
+  // Starts the lexer's window and its first lex ahead of the first call, which then waits for that start.
+  start(): void;
+}
+
 // A code over this length is not sent and gets no spans.
 const MAX_CODE_LENGTH = 100_000;
 // The codes of a document go to the hidden page in calls of at most this many characters, so a call has no more to
@@ -29,7 +34,7 @@ class StartUpTimedOut extends Error {
 // or a lexer that takes too long to start, turns highlighting off until the app restarts. A call that still takes
 // too long gives its codes, and those of the calls after it in the same render, no spans, and its codes are not
 // sent again.
-export function createHighlighter(): Highlight {
+export function createHighlighter(): Highlighter {
   let lexer: Lexer | null = null;
   let failed = false;
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
@@ -81,8 +86,14 @@ export function createHighlighter(): Highlight {
       return null;
     }
   };
+  const start = (): void => {
+    if (failed || lexer) return;
+    lexer = openLexer();
+    // A start that fails is seen, and handled, by the call that waits for it.
+    lexer.ready.catch(() => {});
+  };
   // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
-  return async (codes, signal) => {
+  const highlight: Highlight = async (codes, signal) => {
     // Each code is sent once, so a call that fails cannot replace the spans an earlier call gave a repeated code.
     const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH && !tooSlow.has(code));
     const spans = new Map<string, readonly Span[]>();
@@ -98,6 +109,7 @@ export function createHighlighter(): Highlight {
     }
     return codes.map((code) => spans.get(code) ?? []);
   };
+  return Object.assign(highlight, { start });
 }
 
 // Lexes each code in turn inside the hidden page and returns their span lists in order.

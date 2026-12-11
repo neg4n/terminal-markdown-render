@@ -23,7 +23,8 @@ const hidden = {
 const MERMAID_CODE = /mermaid\.render\("[^"]*", ("(?:[^"\\]|\\.)*")\)/;
 
 class BrowserWindow {
-  constructor() {
+  constructor(options) {
+    this.options = options;
     this.destroyed = false;
     this.pending = new Set();
     hidden.windows.push(this);

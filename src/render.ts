@@ -77,6 +77,25 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const MATH_LANGUAGE = "math";
 const MERMAID_LANGUAGE = "mermaid";
 
+// A line that opens a fence with an info string, and the info string's first word.
+const FENCE_WITH_LANGUAGE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`]+)/gm;
+
+// Whether rendering the source will likely call the highlighter and the diagram function, read from its fence lines
+// without lexing it, so their windows can start before the render. A fence line inside other code counts too.
+export function likelyNeeds(source: string): { highlight: boolean; diagram: boolean } {
+  let highlight = false;
+  let diagram = false;
+  for (const [, word = ""] of source.matchAll(FENCE_WITH_LANGUAGE)) {
+    const language = word.toLowerCase();
+    if (language === MERMAID_LANGUAGE) diagram = true;
+    else if (language !== MATH_LANGUAGE && !PLAIN_LANGUAGES.has(language) && !DIFF_LANGUAGES.has(language)) {
+      highlight = true;
+    }
+    if (highlight && diagram) break;
+  }
+  return { highlight, diagram };
+}
+
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 

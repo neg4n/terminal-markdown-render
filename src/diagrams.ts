@@ -14,6 +14,11 @@ interface Drawer {
   ready: Promise<Electron.WebContents>;
 }
 
+export interface Diagrams extends Diagram {
+  // Starts the window and loads Mermaid ahead of the first diagram, which then waits for that start.
+  start(): void;
+}
+
 interface DiagramCall {
   code: string;
   scheme: ColorScheme;
@@ -32,7 +37,7 @@ class StartUpTimedOut extends Error {
 // long is not drawn again, and the next diagram gets a fresh window. A window that fails is replaced and the diagram
 // tried once more; a second failure, or a window that takes too long to start, turns diagrams off until the app
 // restarts.
-export function createDiagrams(): Diagram {
+export function createDiagrams(): Diagrams {
   let drawer: Drawer | null = null;
   let failed = false;
   let drawn = 0;
@@ -67,7 +72,13 @@ export function createDiagrams(): Diagram {
     maxLength: 50_000,
     fallback: null,
   });
-  return async (code, scheme) => {
+  const start = (): void => {
+    if (failed || drawer) return;
+    drawer = openDrawer();
+    // A start that fails is seen, and handled, by the call that waits for it.
+    drawer.ready.catch(() => {});
+  };
+  const diagram: Diagram = async (code, scheme) => {
     try {
       return await draw({ code, scheme });
     } catch (error) {
@@ -82,6 +93,7 @@ export function createDiagrams(): Diagram {
       return null;
     }
   };
+  return Object.assign(diagram, { start });
 }
 
 // Renders one diagram and returns its SVG, or null for a syntax error. The id is unique within every page, as the
