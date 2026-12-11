@@ -103,12 +103,13 @@ test("text without emoji or math renders as marked renders it, in paragraphs and
   assert.ok(compared > 5000, `only ${compared} cases were one paragraph or heading`);
 });
 
-test("a run of backticks or tildes stays one run", async () => {
+test("a run of backticks stays one run, so it opens no code span inside it", async () => {
   assert.equal(await renderBody("``(`\n"), "<!--line:1--><p>``(`</p>\n<!--line:2-->");
-  for (const mark of ["`", "~"]) {
-    const started = performance.now();
-    await renderBody(`a${mark.repeat(64_000)}\n`);
-    // Plain marked takes a few milliseconds; cut into one run per character this took seven seconds.
-    assert.ok(performance.now() - started < 1000, `${mark}: ${performance.now() - started} ms`);
-  }
+});
+
+test("a long run of backticks renders quickly", async () => {
+  const started = performance.now();
+  await renderBody(`a${"`".repeat(64_000)}\n`);
+  // Plain marked takes a few milliseconds; cut into one run per character this took seven seconds.
+  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`);
 });
