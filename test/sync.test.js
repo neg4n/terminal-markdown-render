@@ -1,0 +1,86 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
+
+// A short directory: a Unix socket path must stay under about 100 bytes.
+const state = fs.mkdtempSync("/tmp/tmr-");
+process.env.XDG_STATE_HOME = state;
+const { startSync } = require("../dist/sync.js");
+
+const SOCKET = path.join(state, "terminal-markdown-render", `${process.pid}.sock`);
+const positions = [];
+const sync = startSync({
+  onConnect: (reply) => reply({ file: "/doc.md" }),
+  onPosition: (position) => positions.push(position),
+});
+
+test.after(() => {
+  sync.close();
+  fs.rmSync(state, { recursive: true, force: true });
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(condition, what) {
+  for (let i = 0; i < 200; i++) {
+    if (condition()) return;
+    await sleep(10);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+// Connects and resolves once the preview has said which file it shows.
+async function connect() {
+  await until(() => fs.existsSync(SOCKET), "the socket");
+  const socket = net.createConnection(SOCKET);
+  socket.on("error", () => {});
+  let received = "";
+  socket.on("data", (data) => (received += data));
+  await until(() => received.includes("\n"), "the {file} greeting");
+  assert.deepEqual(JSON.parse(received.trim()), { file: "/doc.md" });
+  return socket;
+}
+
+async function positionArrives(file, line) {
+  await until(() => positions.some((p) => p.file === file && p.line === line), `${file}:${line}`);
+}
+
+test("a message split across chunks still parses, even inside a character", async () => {
+  const client = await connect();
+  const message = Buffer.from(`${JSON.stringify({ file: "/café.md", line: 7 })}\n`);
+  const cut = message.indexOf(0xc3) + 1;
+  client.write(message.subarray(0, cut));
+  await sleep(30);
+  client.write(message.subarray(cut));
+  await positionArrives("/café.md", 7);
+  client.destroy();
+});
+
+test("a 1 MB line without a newline closes that client and others keep working", async () => {
+  const flood = await connect();
+  const closed = new Promise((resolve) => flood.once("close", resolve));
+  flood.write("x".repeat(1024 * 1024));
+  await closed;
+
+  const client = await connect();
+  client.write(`${JSON.stringify({ file: "/doc.md", line: 3 })}\n`);
+  await positionArrives("/doc.md", 3);
+  client.destroy();
+});
+
+test("at most 64 clients at once", async () => {
+  await until(() => !sync.hasClients(), "earlier clients to go");
+  const clients = [];
+  for (let i = 0; i < 64; i++) clients.push(await connect());
+
+  const extra = net.createConnection(SOCKET);
+  extra.on("error", () => {});
+  let greeted = false;
+  extra.on("data", () => (greeted = true));
+  await new Promise((resolve) => extra.once("close", resolve));
+  assert.equal(greeted, false);
+
+  for (const client of clients) client.destroy();
+});

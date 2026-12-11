@@ -30,6 +30,10 @@ interface SyncOptions {
 }
 
 const SOCKET = /^(\d+)\.sock$/;
+// Real messages are a path and a line number, a few KB at most.
+const MAX_LINE_BYTES = 64 * 1024;
+const MAX_CLIENTS = 64;
+const NEWLINE = 0x0a;
 
 export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
   const dir = socketDir();
@@ -45,6 +49,7 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
     });
     onConnect((message) => write(client, message));
   });
+  server.maxConnections = MAX_CLIENTS;
   server.on("error", () => {});
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -98,13 +103,24 @@ function entries(dir: string): string[] {
   }
 }
 
+// A line longer than MAX_LINE_BYTES drops the client. Each chunk is searched for newlines once and the
+// unfinished line is kept as a list of chunks, so a long line costs time and memory in proportion to its length.
 function readLines(socket: net.Socket, onLine: (line: string) => void): void {
-  let buffered = "";
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk: string) => {
-    const lines = (buffered + chunk).split("\n");
-    buffered = lines.pop() ?? "";
-    for (const line of lines) onLine(line);
+  let pending: Buffer[] = [];
+  let pendingBytes = 0;
+  socket.on("data", (chunk: Buffer) => {
+    let start = 0;
+    for (let end = chunk.indexOf(NEWLINE); end >= 0; end = chunk.indexOf(NEWLINE, start)) {
+      if (pendingBytes + end - start > MAX_LINE_BYTES) break;
+      pending.push(chunk.subarray(start, end));
+      onLine(Buffer.concat(pending).toString("utf8"));
+      pending = [];
+      pendingBytes = 0;
+      start = end + 1;
+    }
+    pending.push(chunk.subarray(start));
+    pendingBytes += chunk.length - start;
+    if (pendingBytes > MAX_LINE_BYTES) socket.destroy();
   });
 }
 
