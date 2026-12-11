@@ -102,3 +102,51 @@ test("a patch block keeps the text of its source", async () => {
   const text = code.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
   assert.equal(text, patch + "\n");
 });
+
+// The class attribute of each <code> element, as the browser reads it.
+async function codeClasses(source, highlight) {
+  const { parse } = require("parse5");
+  const classes = [];
+  const visit = (node) => {
+    if (node.tagName === "code") classes.push(node.attrs.find(({ name }) => name === "class")?.value);
+    for (const child of node.childNodes ?? []) visit(child);
+  };
+  visit(parse(await renderBody(source, highlight)));
+  return classes;
+}
+
+test("a code block's class is the first word of its info string, with character references decoded", async () => {
+  const cases = {
+    "a&#32;copied": "language-a",
+    'js title="x"': "language-js",
+    "js\tx": "language-js",
+    JS: "language-JS",
+    "a&quot;b c": 'language-a"b',
+    "a&lt;b&#x3e; c": "language-a<b>",
+    "a&amp;#32;copied": "language-a&#32;copied",
+  };
+  for (const [info, expected] of Object.entries(cases)) {
+    assert.deepEqual(await codeClasses("```" + info + "\nx\n```\n"), [expected], info);
+  }
+});
+
+test("mermaid, math and diff blocks are found by the decoded first word", async () => {
+  const { highlight, calls } = fakeHighlighter();
+  const math = await renderBody("```&#109;ath\nx\n```\n", highlight);
+  assert.match(math, /<div class="math-block"><span class="katex-display">/);
+  const diff = await renderBody("```&#100;iff&#9;x\n+a\n```\n", highlight);
+  assert.match(diff, /<code class="language-diff"><span class="t-inserted">\+a<\/span>/);
+  const drawn = [];
+  const { createRenderer } = require("../dist/render.js");
+  const { colors } = require("./renderer");
+  const render = createRenderer({
+    highlight,
+    diagram: async (code) => {
+      drawn.push(code);
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
+    },
+  });
+  await render("```MERMAID&#32;x\ngraph TD\n```\n", "t", colors);
+  assert.deepEqual(drawn, ["graph TD"]);
+  assert.deepEqual(calls, []);
+});

@@ -6,6 +6,12 @@ import { inPageHref, isDroppedUrl } from "./urls";
 
 type HtmlFilter = (html: string, elements: RawElements) => string;
 
+interface Html {
+  filter: HtmlFilter;
+  // The value a browser reads from an attribute value as written.
+  decode(value: string): string;
+}
+
 interface Attribute {
   name: string;
   // Undefined for an attribute written without a value.
@@ -19,19 +25,38 @@ interface OpenTag {
 
 // Loads the filter when the text holds a `<`, which all raw HTML starts with.
 export async function loadHtmlFilterFor(text: string): Promise<void> {
-  if (text.includes("<")) await htmlFilter.load();
+  if (text.includes("<")) await loadHtmlFilter();
+}
+
+export async function loadHtmlFilter(): Promise<void> {
+  await html.load();
 }
 
 // Raw HTML as GitHub keeps it, its elements opened and closed in `elements`. A document with raw HTML has a `<`,
 // so loadHtmlFilterFor loaded the filter for it.
-export function filterHtml(html: string, elements: RawElements): string {
-  const filter = htmlFilter.loaded();
-  if (!filter) throw new Error("the HTML filter was used before it was loaded");
-  return filter(html, elements);
+export function filterHtml(source: string, elements: RawElements): string {
+  return loadedHtml().filter(source, elements);
+}
+
+// CommonMark's character references: a name, or a decimal or hexadecimal number, between `&` and `;`.
+const CHARACTER_REFERENCE = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{0,31});/g;
+
+// The text with its character references decoded, as CommonMark decodes a code fence's info string. The filter is
+// loaded when the text has a `&`.
+export function decodeCharacterReferences(text: string): string {
+  if (!text.includes("&")) return text;
+  const { decode } = loadedHtml();
+  return text.replace(CHARACTER_REFERENCE, (reference) => decode(reference));
+}
+
+function loadedHtml(): Html {
+  const loaded = html.loaded();
+  if (!loaded) throw new Error("the HTML filter was used before it was loaded");
+  return loaded;
 }
 
 // htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
-const htmlFilter = lazy<HtmlFilter>(async () => {
+const html = lazy<Html>(async () => {
   const { Tokenizer, QuoteType } = await import("htmlparser2");
   // The value a browser reads from an attribute: its character references decoded as in a quoted attribute value.
   const decodeAttribute = (value: string): string => {
@@ -66,7 +91,7 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
     tokenizer.end();
     return decoded;
   };
-  return (html, elements) => {
+  const filter: HtmlFilter = (html, elements) => {
     let out = "";
     // Where the source not yet written out starts.
     let consumed = 0;
@@ -134,6 +159,7 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
     // A tag left open at the end is shown as text, so it cannot take in the markup that follows this token.
     return out + escapeOpeningBrackets(html.slice(consumed));
   };
+  return { filter, decode: decodeAttribute };
 });
 
 // The first of each attribute counts, as in a browser. The names are lower case.

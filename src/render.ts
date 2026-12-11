@@ -10,12 +10,12 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { createLru, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { fitsKatex, formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
+import { fitsKatex, formulaRenderer, loadMath, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
 import { nestingLimit } from "./nesting";
 import { outline, type OutlineHeading } from "./outline";
 import { RawElements } from "./raw-elements";
-import { filterHtml, loadHtmlFilterFor } from "./sanitize";
+import { decodeCharacterReferences, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -106,8 +106,9 @@ async function toHtml(
 ): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
-  // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing.
-  await Promise.all([loadMathFor(text), loadShortcodesFor(text), loadHtmlFilterFor(text)]);
+  // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
+  // before parsing once the tokens show it.
+  await Promise.all([loadShortcodesFor(text), loadHtmlFilterFor(text)]);
   const { token: front, body } = await frontmatter.split(text);
   const lexed = markdown.lexer(body);
   if (front) lexed.unshift(front);
@@ -119,17 +120,24 @@ async function toHtml(
   const end = tokens.splice(-1);
   const tail = section ? [section, ...end] : end;
   const extensionWalk = markdown.defaults.walkTokens;
-  const blocks: Tokens.Code[] = [];
-  const diagrams: Tokens.Code[] = [];
+  const codes: Tokens.Code[] = [];
   let math = false;
   markdown.walkTokens([...tokens, ...tail], (token) => {
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
-    else if (isMathBlock(token)) math = true;
-    else if (isCode(token) && languageOf(token) === MERMAID_LANGUAGE) diagrams.push(token);
-    else if (isCode(token)) blocks.push(token);
+    else if (isCode(token)) codes.push(token);
   });
+  // The HTML filter decodes the character references in info strings.
+  if (codes.some(({ lang }) => lang?.includes("&"))) await loadHtmlFilter();
+  const blocks: Tokens.Code[] = [];
+  const diagrams: Tokens.Code[] = [];
+  for (const code of codes) {
+    if (isMathBlock(code)) math = true;
+    else if (languageOf(code) === MERMAID_LANGUAGE) diagrams.push(code);
+    else blocks.push(code);
+  }
+  if (math) await loadMath();
   signal?.throwIfAborted();
   await highlightBlocks(blocks, painters, signal);
   // One at a time, in document order: the diagram window does one thing at a time.
@@ -183,12 +191,18 @@ async function drawImage(
   return image;
 }
 
+// The first word of a code block's info string, after its character references are decoded as CommonMark decodes
+// them, so `a&#32;b` is `a`.
+function infoWord(token: Tokens.Code): string | undefined {
+  return decodeCharacterReferences(token.lang ?? "").match(/^\S+/)?.[0];
+}
+
 function languageOf(token: Tokens.Code): string | undefined {
-  return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
+  return infoWord(token)?.toLowerCase();
 }
 
 // A math block KaTeX renders. A longer one is an ordinary code block.
-function isMathBlock(token: Token): token is Tokens.Code {
+function isMathBlock(token: Token): boolean {
   return isCode(token) && languageOf(token) === MATH_LANGUAGE && fitsKatex(token.text);
 }
 
@@ -403,7 +417,10 @@ function markdownFor(formulaBudget: number): Markdown {
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
-        const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
+        // marked writes the info string's first word as written, where a character reference in it can add classes.
+        const word = infoWord(token);
+        const plainPre = Renderer.prototype.code.call(this, { ...token, lang: "" }).replace(/\n$/, "");
+        const pre = word ? plainPre.replace(/^<pre><code>/, `<pre><code class="language-${escapeHtml(word)}">`) : plainPre;
         icons.add("copy").add("check");
         return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
       },

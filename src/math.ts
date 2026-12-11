@@ -17,12 +17,9 @@ export const MATH_TOKENS = new Set(["math", "mathBlock"]);
 
 const katex = lazy(async () => (await import("katex")).default);
 
-// A formula needs a `$`, and a math block names math in its fence.
-const ANY_MATH = /\$|(?:```|~~~)[ \t]*math/i;
-
-// Loads KaTeX when the text may hold a formula or a math block.
-export async function loadMathFor(text: string): Promise<void> {
-  if (ANY_MATH.test(text)) await katex.load();
+// Loads KaTeX, for a document whose tokens hold a formula or a math block.
+export async function loadMath(): Promise<void> {
+  await katex.load();
 }
 
 // GitHub's math: `$…$` and `` $`…`$ `` inline, `$$…$$` inline or on lines of its own, rendered by KaTeX. A `$`
