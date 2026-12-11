@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import type { PageColors } from "./render";
@@ -22,6 +23,27 @@ export interface Notice {
 }
 
 export const NOT_FOUND: Notice = { status: 404, reason: "The file does not exist." };
+
+const NOT_REGULAR: Notice = { status: 403, reason: "This is not a regular file." };
+
+// The largest Markdown file the preview reads.
+export const MAX_MARKDOWN_BYTES = 32 * 1024 * 1024;
+
+// Why a file cannot be served, or null when it can. Only a regular file of at most `maxBytes` is read: a device,
+// such as a link to /dev/zero, or a pipe would be read without end or never answer.
+export async function servingProblem(file: string, maxBytes: number): Promise<Notice | null> {
+  let stats: fs.Stats;
+  try {
+    stats = await fs.promises.stat(file);
+  } catch (error) {
+    return readFailure(error);
+  }
+  if (!stats.isFile()) return NOT_REGULAR;
+  if (stats.size > maxBytes) {
+    return { status: 413, reason: `The file is too large to preview: over ${maxBytes / (1024 * 1024)} MiB.` };
+  }
+  return null;
+}
 
 export function readFailure(error: unknown): Notice {
   const code = error instanceof Error && "code" in error ? error.code : null;

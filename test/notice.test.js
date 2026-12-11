@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { noticePage, readFailure, renderFailure } = require("../dist/notice.js");
+const { spawnSync } = require("node:child_process");
+
+const { noticePage, readFailure, renderFailure, servingProblem } = require("../dist/notice.js");
 
 const COLORS = {
   bg: "rgba(1, 2, 3, 1.000)",
@@ -62,6 +64,36 @@ test("readFailure says why a file could not be read", (t) => {
   if (process.getuid && process.getuid() !== 0) {
     assert.match(readFailure(readError(locked)).reason, /[Pp]ermission/);
   }
+});
+
+test("servingProblem refuses what is not a regular file, and Markdown over 32 MiB", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-serve-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const MiB = 1024 * 1024;
+
+  const regular = path.join(dir, "notes.md");
+  fs.writeFileSync(regular, "# notes");
+  assert.equal(await servingProblem(regular, 32 * MiB), null);
+
+  const notRegular = /not a regular file/;
+  const directory = path.join(dir, "folder.md");
+  fs.mkdirSync(directory);
+  assert.match((await servingProblem(directory, 32 * MiB)).reason, notRegular);
+  for (const device of ["/dev/zero", "/dev/null"]) {
+    const link = path.join(dir, `${path.basename(device)}.md`);
+    fs.symlinkSync(device, link);
+    assert.match((await servingProblem(link, 32 * MiB)).reason, notRegular, device);
+    assert.match((await servingProblem(link, Infinity)).reason, notRegular, device);
+  }
+
+  const huge = path.join(dir, "huge.md");
+  assert.equal(spawnSync("truncate", ["-s", `${32 * MiB + 1}`, huge]).status, 0);
+  assert.match((await servingProblem(huge, 32 * MiB)).reason, /too large/);
+  assert.equal(await servingProblem(huge, Infinity), null);
+  fs.truncateSync(huge, 32 * MiB);
+  assert.equal(await servingProblem(huge, 32 * MiB), null);
+
+  assert.equal((await servingProblem(path.join(dir, "missing.md"), 32 * MiB)).status, 404);
 });
 
 test("renderFailure carries the error message", () => {

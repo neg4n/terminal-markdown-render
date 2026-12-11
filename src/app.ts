@@ -10,7 +10,7 @@ import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { copyHref, parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
-import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
+import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, renderFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { createRenderer } from "./render";
@@ -326,6 +326,8 @@ async function reload(): Promise<void> {
 // Never rejects: a file that cannot be shown gets a page that says why.
 async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
+  const problem = await servingProblem(target, MAX_MARKDOWN_BYTES);
+  if (problem) return notice(target, problem);
   let source: string;
   try {
     source = decodeSource(await fs.promises.readFile(target));
@@ -340,7 +342,8 @@ async function serve(target: string): Promise<Response> {
 }
 
 async function serveFile(target: string): Promise<Response> {
-  if (!fs.existsSync(target)) return notice(target, NOT_FOUND);
+  const problem = await servingProblem(target, Infinity);
+  if (problem) return notice(target, problem);
   return net.fetch(pathToFileURL(target).toString()).catch((error: unknown) => notice(target, readFailure(error)));
 }
 
