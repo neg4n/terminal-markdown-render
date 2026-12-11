@@ -33,6 +33,12 @@ const SYNC_SETTLE_MS = 150;
 // How long a patch and a read of the top line may take before the app reloads the page without their answer.
 const PATCH_MS = 2000;
 const TOP_LINE_MS = 500;
+// A changed file is shown once two stats SETTLE_STEP_MS apart agree, one seen empty meanwhile once it stayed the
+// same for EMPTY_MS, or as it is after SETTLE_MS: an editor that writes in place truncates the file and writes it
+// in parts.
+const SETTLE_STEP_MS = 5;
+const EMPTY_MS = 40;
+const SETTLE_MS = 150;
 
 const CSP = [
   "default-src 'none'",
@@ -407,8 +413,9 @@ function unwatchDirectories(): void {
 }
 process.on("exit", unwatchDirectories);
 
-// Updates the page when the stat of the watched file differs from the one last seen. One stat at a time, so the
-// events of one save and the poll that sees it too compare in order, and the save updates the page once.
+// Updates the page when the stat of the watched file differs from the one last seen, once the file has settled.
+// One check at a time, so the events of one save and the poll that sees it too compare in order, and the save
+// updates the page once.
 function checkFile(): void {
   if (checking) {
     checkAgain = true;
@@ -416,25 +423,53 @@ function checkFile(): void {
   }
   checking = true;
   void (async () => {
-    do {
-      checkAgain = false;
-      const target = watched;
-      if (!target) break;
-      const stat = await statKey(target);
-      if (target !== watched || stat === lastStat) continue;
-      lastStat = stat;
-      requestUpdate();
-    } while (checkAgain);
-    checking = false;
+    try {
+      do {
+        checkAgain = false;
+        const target = watched;
+        if (!target) break;
+        const stat = await statOf(target);
+        if (target !== watched || stat.key === lastStat) continue;
+        const settled = await settledStat(target, stat);
+        if (target !== watched || settled === lastStat) continue;
+        lastStat = settled;
+        requestUpdate();
+      } while (checkAgain);
+    } finally {
+      checking = false;
+    }
   })();
 }
 
-// What libuv's poll compares, but for atime. A file that cannot be read compares as one more state.
-async function statKey(target: string): Promise<string> {
+// The stat key of target once it stops changing, starting from its stat `first`. A file seen empty is being
+// written from its start, so what follows the empty file waits EMPTY_MS too.
+async function settledStat(target: string, first: FileStat): Promise<string> {
+  let stat = first;
+  let truncated = first.empty;
+  let same = 0;
+  for (let waited = 0; waited < SETTLE_MS; waited += SETTLE_STEP_MS) {
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_STEP_MS));
+    const next = await statOf(target);
+    same = next.key === stat.key ? same + SETTLE_STEP_MS : 0;
+    stat = next;
+    truncated ||= stat.empty;
+    if (same >= (truncated ? EMPTY_MS : SETTLE_STEP_MS)) break;
+  }
+  return stat.key;
+}
+
+interface FileStat {
+  // What libuv's poll compares, but for atime. A file that cannot be read compares as one more state.
+  key: string;
+  empty: boolean;
+}
+
+async function statOf(target: string): Promise<FileStat> {
   try {
-    return keyOf(await fs.promises.stat(target));
+    const stats = await fs.promises.stat(target);
+    return { key: keyOf(stats), empty: stats.size === 0 };
   } catch {
-    return UNREADABLE;
+    return { key: UNREADABLE, empty: false };
   }
 }
 
@@ -493,8 +528,15 @@ async function update(): Promise<void> {
   const shown = screen;
   if (!shown || !page || shown.file !== watched) return reload();
   const reading = await readPage(shown.file);
+  // The file changed again since the stat this update follows, maybe while it was read: the page stays as it is
+  // until the file settles again.
+  const changed = (await statOf(shown.file)).key !== lastStat;
   if (screen !== shown) {
     updateAgain = true;
+    return;
+  }
+  if (changed) {
+    checkFile();
     return;
   }
   if (reading.kind !== "page") return reload();
