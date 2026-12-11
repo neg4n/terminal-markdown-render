@@ -18,6 +18,18 @@ export interface Patch {
 
 export type Plan = { kind: "reload" } | { kind: "patch"; patch: Patch };
 
+// Whether the patch leaves the page as it is.
+export function changesNothing({ before, remove, html, lines, tail, outline }: Patch): boolean {
+  return (
+    remove === 0 &&
+    html === "" &&
+    tail === null &&
+    outline === null &&
+    lines.length === before.length &&
+    lines.every((line, index) => line === before[index])
+  );
+}
+
 const RELOAD: Plan = { kind: "reload" };
 
 // A patch when only the blocks, the footnotes and the outline's entries differ. A page that gets or loses its

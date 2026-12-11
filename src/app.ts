@@ -23,7 +23,7 @@ import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
-import { planUpdate } from "./plan";
+import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer, likelyNeeds } from "./render";
 import type { PageColors } from "./render";
 import { colorScheme } from "./scheme";
@@ -47,6 +47,9 @@ const TOP_LINE_MS = 500;
 const SETTLE_STEP_MS = 5;
 const EMPTY_MS = 40;
 const SETTLE_MS = 150;
+// How many times a file that changed while it was read is read in all. A file that keeps changing is shown as the
+// last read found it.
+const READS = 3;
 // How long a render of a page that can be patched waits for code highlighting it has to ask for. The page shows
 // without what is not back by then, and an update colours it once it is. A page that cannot be patched waits for all
 // of it.
@@ -571,15 +574,8 @@ async function update(): Promise<void> {
   const shown = screen;
   if (!shown || !page || shown.file !== watched) return reload(true);
   const reading = await readPage(shown.file, true);
-  // The file changed again since the stat this update follows, maybe while it was read: the page stays as it is
-  // until the file settles again.
-  const changed = (await statOf(shown.file)).key !== lastStat;
   if (screen !== shown) {
     saveWaiting = true;
-    return;
-  }
-  if (changed) {
-    checkFile();
     return;
   }
   if (reading.kind !== "page") return reload(true);
@@ -587,8 +583,7 @@ async function update(): Promise<void> {
 }
 
 // Renders the page on screen again from the Markdown it was built from, with what the caches got since, and patches
-// what changed. A page replaced meanwhile, or one a save is about to replace, is left as it is, and so is one the
-// render gives again as it is: what it still waits for, the page on screen waits for too.
+// what changed. A page replaced meanwhile, or one a save is about to replace, is left as it is.
 async function followUp(): Promise<void> {
   const shown = screen;
   if (!shown || !page) return;
@@ -599,15 +594,17 @@ async function followUp(): Promise<void> {
     undefined,
     FIRST_PAGE_WAITS,
   );
-  if (screen !== shown || saveWaiting || joinParts(parts) === joinParts(shown.parts)) return;
+  if (screen !== shown || saveWaiting) return;
   return patchScreen(shown, { parts, source: shown.source, later }, false);
 }
 
-// Patches the page on screen into `next`, or reloads when it cannot. When the page was replaced meanwhile, an update
-// after a save runs again against the new page.
+// Patches the page on screen into `next`, or reloads when it cannot. A `next` that is the page on screen as it is
+// takes its place without a patch. When the page was replaced meanwhile, an update after a save runs again against
+// the new page.
 async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Promise<void> {
   const plan = planUpdate(shown.parts, next.parts);
   if (plan.kind === "reload") return reload(afterSave);
+  if (changesNothing(plan.patch)) return onScreen(shown.file, shown.generation, next);
   const generation = ++generations;
   const applied = await callPage(applyPatch(plan.patch, shown.generation, generation), PATCH_MS);
   if (screen !== shown) {
@@ -691,20 +688,33 @@ async function serve(target: string): Promise<Response> {
 }
 
 async function readPage(target: string, waitsForDiagrams: boolean): Promise<Reading> {
-  const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
-  if (checked.kind === "problem") return { kind: "notice", notice: checked.notice };
-  let source: string;
+  const read = await readSource(target);
+  if (read.kind === "notice") return read;
+  const job = renderingOf(target, read.source, pageColors(root.info.colors), waitsForDiagrams);
   try {
-    source = decodeSource(await fs.promises.readFile(target));
-  } catch (error) {
-    return { kind: "notice", notice: readFailure(error) };
-  }
-  const job = renderingOf(target, source, pageColors(root.info.colors), waitsForDiagrams);
-  try {
-    return { kind: "page", page: await job.page, stat: keyOf(checked.stats) };
+    return { kind: "page", page: await job.page, stat: read.stat };
   } catch (error) {
     if (job.controller.signal.aborted) return { kind: "stopped" };
     return { kind: "notice", notice: renderFailure(error) };
+  }
+}
+
+// The text of the file with the stat key it had before it was read. A stat after the read that differs tells of a
+// write during it, which may have left the text cut short, so the file is read again, up to READS times in all.
+async function readSource(
+  target: string,
+): Promise<{ kind: "source"; source: string; stat: string } | { kind: "notice"; notice: Notice }> {
+  for (let reads = 1; ; reads += 1) {
+    const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
+    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice };
+    let source: string;
+    try {
+      source = decodeSource(await fs.promises.readFile(target));
+    } catch (error) {
+      return { kind: "notice", notice: readFailure(error) };
+    }
+    const stat = keyOf(checked.stats);
+    if (reads === READS || (await statOf(target)).key === stat) return { kind: "source", source, stat };
   }
 }
 
