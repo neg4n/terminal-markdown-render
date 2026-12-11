@@ -23,9 +23,15 @@ export class RawElements {
   #scopes: string[][] | null = [];
   readonly #open = new Map<string, number>();
   #depth = 0;
+  #held = false;
 
   get balanced(): boolean {
     return this.#scopes !== null;
+  }
+
+  // Whether, at a `boundary`, the scope in progress had an element open: one that holds what is written after it.
+  get held(): boolean {
+    return this.#held;
   }
 
   // Starts a new document.
@@ -33,6 +39,12 @@ export class RawElements {
     this.#scopes = [];
     this.#open.clear();
     this.#depth = 0;
+    this.#held = false;
+  }
+
+  // Called between two top-level blocks.
+  boundary(): void {
+    if ((this.#scopes?.at(-1)?.length ?? 0) > 0) this.#held = true;
   }
 
   scope(write: () => string): string {

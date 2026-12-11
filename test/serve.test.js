@@ -14,9 +14,9 @@ process.argv[2] = file;
 
 // The next render the app starts fails after it has rendered, as a render can for a reason of its own.
 let failNextRender = false;
-const { createRenderer } = renderModule;
-renderModule.createRenderer = (options) => {
-  const render = createRenderer(options);
+const { createPageRenderer } = renderModule;
+renderModule.createPageRenderer = (options) => {
+  const render = createPageRenderer(options);
   return async (...args) => {
     const fail = failNextRender;
     failNextRender = false;

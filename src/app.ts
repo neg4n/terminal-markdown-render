@@ -13,7 +13,10 @@ import { createHighlighter } from "./highlight";
 import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, renderFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
-import { createRenderer } from "./render";
+import { applyPatch, scrollToLine, setGeneration, TOP_LINE } from "./page-script";
+import { joinParts, type PageParts } from "./page-parts";
+import { planUpdate } from "./plan";
+import { createPageRenderer } from "./render";
 import type { PageColors } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
@@ -27,63 +30,6 @@ const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
-
-// [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block, in document
-// order. A raw HTML element such as <details> can hold the blocks after it, so the markers are looked for anywhere
-// in <main>, which holds the document; page controls such as the outline come after it. A marker is kept only when
-// its line is past the last kept one, and when the element after it has a layout box: the content of a closed
-// <details> has none. A marker with no element after it stands for the document end. TOP_LINE and scrollToLine
-// both read this, so one stays the exact inverse of the other.
-const MARKS = `(() => {
-  const main = document.querySelector("main");
-  const walker = document.createTreeWalker(main, NodeFilter.SHOW_COMMENT);
-  const marks = [];
-  let last = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const match = /^line:(\\d+)$/.exec(node.data);
-    if (!match || Number(match[1]) <= last) continue;
-    let next = node.nextElementSibling;
-    for (let parent = node.parentElement; !next && parent && parent !== main; parent = parent.parentElement) {
-      next = parent.nextElementSibling;
-    }
-    if (next && next.getClientRects().length === 0) continue;
-    const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
-    last = Number(match[1]);
-    marks.push([last, top]);
-  }
-  return marks;
-})()`;
-
-// The source line at the top of the viewport. Inside a block it interpolates by how far the block has scrolled
-// past the top.
-const TOP_LINE = `(() => {
-  if (scrollY === 0) return 1;
-  const marks = ${MARKS};
-  const at = marks.findLastIndex(([, top]) => top <= 0);
-  if (at < 0) return 1;
-  const [line, top] = marks[at];
-  const next = marks[at + 1];
-  if (!next) return line;
-  return Math.floor(line + ((next[0] - line) * -top) / (next[1] - top));
-})()`;
-
-// Scrolls so line is at the top, as TOP_LINE reads it, and returns what TOP_LINE then reads: the page stops at
-// its bottom, so that can be an earlier line. Rounds up so the line's first pixel is at or just above the top.
-function scrollToLine(line: number): string {
-  return `(() => {
-  const marks = ${MARKS};
-  const at = marks.findLastIndex(([mark]) => mark <= ${line});
-  let y = 0;
-  if (${line} > 1 && at >= 0) {
-    const [mark, top] = marks[at];
-    const next = marks[at + 1];
-    const within = next ? ((${line} - mark) * (next[1] - top)) / (next[0] - mark) : 0;
-    y = Math.ceil(scrollY + top + within);
-  }
-  scrollTo({ top: y, behavior: "instant" });
-  return ${TOP_LINE};
-})()`;
-}
 
 const CSP = [
   "default-src 'none'",
@@ -102,17 +48,39 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 // The file the preview was started with renders as Markdown whatever its extension.
 const mainFile = path.resolve(file);
 
-const render = createRenderer({ highlight: createHighlighter(), diagram: createDiagrams() });
+const render = createPageRenderer({ highlight: createHighlighter(), diagram: createDiagrams() });
+interface Rendered {
+  parts: PageParts;
+  html: string;
+}
 interface Rendering {
   source: string;
   colorsKey: string;
   controller: AbortController;
-  page: Promise<string>;
+  page: Promise<Rendered>;
+}
+
+// What reading and rendering a Markdown file gave: its page, a notice that says why it has none, or nothing because
+// a render of other content for the file stopped this one.
+type Reading = { kind: "page"; page: Rendered } | { kind: "notice"; notice: Notice } | { kind: "stopped" };
+
+// A page served or patched, with the generation the app gave it.
+interface Shown {
+  file: string;
+  parts: PageParts;
+  generation: number;
 }
 
 // The render in progress for each file, so a request for the same content can share it and a request for other
 // content can stop it.
 const rendering = new Map<string, Rendering>();
+// The parts of the page last served for each file, until a page finishes loading and takes the one for its file.
+const served = new Map<string, Omit<Shown, "file">>();
+// The page on screen, when it is a page of the watched file that a save can patch.
+let screen: Shown | null = null;
+let generations = 0;
+let updating = false;
+let updateAgain = false;
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
@@ -176,13 +144,17 @@ page = root.loadURL(documentUrl(mainFile), {
 });
 page.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
+  else screen = null;
 });
 page.webContents.on("input-event", (_event, input) => {
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
   if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
 page.webContents.on("did-finish-load", () => {
-  if (page) follow(page.webContents.getURL());
+  if (page) {
+    follow(page.webContents.getURL());
+    takeServed(page.webContents.getURL());
+  }
   const line = clientLine ?? restoreLine;
   restoreLine = null;
   if (line !== null) scrollPreview(line);
@@ -393,8 +365,8 @@ function unwatchDirectories(): void {
 }
 process.on("exit", unwatchDirectories);
 
-// Reloads when the stat of the watched file differs from the one last seen. One stat at a time, so the events of
-// one save and the poll that sees it too compare in order, and the save reloads once.
+// Updates the page when the stat of the watched file differs from the one last seen. One stat at a time, so the
+// events of one save and the poll that sees it too compare in order, and the save updates the page once.
 function checkFile(): void {
   if (checking) {
     checkAgain = true;
@@ -409,7 +381,7 @@ function checkFile(): void {
       const stat = await statKey(target);
       if (target !== watched || stat === lastStat) continue;
       lastStat = stat;
-      void reload();
+      requestUpdate();
     } while (checkAgain);
     checking = false;
   })();
@@ -439,34 +411,101 @@ function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }
 }
 
 async function reload(): Promise<void> {
+  screen = null;
   restoreLine = clientLine === null ? await evaluate(TOP_LINE) : null;
   page?.reload();
+}
+
+// One update at a time; changes that arrive meanwhile collapse into one more.
+function requestUpdate(): void {
+  if (updating) {
+    updateAgain = true;
+    return;
+  }
+  updating = true;
+  void (async () => {
+    do {
+      updateAgain = false;
+      await update();
+    } while (updateAgain);
+    updating = false;
+  })();
+}
+
+// Patches the blocks of the page on screen that the file's new page changes, or reloads when it cannot: the page
+// on screen has no parts, as a notice has none; the file has no page now; the new page has another shell or a
+// block that does not stand on its own; the page refuses the patch. A page that changed meanwhile is planned
+// against again.
+async function update(): Promise<void> {
+  const shown = screen;
+  if (!shown || !page || shown.file !== watched) return reload();
+  const reading = await readPage(shown.file);
+  if (screen !== shown) {
+    updateAgain = true;
+    return;
+  }
+  if (reading.kind !== "page") return reload();
+  const plan = planUpdate(shown.parts, reading.page.parts);
+  if (plan.kind === "reload") return reload();
+  const generation = ++generations;
+  const script = applyPatch(plan.patch, shown.generation, generation);
+  const applied: unknown = await page.webContents.executeJavaScript(script).catch(() => false);
+  if (screen !== shown) {
+    updateAgain = true;
+    return;
+  }
+  if (applied !== true) return reload();
+  screen = { file: shown.file, parts: reading.page.parts, generation };
+}
+
+// The page that finished loading can be patched when it is the page last served for its file.
+function takeServed(url: string): void {
+  const target = localMarkdown(url);
+  const entry = target === null ? undefined : served.get(target);
+  served.clear();
+  screen = target !== null && entry ? { file: target, ...entry } : null;
+  if (screen) void page?.webContents.executeJavaScript(setGeneration(screen.generation)).catch(() => {});
 }
 
 // Never rejects: a file that cannot be shown gets a page that says why.
 async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
+  const reading = await readPage(target);
+  switch (reading.kind) {
+    case "page":
+      served.set(target, { parts: reading.page.parts, generation: ++generations });
+      return htmlResponse(reading.page.html, 200);
+    case "notice":
+      served.delete(target);
+      return notice(target, reading.notice);
+    case "stopped":
+      served.delete(target);
+      // Only a render for other content stops this one, and the page that asked for it is already gone.
+      return new Response(null, { status: 503 });
+  }
+}
+
+async function readPage(target: string): Promise<Reading> {
   const problem = await servingProblem(target, MAX_MARKDOWN_BYTES);
-  if (problem) return notice(target, problem);
+  if (problem) return { kind: "notice", notice: problem };
   let source: string;
   try {
     source = decodeSource(await fs.promises.readFile(target));
   } catch (error) {
-    return notice(target, readFailure(error));
+    return { kind: "notice", notice: readFailure(error) };
   }
   const job = renderingOf(target, source, pageColors(root.info.colors));
   try {
-    return htmlResponse(await job.page, 200);
+    return { kind: "page", page: await job.page };
   } catch (error) {
-    // Only a render for other content stops this one, and the page that asked for it is already gone.
-    if (job.controller.signal.aborted) return new Response(null, { status: 503 });
-    return notice(target, renderFailure(error));
+    if (job.controller.signal.aborted) return { kind: "stopped" };
+    return { kind: "notice", notice: renderFailure(error) };
   }
 }
 
 // The render in flight for the file when it renders the same source in the same colours, such as for an image
 // request for the document the page shows. Otherwise a new render, which stops the one in flight: that one's
-// page a reload has already replaced.
+// content is out of date.
 function renderingOf(target: string, source: string, colors: PageColors): Rendering {
   const colorsKey = JSON.stringify(colors);
   const current = rendering.get(target);
@@ -477,7 +516,10 @@ function renderingOf(target: string, source: string, colors: PageColors): Render
     source,
     colorsKey,
     controller,
-    page: render(source, path.basename(target), colors, controller.signal),
+    page: render(source, path.basename(target), colors, controller.signal).then((parts) => ({
+      parts,
+      html: joinParts(parts),
+    })),
   };
   rendering.set(target, job);
   const forget = (): void => {

@@ -13,7 +13,8 @@ import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { fitsKatex, formulaRenderer, loadMath, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
 import { nestingLimit } from "./nesting";
-import { outline, type OutlineHeading } from "./outline";
+import { outlineAround, outlineEntries, type OutlineHeading } from "./outline";
+import { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
 import { RawElements } from "./raw-elements";
 import { decodeInfoString, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
@@ -79,7 +80,20 @@ const MERMAID_LANGUAGE = "mermaid";
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function createRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): Render {
+// The page as parts; see Render.
+export type RenderParts = (
+  source: string,
+  title: string,
+  colors: PageColors,
+  signal?: AbortSignal,
+) => Promise<PageParts>;
+
+export function createRenderer(options: RendererOptions): Render {
+  const render = createPageRenderer(options);
+  return async (...args) => joinParts(await render(...args));
+}
+
+export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): RenderParts {
   let markdown: Markdown | undefined;
   const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength });
   const images = createLru<string, string>({ budget: budgets.images, measure: textLength });
@@ -87,14 +101,29 @@ export function createRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }
   return async (source, title, colors, signal) => {
     markdown ??= markdownFor(budgets.formulas);
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { html, headings, icons, math } = await toHtml(markdown, { highlight, painted, inFlight, draw }, source, signal);
+    const { prelude, blocks, tail, patchable, headings, icons, math } = await toHtml(
+      markdown,
+      { highlight, painted, inFlight, draw },
+      source,
+      signal,
+    );
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
-    return `<!doctype html>
+    const entries = outlineEntries(headings);
+    const shell = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body>${iconSprite(icons)}<main>${html}</main>${outline(headings)}</body></html>`;
+<body>${iconSprite(icons)}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
+    return { shell, blocks, tail, outline: entries, patchable };
   };
+}
+
+interface Content {
+  // What the document's tokens before its first marker write, which is nothing for any document seen so far.
+  prelude: string;
+  blocks: PageBlock[];
+  tail: PageBlock;
+  patchable: boolean;
 }
 
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
@@ -104,7 +133,7 @@ async function toHtml(
   { draw, ...painters }: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
-): Promise<Pick<Parsed, "headings" | "icons"> & { html: string; math: boolean }> {
+): Promise<Pick<Parsed, "headings" | "icons"> & Content & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
   // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
@@ -129,31 +158,35 @@ async function toHtml(
   });
   // The HTML filter decodes the character references in info strings.
   if (codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
-  const blocks: Tokens.Code[] = [];
+  const codeBlocks: Tokens.Code[] = [];
   const diagrams: Tokens.Code[] = [];
   for (const code of codes) {
     if (isMathBlock(code)) math = true;
     else if (languageOf(code) === MERMAID_LANGUAGE) diagrams.push(code);
-    else blocks.push(code);
+    else codeBlocks.push(code);
   }
   if (math) await loadMath();
   signal?.throwIfAborted();
-  await highlightBlocks(blocks, painters, signal);
+  await highlightBlocks(codeBlocks, painters, signal);
   // One at a time, in document order: the diagram window does one thing at a time.
   for (const block of diagrams) {
     signal?.throwIfAborted();
     await drawDiagram(block, draw);
   }
   signal?.throwIfAborted();
-  const { blocks: written, notes, closing, balanced, ...parsed } = parse(
+  const { prelude, blocks, notes, endLine, balanced, held, ...parsed } = parse(
     tokens,
     section,
     end,
     section ? footnotes.ids(section) : [],
   );
+  if (balanced) {
+    const patchable = !held && prelude === "";
+    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math };
+  }
   // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
-  const html = balanced ? written + notes + closing : (await settle(written)) + (await settle(notes)) + closing;
-  return { ...parsed, html, math };
+  const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
+  return { ...parsed, prelude: "", blocks: [], tail: { line: endLine, html: settled }, patchable: false, math };
 }
 
 interface BlockPainters {
@@ -338,11 +371,15 @@ interface Markdown {
 }
 
 interface Parsed {
-  blocks: string;
+  prelude: string;
+  blocks: PageBlock[];
   notes: string;
-  closing: string;
+  // The line of the closing marker.
+  endLine: number;
   // Whether the browser reads `blocks` and `notes` as written; see RawElements.
   balanced: boolean;
+  // Whether a raw element is open between two blocks, so that it holds the blocks after it.
+  held: boolean;
   // The headings that got an id, in document order.
   headings: OutlineHeading[];
   // The icons the page refers to.
@@ -456,9 +493,13 @@ function markdownFor(formulaBudget: number): Markdown {
     elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
-    const blocks = parser.parse(document);
+    const { prelude, groups } = splitAtMarkers(document);
+    const [first = "", ...written] = parser.parseBlocks([prelude, ...groups.map(({ tokens }) => tokens)]);
+    const blocks = groups.map(({ line }, index) => ({ line, html: written[index] ?? "" }));
     const notes = section ? parser.parse([section]) : "";
-    return { blocks, notes, closing: parser.parse(end), balanced: elements.balanced, headings, icons };
+    const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
+    const { balanced, held } = elements;
+    return { prelude: first, blocks, notes, endLine, balanced, held, headings, icons };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
@@ -475,6 +516,19 @@ class ScopedParser extends Parser {
 
   override parse(tokens: Token[]): string {
     return this.#elements.scope(() => super.parse(tokens));
+  }
+
+  // What `parse` would write for the groups' tokens one after another, in one scope, as one string per group.
+  parseBlocks(groups: readonly Token[][]): string[] {
+    const written: string[] = [];
+    this.#elements.scope(() => {
+      for (const group of groups) {
+        written.push(super.parse(group));
+        this.#elements.boundary();
+      }
+      return "";
+    });
+    return written;
   }
 
   override parseInline(tokens: Token[], renderer?: Renderer | TextRenderer): string {
@@ -523,13 +577,34 @@ const lineMarkers: MarkedExtension = {
   extensions: [
     {
       name: LINE_MARKER,
-      renderer: ({ line }) => (typeof line === "number" ? `<!--line:${line}-->` : ""),
+      renderer: (token) => {
+        const line = markerLine(token);
+        return line === undefined ? "" : markerHtml(line);
+      },
     },
   ],
 };
 
 function lineMarker(line: number): Tokens.Generic {
   return { type: LINE_MARKER, raw: "", line };
+}
+
+function markerLine(token: Token): number | undefined {
+  if (token.type !== LINE_MARKER || !("line" in token)) return undefined;
+  const { line } = token;
+  return typeof line === "number" ? line : undefined;
+}
+
+// The tokens of each top-level block with the line of the marker before it, and the tokens before the first marker.
+function splitAtMarkers(tokens: Token[]): { prelude: Token[]; groups: { line: number; tokens: Token[] }[] } {
+  const prelude: Token[] = [];
+  const groups: { line: number; tokens: Token[] }[] = [];
+  for (const token of tokens) {
+    const line = markerLine(token);
+    if (line !== undefined) groups.push({ line, tokens: [] });
+    else (groups.at(-1)?.tokens ?? prelude).push(token);
+  }
+  return { prelude, groups };
 }
 
 // GFM's tagfilter: the opening `<` of these tags becomes `&lt;`, so a stray `<textarea>` or `<style>` in the source

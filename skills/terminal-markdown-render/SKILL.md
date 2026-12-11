@@ -21,9 +21,9 @@ When an agent runs the command, the preview opens in a new pane to the right of 
 
 ## Edit the file, do not reopen it
 
-The preview reloads when the file changes on disk and keeps its scroll position. After an edit, do nothing. A second run opens a second preview of the same file.
+The preview updates when the file changes on disk and keeps its scroll position. After an edit, do nothing. A second run opens a second preview of the same file.
 
-A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` or `.mdx`) opens that file in the same preview, and the preview then reloads when that file changes. Web links open in the user's browser.
+A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` or `.mdx`) opens that file in the same preview, and the preview then updates when that file changes. Web links open in the user's browser.
 
 ## What renders
 

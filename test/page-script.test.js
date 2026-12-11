@@ -1,0 +1,147 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const { JSDOM } = require("jsdom");
+
+const { joinParts } = require("../dist/page-parts.js");
+const { applyPatch, MARKS, setGeneration } = require("../dist/page-script.js");
+const { planUpdate } = require("../dist/plan.js");
+const { createPageRenderer } = require("../dist/render.js");
+const { diagram, highlight, SOURCE } = require("./mixed");
+const { edit, random } = require("./page-edits");
+const { colors } = require("./renderer");
+
+const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+// The mixed fixture with its <details> written within one block: one that holds the blocks after it makes the page
+// one that reloads.
+const MIXED = SOURCE.replace(/<details>[\s\S]*?<\/details>\n/, "<details><summary>More</summary>Hidden</details>\n");
+
+// A page as the pane shows it, with the app's scripts evaluated in it.
+function pageOf(html) {
+  const dom = new JSDOM(html, { runScripts: "outside-only" });
+  dom.window.scrollTo = () => {};
+  return dom;
+}
+
+const mainOf = (dom) => dom.window.document.querySelector("main");
+const outlineOf = (dom) => dom.window.document.getElementById("tmr.outline")?.outerHTML ?? null;
+
+// The nodes of each top-level block of the page: those after its marker up to the next marker or the footnotes.
+function blockNodes(dom) {
+  const groups = [];
+  for (const node of mainOf(dom).childNodes) {
+    if (node.nodeType === node.COMMENT_NODE && /^line:\d+$/.test(node.data)) groups.push([]);
+    else if (node.nodeType === node.ELEMENT_NODE && node.hasAttribute("data-footnotes")) groups.push([]);
+    else groups.at(-1)?.push(node);
+  }
+  return groups;
+}
+
+function assertSameNodes(actual, expected) {
+  assert.equal(actual.length, expected.length);
+  actual.forEach((node, index) => assert.ok(node === expected[index], "a node of an unchanged block was replaced"));
+}
+
+async function patchesTurnPagesIntoFreshPages(source, render, seed) {
+  let parts = await render(source, "doc.md", colors);
+  assert.equal(parts.patchable, true);
+  let dom = pageOf(joinParts(parts));
+  let generation = 1;
+  dom.window.eval(setGeneration(generation));
+  const next = random(seed);
+  let patched = 0;
+  for (let round = 0; round < 40; round++) {
+    source = edit(source, next).source;
+    const fresh = await render(source, "doc.md", colors);
+    const plan = planUpdate(parts, fresh);
+    const expected = pageOf(joinParts(fresh));
+    if (plan.kind === "patch") {
+      const before = blockNodes(dom);
+      assert.equal(dom.window.eval(applyPatch(plan.patch, generation, generation + 1)), true);
+      generation += 1;
+      assert.equal(mainOf(dom).innerHTML, mainOf(expected).innerHTML);
+      assert.equal(outlineOf(dom), outlineOf(expected));
+      const after = blockNodes(dom);
+      const { from, remove } = plan.patch;
+      const kept = parts.blocks.length - from - remove;
+      for (let index = 0; index < from; index++) assertSameNodes(after[index], before[index]);
+      for (let index = 1; index <= kept; index++) {
+        assertSameNodes(after[fresh.blocks.length - index], before[parts.blocks.length - index]);
+      }
+      patched += 1;
+    } else {
+      dom = expected;
+      generation = 1;
+      dom.window.eval(setGeneration(generation));
+    }
+    parts = fresh;
+  }
+  return patched;
+}
+
+test("patches turn the README into the page for each of a run of edits, keeping the nodes of unchanged blocks", async () => {
+  const render = createPageRenderer({ highlight });
+  assert.ok((await patchesTurnPagesIntoFreshPages(README, render, 1)) >= 25);
+});
+
+test("patches turn the mixed document into the page for each of a run of edits", async () => {
+  const render = createPageRenderer({ highlight, diagram });
+  assert.ok((await patchesTurnPagesIntoFreshPages(MIXED, render, 2)) >= 25);
+});
+
+test("a patch keeps an open details of an unchanged block open, as the same element", async () => {
+  const render = createPageRenderer({ highlight });
+  const source = "Intro\n\n<details><summary>S</summary>Body</details>\n\nEnd\n";
+  const shown = await render(source, "doc.md", colors);
+  const dom = pageOf(joinParts(shown));
+  dom.window.eval(setGeneration(3));
+  const details = dom.window.document.querySelector("details");
+  details.open = true;
+  const plan = planUpdate(shown, await render(source.replace("Intro", "Introduction"), "doc.md", colors));
+  assert.equal(dom.window.eval(applyPatch(plan.patch, 3, 4)), true);
+  assert.equal(dom.window.document.querySelector("details"), details);
+  assert.equal(details.open, true);
+  assert.match(mainOf(dom).innerHTML, /<p>Introduction<\/p>/);
+});
+
+test("a patch for another generation or other markers changes nothing and returns false", async () => {
+  const render = createPageRenderer({ highlight });
+  const shown = await render("One\n\nTwo\n", "doc.md", colors);
+  const fresh = await render("One\n\nTwo more\n", "doc.md", colors);
+  const dom = pageOf(joinParts(shown));
+  dom.window.eval(setGeneration(5));
+  const html = mainOf(dom).innerHTML;
+  const { patch } = planUpdate(shown, fresh);
+  assert.equal(dom.window.eval(applyPatch(patch, 4, 6)), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, before: [1, 3, 4, 5] }, 5, 6)), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, before: [1, 2, 4] }, 5, 6)), false);
+  assert.equal(mainOf(dom).innerHTML, html);
+  assert.equal(dom.window.eval(applyPatch(patch, 5, 6)), true);
+  assert.equal(dom.window.eval(applyPatch(patch, 5, 7)), false);
+});
+
+test("the scroll sync's markers skip the content of a closed details and lines that go back", () => {
+  const dom = pageOf(
+    "<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>" +
+      "<!--line:4--><p>hidden</p></details><!--line:6--><details open><summary>s</summary><!--line:7--><p>shown</p>" +
+      "</details><!--line:2--><p>back</p><!--line:9--></main></body>",
+  );
+  const { window } = dom;
+  const tops = new Map([["a", 10], ["DETAILS", 20], ["shown", 30], ["back", 40]]);
+  window.Element.prototype.getClientRects = function () {
+    return this.closest("details:not([open]) > :not(summary)") ? [] : [{}];
+  };
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
+  };
+  Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
+  assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
+    [1, 10],
+    [3, 20],
+    [6, 20],
+    [7, 30],
+    [9, 500],
+  ]);
+});
