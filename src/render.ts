@@ -99,13 +99,21 @@ export function likelyNeeds(source: string): { highlight: boolean; diagram: bool
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-// The page as parts; see Render.
+// The page as parts; see Render. With `highlightWait`, the render waits at most that many milliseconds for the
+// highlighter, and code it does not have by then shows plain.
 export type RenderParts = (
   source: string,
   title: string,
   colors: PageColors,
   signal?: AbortSignal,
-) => Promise<PageParts>;
+  options?: { highlightWait?: number },
+) => Promise<RenderedParts>;
+
+export interface RenderedParts extends PageParts {
+  // The highlighting the render stopped waiting for, which goes on and fills the cache: it settles true once it put
+  // spans in the cache that a render would now find, false when it put none there. Null when the render waited.
+  highlighting: Promise<boolean> | null;
+}
 
 export function createRenderer(options: RendererOptions): Render {
   const render = createPageRenderer(options);
@@ -119,17 +127,18 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
   const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength, renders });
   const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
   const inFlight = new Map<string, Promise<Highlighting>>();
-  return async (source, title, colors, signal) => {
+  return async (source, title, colors, signal, options) => {
     markdown ??= markdownFor(budgets.formulas, renders);
     const use = renders.begin();
     let finished = false;
     try {
       const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images, use));
-      const { prelude, blocks, tail, patchable, headings, icons, math } = await toHtml(
+      const { prelude, blocks, tail, patchable, headings, icons, math, highlighting } = await toHtml(
         markdown,
         { highlight, painted, inFlight, draw, use },
         source,
         signal,
+        options?.highlightWait,
       );
       // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
@@ -139,7 +148,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
 <style>${style}</style></head>
 <body>${iconSprite(icons)}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
       finished = true;
-      return { shell, blocks, tail, outline: entries, patchable };
+      return { shell, blocks, tail, outline: entries, patchable, highlighting };
     } finally {
       renders.end(use, finished);
     }
@@ -161,7 +170,8 @@ async function toHtml(
   { draw, ...painters }: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
-): Promise<Pick<Parsed, "headings" | "icons"> & Content & { math: boolean }> {
+  highlightWait: number | undefined,
+): Promise<Pick<Parsed, "headings" | "icons"> & Content & Pick<RenderedParts, "highlighting"> & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
   // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
@@ -202,7 +212,7 @@ async function toHtml(
   }
   if (math) await loadMath();
   signal?.throwIfAborted();
-  await highlightBlocks(codeBlocks, painters, signal);
+  const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightWait);
   // One at a time, in document order: the diagram window does one thing at a time.
   for (const block of diagrams) {
     signal?.throwIfAborted();
@@ -218,11 +228,19 @@ async function toHtml(
   );
   if (balanced) {
     const patchable = !held && prelude === "";
-    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math };
+    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, highlighting };
   }
   // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
   const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
-  return { ...parsed, prelude: "", blocks: [], tail: { line: endLine, html: settled }, patchable: false, math };
+  return {
+    ...parsed,
+    prelude: "",
+    blocks: [],
+    tail: { line: endLine, html: settled },
+    patchable: false,
+    math,
+    highlighting,
+  };
 }
 
 interface BlockPainters {
@@ -295,18 +313,23 @@ function isMathBlock(token: Token): boolean {
   return isCode(token) && languageOf(token) === MATH_LANGUAGE && fitsKatex(token.text);
 }
 
-// What a render gets for a code it sent or joined: its painting, nothing because the call failed, or nothing because
-// the render that sent it was aborted, so the code may never have reached the highlighter.
-type Highlighting = { kind: "painted"; html: string } | { kind: "failed" } | { kind: "unsent" };
+// What a render gets for a code it sent or joined: its painting, which went into the cache when it has spans,
+// nothing because the call failed, or nothing because the render that sent it was aborted, so the code may never
+// have reached the highlighter.
+type Highlighting = { kind: "painted"; html: string; cached: boolean } | { kind: "failed" } | { kind: "unsent" };
 
 // Paints diff blocks and blocks highlighted before, and sends the code of the others to the highlighter in one call.
 // A code another render already sent is not sent again: this render waits for that call. That call stays tied to
 // the signal of the render that sent it, so it can leave codes unsent, and this render then sends those itself.
+// With `wait`, the blocks whose code has not come back within `wait` milliseconds stay plain, and the highlighting
+// goes on; see RenderedParts.
 async function highlightBlocks(
   tokens: Tokens.Code[],
-  { highlight, painted, inFlight, use }: Omit<BlockPainters, "draw">,
+  painters: Omit<BlockPainters, "draw">,
   signal: AbortSignal | undefined,
-): Promise<void> {
+  wait: number | undefined,
+): Promise<Pick<RenderedParts, "highlighting">> {
+  const { painted, use } = painters;
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
     const language = languageOf(token);
@@ -319,7 +342,35 @@ async function highlightBlocks(
     }
   }
   const html = new Map<string, string>();
-  let wanted = [...new Set(missed.map(({ text }) => text))];
+  const highlighting = highlightCodes([...new Set(missed.map(({ text }) => text))], painters, signal, html);
+  const done = wait === undefined ? await highlighting.then(() => true) : await settlesWithin(highlighting, wait);
+  for (const token of missed) {
+    const painting = html.get(token.text);
+    if (painting !== undefined) setPainted(token, painting);
+  }
+  return { highlighting: done ? null : highlighting };
+}
+
+// Whether promise settles within ms milliseconds.
+async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  const settled = await Promise.race([promise.then(() => true), late]);
+  clearTimeout(timer);
+  return settled;
+}
+
+// Puts the painting of each code it gets into `html`; settles true when it put any into the cache.
+async function highlightCodes(
+  codes: string[],
+  { highlight, painted, inFlight, use }: Omit<BlockPainters, "draw">,
+  signal: AbortSignal | undefined,
+  html: Map<string, string>,
+): Promise<boolean> {
+  let cached = false;
+  let wanted = codes;
   while (wanted.length > 0 && !signal?.aborted) {
     const waits = new Map<string, Promise<Highlighting>>();
     const fresh: string[] = [];
@@ -345,16 +396,14 @@ async function highlightBlocks(
       const highlighting = await result;
       if (highlighting.kind === "painted") {
         html.set(code, highlighting.html);
+        cached ||= highlighting.cached;
         // Painted for another render, it is used by this one too.
         painted.get(code, use);
       } else if (highlighting.kind === "unsent") unsent.push(code);
     }
     wanted = unsent;
   }
-  for (const token of missed) {
-    const painting = html.get(token.text);
-    if (painting !== undefined) setPainted(token, painting);
-  }
+  return cached;
 }
 
 // The spans the highlighter gave the code at `index`, or undefined when its result is not a list with a list of
@@ -394,8 +443,9 @@ function settleHighlighting(
   if (spans === undefined) return { kind: "failed" };
   if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
   const html = paint(code, spans);
-  if (spans.length > 0) painted.set(code, html, use);
-  return { kind: "painted", html };
+  const cached = spans.length > 0;
+  if (cached) painted.set(code, html, use);
+  return { kind: "painted", html, cached };
 }
 
 function setPainted(token: Tokens.Code, html: string): void {

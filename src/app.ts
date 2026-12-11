@@ -39,6 +39,9 @@ const TOP_LINE_MS = 500;
 const SETTLE_STEP_MS = 5;
 const EMPTY_MS = 40;
 const SETTLE_MS = 150;
+// How long a render waits for code highlighting it has to ask for. The page shows without what is not back by then,
+// and an update colours it once it is.
+const HIGHLIGHT_WAIT_MS = 30;
 
 const CSP = [
   "default-src 'none'",
@@ -73,6 +76,8 @@ async function startWindowsFor(target: string): Promise<void> {
 interface Rendered {
   parts: PageParts;
   html: string;
+  // See RenderedParts.
+  highlighting: Promise<boolean> | null;
 }
 interface Rendering {
   source: string;
@@ -98,7 +103,7 @@ const rendering = new Map<string, Rendering>();
 // The parts of the pages lately served for each file, by the generation stamped in each, until a page finishes
 // loading and takes the one it was built from. A document that shows itself as an image is served again for the
 // image, so the latest answer need not be the page's.
-const served = new Map<string, Map<number, PageParts>>();
+const served = new Map<string, Map<number, Omit<Rendered, "html">>>();
 const SERVED_PER_FILE = 4;
 // The page on screen, when it is a page of the watched file that a save can patch.
 let screen: Shown | null = null;
@@ -118,6 +123,10 @@ let checkAgain = false;
 // A watcher for each directory that holds watched or shownFile.
 const directories = new Map<string, fs.FSWatcher>();
 let lastInput = 0;
+// Whether the reader did anything in the pane, and how many pages finished loading: the page the app starts with
+// may reload once to colour its code; see colour.
+let readerActed = false;
+let loadsFinished = 0;
 let syncedTo = "";
 // The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
 let clientLine: number | null = null;
@@ -176,10 +185,12 @@ page.webContents.on("will-navigate", (event) => {
   }
 });
 page.webContents.on("input-event", (_event, input) => {
+  readerActed = true;
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
   if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
 page.webContents.on("did-finish-load", () => {
+  loadsFinished += 1;
   if (page) {
     follow(page.webContents.getURL());
     takeServed(page.webContents.getURL());
@@ -544,7 +555,27 @@ async function update(): Promise<void> {
     return;
   }
   if (applied !== true) return reload();
-  screen = { file: shown.file, parts: reading.page.parts, generation };
+  onScreen({ file: shown.file, parts: reading.page.parts, generation }, reading.page.highlighting);
+}
+
+// Sets the page on screen. When its render stopped waiting for highlighting, the page is coloured once that is in
+// the cache, if it is still the page on screen: otherwise the next save finds the cache filled.
+function onScreen(shown: Shown, highlighting: Promise<boolean> | null): void {
+  screen = shown;
+  highlighting?.then(
+    (cached) => {
+      if (cached && screen === shown) colour(shown);
+    },
+    () => {},
+  );
+}
+
+// An update renders the page again, now with its code from the cache, and patches it. A page that cannot be
+// patched is left plain until its next save, except the page the app starts with, which reloads once if the reader
+// has done nothing in the pane yet and no update is running.
+function colour(shown: Shown): void {
+  if (shown.parts.patchable) requestUpdate();
+  else if (loadsFinished === 1 && !readerActed && !updating) void reload();
 }
 
 // The page that finished loading can be patched when the app knows the parts of the answer it was built from, which
@@ -558,14 +589,14 @@ function takeServed(url: string): void {
   if (target === null || !answers) return;
   void callPage(GENERATION).then((generation) => {
     if (typeof generation !== "number" || navigation !== navigations) return;
-    const parts = answers.get(generation);
-    if (parts) screen = { file: target, parts, generation };
+    const answer = answers.get(generation);
+    if (answer) onScreen({ file: target, parts: answer.parts, generation }, answer.highlighting);
   });
 }
 
-function remember(target: string, generation: number, parts: PageParts): void {
-  const answers = served.get(target) ?? new Map<number, PageParts>();
-  answers.set(generation, parts);
+function remember(target: string, generation: number, { parts, highlighting }: Rendered): void {
+  const answers = served.get(target) ?? new Map<number, Omit<Rendered, "html">>();
+  answers.set(generation, { parts, highlighting });
   for (const oldest of answers.keys()) {
     if (answers.size <= SERVED_PER_FILE) break;
     answers.delete(oldest);
@@ -585,7 +616,7 @@ async function serve(target: string): Promise<Response> {
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
-      remember(target, generation, reading.page.parts);
+      remember(target, generation, reading.page);
       return htmlResponse(stamped(reading.page.html, generation), 200);
     }
     case "notice":
@@ -627,10 +658,9 @@ function renderingOf(target: string, source: string, colors: PageColors): Render
     source,
     colorsKey,
     controller,
-    page: render(source, path.basename(target), colors, controller.signal).then((parts) => ({
-      parts,
-      html: joinParts(parts),
-    })),
+    page: render(source, path.basename(target), colors, controller.signal, { highlightWait: HIGHLIGHT_WAIT_MS }).then(
+      ({ highlighting, ...parts }) => ({ parts, html: joinParts(parts), highlighting }),
+    ),
   };
   rendering.set(target, job);
   const forget = (): void => {

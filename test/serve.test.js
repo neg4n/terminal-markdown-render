@@ -4,7 +4,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 
-const { hidden, registered, userData, answerAll, holdCalls, settle } = require("./fake-electron");
+const { registered, userData, answerAll, holdCalls, settle } = require("./fake-electron");
 const renderModule = require("../dist/render.js");
 
 // A path the sync server cannot listen on, so the app leaves no socket behind and the test process can exit.
@@ -26,13 +26,15 @@ renderModule.createPageRenderer = (options) => {
   };
 };
 
-hidden.lex = async () => [{ type: "keyword", start: 0, end: 1 }];
 fs.writeFileSync(file, "# Empty\n");
 require("../dist/app.js");
 const url = "md://local" + pathToFileURL(file).pathname;
 
-// A document whose code block makes its render wait for the hidden window, and which shows itself as an image.
-const documentWith = (letter) => "```js\n" + letter.repeat(2000) + "\n```\n\n![self](README.md?1)\n";
+// A document whose diagram makes its render wait for the hidden window, and which shows itself as an image. A render
+// waits for a diagram however long it takes, where it would show code plain after a while.
+const documentWith = (letter) => "```mermaid\n" + letter.repeat(2000) + "\n```\n\n![self](README.md?1)\n";
+// The diagram of documentWith(letter), as the fake diagram window draws it.
+const drawn = (letter) => Buffer.from(`<svg>${letter.repeat(2000)}</svg>`).toString("base64");
 
 const answer = async (response) => ({ status: response.status, body: await response.text() });
 // The page without the generation the app stamps in each answer.
@@ -48,7 +50,7 @@ test("a navigation and an image request for the same unchanged file both get the
   const [shown, imaged] = await Promise.all([navigation, image]);
   assert.equal(shown.status, 200);
   assert.equal(imaged.status, 200);
-  assert.match(shown.body, /<span class="t-keyword">a<\/span>a/);
+  assert.ok(shown.body.includes(drawn("a")));
   assert.notEqual(imaged.body, shown.body);
   assert.equal(unstamped(imaged.body), unstamped(shown.body));
 });
@@ -64,7 +66,7 @@ test("a request for a changed file stops the render in flight and gets the new p
   assert.deepEqual(await before, { status: 503, body: "" });
   const { status, body } = await after;
   assert.equal(status, 200);
-  assert.match(body, /<span class="t-keyword">c<\/span>c/);
+  assert.ok(body.includes(drawn("c")));
 });
 
 test("a render that failed is not reused by the next request", async () => {
@@ -78,5 +80,5 @@ test("a render that failed is not reused by the next request", async () => {
   await answerAll(releases);
   const { status, body } = await next;
   assert.equal(status, 200);
-  assert.match(body, /<span class="t-keyword">d<\/span>d/);
+  assert.ok(body.includes(drawn("d")));
 });
