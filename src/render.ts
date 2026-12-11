@@ -401,19 +401,21 @@ function isCode(token: Token): token is Tokens.Code {
 // not integers, or when it is empty or reaches past the code after that, so every character of the code is written
 // exactly once.
 function paint(code: string, spans: readonly Span[]): string {
-  let html = "";
+  const html: string[] = [];
   let cursor = 0;
   for (const { type, start, end } of spans) {
     if (!SPAN_TYPE.test(type) || !Number.isInteger(start) || !Number.isInteger(end)) continue;
     const from = Math.max(characterStart(code, start), cursor);
     const to = characterStart(code, end);
     if (to <= from || to > code.length) continue;
-    html += escapeHtml(code.slice(cursor, from));
+    if (from > cursor) html.push(escapeHtml(code.slice(cursor, from)));
     const text = escapeHtml(code.slice(from, to));
-    html += type === "plain" ? text : `<span class="t-${type}">${text}</span>`;
+    if (type === "plain") html.push(text);
+    else html.push(`<span class="t-${type}">`, text, "</span>");
     cursor = to;
   }
-  return html + escapeHtml(code.slice(cursor));
+  html.push(escapeHtml(code.slice(cursor)));
+  return html.join("");
 }
 
 const SPAN_TYPE = /^[a-z]+$/;
@@ -440,9 +442,11 @@ function diffLineType(line: string): string | undefined {
 
 // Moves an offset that falls between the two halves of a surrogate pair to the start of the pair.
 function characterStart(code: string, offset: number): number {
-  const isLowSurrogate = /[\uDC00-\uDFFF]/.test(code.charAt(offset));
-  const followsHighSurrogate = /[\uD800-\uDBFF]/.test(code.charAt(offset - 1));
-  return offset > 0 && isLowSurrogate && followsHighSurrogate ? offset - 1 : offset;
+  if (offset <= 0) return offset;
+  // charCodeAt gives NaN past either end, which is in neither range.
+  const low = code.charCodeAt(offset);
+  const high = code.charCodeAt(offset - 1);
+  return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? offset - 1 : offset;
 }
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
