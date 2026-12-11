@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { MarkedExtension, Token, Tokens } from "marked";
 
+import { escapeHtml } from "./html";
 import { lazy } from "./lazy";
 import { createLru, textLength } from "./lru";
 import type { InlineExtension } from "./text-runs";
@@ -43,6 +44,10 @@ export function mathExtension(plain: () => boolean, renderFormula: FormulaRender
     const formula = formulas.get(generic);
     if (!formula) return "";
     if (plain()) return generic.raw;
+    if (!fitsKatex(formula.tex)) {
+      const source = escapeHtml(generic.raw);
+      return generic.type === "mathBlock" ? `<p>${source.replace(/\n+$/, "")}</p>\n` : source;
+    }
     const html = renderFormula(formula.tex, formula.display);
     return generic.type === "mathBlock" ? `<div class="math-block">${html}</div>\n` : html;
   }
@@ -135,6 +140,14 @@ function searcher(): Search {
     byPattern.set(pattern, { from: start, found: fromEnd });
     return found;
   };
+}
+
+// KaTeX's time grows faster than the formula: 128,000 characters took over 20 seconds. A longer formula shows
+// its source instead.
+const MAX_TEX_LENGTH = 10_000;
+
+export function fitsKatex(tex: string): boolean {
+  return tex.length <= MAX_TEX_LENGTH;
 }
 
 export type FormulaRenderer = (tex: string, display: boolean) => string;

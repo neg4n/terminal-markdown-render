@@ -10,7 +10,7 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { createLru, textLength, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
+import { fitsKatex, formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { iconSprite, iconUse, type Icon } from "./icons";
 import { nestingLimit } from "./nesting";
 import { outline, type OutlineHeading } from "./outline";
@@ -126,7 +126,7 @@ async function toHtml(
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
-    else if (isCode(token) && languageOf(token) === MATH_LANGUAGE) math = true;
+    else if (isMathBlock(token)) math = true;
     else if (isCode(token) && languageOf(token) === MERMAID_LANGUAGE) diagrams.push(token);
     else if (isCode(token)) blocks.push(token);
   });
@@ -185,6 +185,11 @@ async function drawImage(
 
 function languageOf(token: Tokens.Code): string | undefined {
   return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
+}
+
+// A math block KaTeX renders. A longer one is an ordinary code block.
+function isMathBlock(token: Token): token is Tokens.Code {
+  return isCode(token) && languageOf(token) === MATH_LANGUAGE && fitsKatex(token.text);
 }
 
 // What a render gets for a code it sent or joined: its painting, nothing because the call failed, or nothing because
@@ -369,7 +374,7 @@ function markdownFor(formulaBudget: number): Markdown {
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
-        if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderFormula(token.text, true)}</div>\n`;
+        if (isMathBlock(token)) return `<div class="math-block">${renderFormula(token.text, true)}</div>\n`;
         const image = DIAGRAMS.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
