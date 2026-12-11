@@ -10,7 +10,7 @@ import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { createHighlighter } from "./highlight";
 import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
 import type { Notice } from "./notice";
-import { decodePath, hasMarkdownExtension } from "./paths";
+import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
 import { startSync } from "./sync";
@@ -130,7 +130,7 @@ const sync = startSync({
 
 protocol.handle(SCHEME, (request) => {
   const { pathname } = new URL(request.url);
-  const target = decodePath(pathname);
+  const target = localFile(pathname);
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
 
@@ -159,7 +159,7 @@ function keepInPane(url: string): boolean {
   const target = new URL(url);
   const local = target.protocol === `${SCHEME}:`;
   // An undecodable path names no file: a Markdown link to it shows the not found page, any other reveals nothing.
-  const file = local ? decodePath(target.pathname) : null;
+  const file = local ? localFile(target.pathname) : null;
   if (local && isMarkdown(file ?? target.pathname)) return true;
   if (Date.now() - lastInput > CLICK_MS) return false;
   if (file) shell.showItemInFolder(file);
@@ -319,8 +319,15 @@ function localMarkdown(url: string): string | null {
   if (!URL.canParse(url)) return null;
   const parsed = new URL(url);
   if (parsed.protocol !== `${SCHEME}:`) return null;
-  const target = decodePath(parsed.pathname);
+  const target = localFile(parsed.pathname);
   return target !== null && isMarkdown(target) ? target : null;
+}
+
+// The file the path of an md: URL names, null when it names none. A root-relative path that does not exist
+// is looked up in the repository of the document on screen.
+function localFile(pathname: string): string | null {
+  const decoded = decodePath(pathname);
+  return decoded === null ? null : resolveLocal(decoded, watched ?? mainFile);
 }
 
 function isMarkdown(target: string): boolean {

@@ -1,7 +1,57 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { decodePath, hasMarkdownExtension } = require("../dist/paths.js");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { decodePath, hasMarkdownExtension, resolveLocal } = require("../dist/paths.js");
+
+// <tmp>/outside/notes.md, <tmp>/repo/{.git/, LICENSE, docs/README.md, docs/logo.png}, and a worktree
+// <tmp>/worktree/{.git file, LICENSE, docs/README.md}.
+function tree(t) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tmr-paths-")));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const write = (relative, text = "x") => {
+    const file = path.join(base, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  fs.mkdirSync(path.join(base, "repo", ".git"), { recursive: true });
+  write("repo/LICENSE");
+  write("repo/docs/logo.png");
+  write("worktree/.git", "gitdir: /elsewhere");
+  write("worktree/LICENSE");
+  return {
+    base,
+    repoDoc: write("repo/docs/README.md"),
+    worktreeDoc: write("worktree/docs/README.md"),
+    outsideDoc: write("outside/notes.md"),
+  };
+}
+
+test("a root-relative path that does not exist resolves against the repository root", (t) => {
+  const { base, repoDoc } = tree(t);
+  assert.equal(resolveLocal("/LICENSE", repoDoc), path.join(base, "repo", "LICENSE"));
+  assert.equal(resolveLocal("/docs/logo.png", repoDoc), path.join(base, "repo", "docs", "logo.png"));
+});
+
+test("a .git file marks a repository root too", (t) => {
+  const { base, worktreeDoc } = tree(t);
+  assert.equal(resolveLocal("/LICENSE", worktreeDoc), path.join(base, "worktree", "LICENSE"));
+});
+
+test("a path that exists as given wins over the repository", (t) => {
+  const { repoDoc, outsideDoc } = tree(t);
+  assert.equal(resolveLocal(outsideDoc, repoDoc), outsideDoc);
+});
+
+test("a path found nowhere, or a document outside any repository, keeps the path as given", (t) => {
+  const { repoDoc, outsideDoc } = tree(t);
+  assert.equal(resolveLocal("/missing.md", repoDoc), "/missing.md");
+  assert.equal(resolveLocal("/LICENSE", outsideDoc), "/LICENSE");
+});
 
 test("hasMarkdownExtension accepts the Markdown extensions in any case", () => {
   for (const name of ["a.md", "a.markdown", "a.mdown", "a.mkdn", "a.mkd", "a.mdx", "/x/README.MD", "b.MdX"]) {

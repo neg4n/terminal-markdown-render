@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 const MARKDOWN_EXTENSION = /\.(md|markdown|mdown|mkdn|mkd|mdx)$/i;
 
 export function hasMarkdownExtension(target: string): boolean {
@@ -10,5 +13,23 @@ export function decodePath(pathname: string): string | null {
     return decodeURIComponent(pathname);
   } catch {
     return null;
+  }
+}
+
+// On GitHub a root-relative link such as /LICENSE points at the repository root. A path that exists as given
+// wins; otherwise the same path under the repository that holds the shown document, when it exists there.
+export function resolveLocal(target: string, shown: string): string {
+  if (fs.existsSync(target)) return target;
+  const root = repositoryRoot(path.dirname(shown));
+  if (root === null) return target;
+  const candidate = path.join(root, target);
+  return fs.existsSync(candidate) ? candidate : target;
+}
+
+// The nearest directory with a .git entry: a directory in a clone, a file in a worktree or a submodule.
+function repositoryRoot(dir: string): string | null {
+  for (let current = dir; ; current = path.dirname(current)) {
+    if (fs.existsSync(path.join(current, ".git"))) return current;
+    if (path.dirname(current) === current) return null;
   }
 }
