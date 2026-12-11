@@ -1,7 +1,28 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { parseFragment } = require("parse5");
 
 const { renderBody } = require("./renderer");
+
+// The scroll sync script in app.ts reads the markers anywhere in <main>, as a browser builds it.
+test("the blocks inside a <details> that spans them keep their markers inside it", async () => {
+  const body = await renderBody("<details>\n<summary>More</summary>\n\nHidden text.\n\n- a\n\n</details>\n\nAfter\n");
+  const lines = [];
+  const visit = (node, inDetails) => {
+    const match = node.nodeName === "#comment" ? /^line:(\d+)$/.exec(node.data) : null;
+    if (match) lines.push([Number(match[1]), inDetails]);
+    for (const child of node.childNodes ?? []) visit(child, inDetails || node.tagName === "details");
+  };
+  visit(parseFragment(body), false);
+  assert.deepEqual(lines, [
+    [1, false],
+    [4, true],
+    [6, true],
+    [8, true],
+    [10, false],
+    [11, false],
+  ]);
+});
 
 test("a line marker precedes each top-level block with its source line", async () => {
   const source = "# Title\n\nFirst paragraph\nstill first.\n\n- one\n- two\n\n```js\nx\n```\n";

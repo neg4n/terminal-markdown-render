@@ -28,18 +28,28 @@ const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
 
-// [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block. The last
-// marker has no element after it and stands for the document end. TOP_LINE and scrollToLine both read this, so
-// one stays the exact inverse of the other. The markers are children of <main>, which holds the document; page
-// controls such as the outline come after it.
+// [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block, in document
+// order. A raw HTML element such as <details> can hold the blocks after it, so the markers are looked for anywhere
+// in <main>, which holds the document; page controls such as the outline come after it. A marker is kept only when
+// its line is past the last kept one, and when the element after it has a layout box: the content of a closed
+// <details> has none. A marker with no element after it stands for the document end. TOP_LINE and scrollToLine
+// both read this, so one stays the exact inverse of the other.
 const MARKS = `(() => {
+  const main = document.querySelector("main");
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_COMMENT);
   const marks = [];
-  for (const node of document.querySelector("main").childNodes) {
-    const match = node.nodeType === Node.COMMENT_NODE ? /^line:(\\d+)$/.exec(node.data) : null;
-    if (!match) continue;
-    const next = node.nextElementSibling;
+  let last = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const match = /^line:(\\d+)$/.exec(node.data);
+    if (!match || Number(match[1]) <= last) continue;
+    let next = node.nextElementSibling;
+    for (let parent = node.parentElement; !next && parent && parent !== main; parent = parent.parentElement) {
+      next = parent.nextElementSibling;
+    }
+    if (next && next.getClientRects().length === 0) continue;
     const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
-    marks.push([Number(match[1]), top]);
+    last = Number(match[1]);
+    marks.push([last, top]);
   }
   return marks;
 })()`;
