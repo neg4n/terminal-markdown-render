@@ -30,9 +30,9 @@ test("a self-closing or unfinished disallowed tag is escaped", async () => {
   assert.doesNotMatch(body, /<xmp/);
 });
 
-test("tags whose names only start with a disallowed name stay as they are", async () => {
+test("tags whose names only start with a disallowed name are not escaped", async () => {
   const body = await renderBody("a <styles>b</styles> <textareas>c</textareas>\n");
-  assert.ok(body.includes("<styles>b</styles> <textareas>c</textareas>"));
+  assert.match(body, /<p>a b c<\/p>/);
 });
 
 test("allowed raw HTML is left alone", async () => {

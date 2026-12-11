@@ -7,6 +7,7 @@ import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
+import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
 export interface PageColors {
@@ -42,7 +43,9 @@ const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 export function createRenderer(highlight: Highlight): Render {
   let markdown: Promise<Markdown> | undefined;
   return async (source, title, colors) => {
-    markdown ??= loadShortcodes().then(markdownFor);
+    markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
+      markdownFor(shortcodes, filterHtml),
+    );
     const body = await toHtml(await markdown, highlight, source);
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
@@ -102,7 +105,7 @@ interface Markdown {
   footnotes: Footnotes;
 }
 
-function markdownFor(shortcodes: Shortcodes): Markdown {
+function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
@@ -119,8 +122,10 @@ function markdownFor(shortcodes: Shortcodes): Markdown {
   const markdown = new Marked(...extensions, {
     gfm: true,
     renderer: {
-      html({ text }) {
-        return filterTags(text);
+      html(token) {
+        // The line markers are the renderer's own. Raw HTML from the source keeps only what GitHub keeps.
+        if (LINE_MARKERS.has(token)) return token.text;
+        return filterHtml(filterTags(token.text));
       },
       link(token) {
         if (isDroppedUrl(token.href) || isBareFtpLink(token)) return this.parser.parseInline(token.tokens);
@@ -170,8 +175,14 @@ function markLines<T extends Token[]>(tokens: T): T {
   return tokens;
 }
 
+// The marker tokens, told apart from raw HTML in the source by identity, so a `<!--line:N-->` written in the source
+// is dropped like any other comment.
+const LINE_MARKERS = new WeakSet<Tokens.HTML | Tokens.Tag>();
+
 function lineMarker(line: number): Tokens.HTML {
-  return { type: "html", raw: "", text: `<!--line:${line}-->`, block: true, pre: false };
+  const marker: Tokens.HTML = { type: "html", raw: "", text: `<!--line:${line}-->`, block: true, pre: false };
+  LINE_MARKERS.add(marker);
+  return marker;
 }
 
 // GFM's tagfilter: the opening `<` of these tags becomes `&lt;`, so a stray `<textarea>` or `<style>` in the source
@@ -279,7 +290,7 @@ function stylesheet(colors: PageColors): string {
   mark { background: ${yellow}; color: ${bg}; }
   li:has(> input[type="checkbox"]), li:has(> p > input[type="checkbox"]) { list-style: none; }
   li > input[type="checkbox"], li > p > input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; }
-  a { color: ${accent}; text-decoration: none; } a:hover { text-decoration: underline; }
+  a[href] { color: ${accent}; text-decoration: none; } a[href]:hover { text-decoration: underline; }
   code, pre { font: 13px/1.5 ${MONO_FONT}; }
   code { background: ${field}; padding: 0.1em 0.35em; border-radius: 4px; }
   pre { background: ${field}; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }

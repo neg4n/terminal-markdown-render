@@ -1,0 +1,117 @@
+import { ALLOWED_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES, URL_ATTRIBUTES } from "./html-allowlist";
+import { isDroppedUrl } from "./urls";
+
+export type HtmlFilter = (html: string) => string;
+
+interface Attribute {
+  name: string;
+  // Undefined for an attribute written without a value.
+  value: string | undefined;
+}
+
+interface OpenTag {
+  name: string;
+  attributes: Attribute[];
+}
+
+// htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
+export async function loadHtmlFilter(): Promise<HtmlFilter> {
+  const { Tokenizer, QuoteType } = await import("htmlparser2");
+  return (html) => {
+    let out = "";
+    // Where the source not yet written out starts.
+    let consumed = 0;
+    let unterminated = false;
+    let tag: OpenTag | undefined;
+    let attribute: { name: string; value: string } | undefined;
+    const name = (start: number, end: number): string => html.slice(start, end).toLowerCase();
+    const openTagEnd = (end: number): void => {
+      if (tag && ALLOWED_ELEMENTS.has(tag.name)) out += openTagHtml(tag);
+      tag = undefined;
+      consumed = end + 1;
+    };
+    const skip = (_start: number, end: number): void => {
+      consumed = end + 1;
+    };
+    const tokenizer = new Tokenizer(
+      { decodeEntities: false },
+      {
+        ontext(start, end) {
+          if (unterminated) return;
+          out += escapeOpeningBrackets(html.slice(start, end));
+          consumed = end;
+        },
+        ontextentity() {},
+        onopentagname(start, end) {
+          tag = { name: name(start, end), attributes: [] };
+        },
+        onattribname(start, end) {
+          attribute = { name: name(start, end), value: "" };
+        },
+        onattribdata(start, end) {
+          if (attribute) attribute.value += html.slice(start, end);
+        },
+        onattribentity() {},
+        onattribend(quote) {
+          if (tag && attribute) {
+            tag.attributes.push({ name: attribute.name, value: quote === QuoteType.NoValue ? undefined : attribute.value });
+          }
+          attribute = undefined;
+        },
+        onopentagend: openTagEnd,
+        onselfclosingtag: openTagEnd,
+        onclosetag(start, end) {
+          // The tokenizer reports a closing tag once its name ends and skips to the `>` without reporting it. Without
+          // a `>` the tag and everything after it, which the tokenizer would report as text, are the rest.
+          const close = html.indexOf(">", end);
+          if (close < 0) {
+            unterminated = true;
+            return;
+          }
+          const tagName = name(start, end);
+          if (ALLOWED_ELEMENTS.has(tagName)) out += `</${tagName}>`;
+          consumed = close + 1;
+        },
+        oncomment: skip,
+        ondeclaration: skip,
+        onprocessinginstruction: skip,
+        oncdata: skip,
+        onend() {},
+      },
+    );
+    tokenizer.write(html);
+    tokenizer.end();
+    // A tag left open at the end is shown as text, so it cannot take in the markup that follows this token.
+    return out + escapeOpeningBrackets(html.slice(consumed));
+  };
+}
+
+// The first of each attribute counts, as in a browser. The names are lower case.
+function openTagHtml({ name, attributes }: OpenTag): string {
+  const seen = new Set<string>();
+  let html = `<${name}`;
+  for (const attribute of attributes) {
+    if (seen.has(attribute.name)) continue;
+    seen.add(attribute.name);
+    if (isAllowed(name, attribute)) html += attributeHtml(attribute);
+  }
+  return `${html}>`;
+}
+
+function isAllowed(element: string, { name, value }: Attribute): boolean {
+  if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
+  if (value === undefined) return true;
+  if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);
+  if (name === "srcset") return !value.split(",").some((candidate) => isDroppedUrl(candidate.trim()));
+  return true;
+}
+
+// The value stays as written, character references included, so the browser reads it as it would have.
+function attributeHtml({ name, value }: Attribute): string {
+  return value === undefined ? ` ${name}` : ` ${name}="${value.replace(/"/g, "&quot;")}"`;
+}
+
+// A `<` left in text could start a tag together with text that follows a dropped tag.
+function escapeOpeningBrackets(text: string): string {
+  return text.replace(/</g, "&lt;");
+}

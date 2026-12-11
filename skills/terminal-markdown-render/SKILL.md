@@ -34,7 +34,7 @@ A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` o
 - Emoji shortcodes such as `:tada:`, with GitHub's names. GitHub's image-only ones such as `:octocat:` stay text.
 - GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`.
 - Images from a relative path or from the web. A root-relative path such as `/docs/logo.png` points at the repository root, as on GitHub; links work the same way.
-- Raw HTML. Scripts do not run.
+- Raw HTML that GitHub keeps, such as `<details>`, `<summary>`, `<kbd>`, `<sub>`, `<sup>`, `<picture>`, `<img>` and `<div align="center">`. Other tags are dropped and their text kept; `style`, `class`, `data-*` and event attributes are dropped. Scripts do not run.
 
 Mermaid diagrams and math do not render. They show as plain code or text, so use a table, a list or an image.
 
