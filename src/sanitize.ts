@@ -1,9 +1,10 @@
 import { ALLOWED_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES, URL_ATTRIBUTES } from "./html-allowlist";
 import { lazy } from "./lazy";
 import { PAGE_ID_PREFIX } from "./outline";
+import type { RawElements } from "./raw-elements";
 import { inPageHref, isDroppedUrl } from "./urls";
 
-type HtmlFilter = (html: string) => string;
+type HtmlFilter = (html: string, elements: RawElements) => string;
 
 interface Attribute {
   name: string;
@@ -21,11 +22,12 @@ export async function loadHtmlFilterFor(text: string): Promise<void> {
   if (text.includes("<")) await htmlFilter.load();
 }
 
-// Raw HTML as GitHub keeps it. A document with raw HTML has a `<`, so loadHtmlFilterFor loaded the filter for it.
-export function filterHtml(html: string): string {
+// Raw HTML as GitHub keeps it, its elements opened and closed in `elements`. A document with raw HTML has a `<`,
+// so loadHtmlFilterFor loaded the filter for it.
+export function filterHtml(html: string, elements: RawElements): string {
   const filter = htmlFilter.loaded();
   if (!filter) throw new Error("the HTML filter was used before it was loaded");
-  return filter(html);
+  return filter(html, elements);
 }
 
 // htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
@@ -64,7 +66,7 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
     tokenizer.end();
     return decoded;
   };
-  return (html) => {
+  return (html, elements) => {
     let out = "";
     // Where the source not yet written out starts.
     let consumed = 0;
@@ -73,7 +75,8 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
     let attribute: { name: string; value: string } | undefined;
     const name = (start: number, end: number): string => html.slice(start, end).toLowerCase();
     const openTagEnd = (end: number): void => {
-      if (tag && ALLOWED_ELEMENTS.has(tag.name)) out += openTagHtml(tag, decodeAttribute);
+      const before = tag && ALLOWED_ELEMENTS.has(tag.name) ? elements.start(tag.name) : null;
+      if (tag && before !== null) out += before + openTagHtml(tag, decodeAttribute);
       tag = undefined;
       consumed = end + 1;
     };
@@ -116,7 +119,7 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
             return;
           }
           const tagName = name(start, end);
-          if (ALLOWED_ELEMENTS.has(tagName)) out += `</${tagName}>`;
+          if (ALLOWED_ELEMENTS.has(tagName)) out += elements.end(tagName);
           consumed = close + 1;
         },
         oncomment: skip,

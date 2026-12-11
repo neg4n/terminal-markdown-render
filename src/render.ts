@@ -1,5 +1,5 @@
-import { Marked, Renderer, TextRenderer } from "marked";
-import type { MarkedExtension, Parser, Token, Tokens } from "marked";
+import { Marked, Parser, Renderer, TextRenderer } from "marked";
+import type { MarkedExtension, MarkedOptions, Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { copyHref } from "./copy";
@@ -14,6 +14,7 @@ import { formulaRenderer, loadMathFor, MATH_TOKENS, mathExtension, mathStyle } f
 import { iconSprite, iconUse, type Icon } from "./icons";
 import { nestingLimit } from "./nesting";
 import { outline, type OutlineHeading } from "./outline";
+import { RawElements } from "./raw-elements";
 import { filterHtml, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { textRuns } from "./text-runs";
@@ -114,13 +115,14 @@ async function toHtml(
     markdown.walkTokens(inside, visit);
   });
   const tokens = markLines(lexed);
-  // Before the closing marker, so that marker still stands for the end of the document.
-  if (section) tokens.splice(tokens.length - 1, 0, section);
+  // The footnotes and the closing marker come after the document, so its raw HTML is closed before them.
+  const end = tokens.splice(-1);
+  const tail = section ? [section, ...end] : end;
   const extensionWalk = markdown.defaults.walkTokens;
   const blocks: Tokens.Code[] = [];
   const diagrams: Tokens.Code[] = [];
   let math = false;
-  markdown.walkTokens(tokens, (token) => {
+  markdown.walkTokens([...tokens, ...tail], (token) => {
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
@@ -136,7 +138,7 @@ async function toHtml(
     await drawDiagram(block, draw);
   }
   signal?.throwIfAborted();
-  return { ...parse(tokens), math };
+  return { ...parse(tokens, tail), math };
 }
 
 interface BlockPainters {
@@ -271,7 +273,8 @@ interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  parse(tokens: Token[]): Parsed;
+  // The document's tokens, then the tokens shown after it.
+  parse(document: Token[], tail: Token[]): Parsed;
 }
 
 interface Parsed {
@@ -323,16 +326,19 @@ function markdownFor(formulaBudget: number): Markdown {
     lineMarkers,
     nestingLimit(),
   ];
+  const elements = new RawElements();
   const markdown = new Marked(...extensions, {
     gfm: true,
     renderer: {
       html(token) {
         // Raw HTML from the source keeps only what GitHub keeps.
-        return filterHtml(filterTags(token.text));
+        return filterHtml(filterTags(token.text), elements);
       },
       text(token) {
         // After an inline <pre>, <code>, <kbd> or <script> tag, marked passes text on as raw HTML.
-        if (token.type === "text" && token.escaped === true && !token.tokens) return filterHtml(filterTags(token.text));
+        if (token.type === "text" && token.escaped === true && !token.tokens) {
+          return filterHtml(filterTags(token.text), elements);
+        }
         return false;
       },
       link(token) {
@@ -374,13 +380,34 @@ function markdownFor(formulaBudget: number): Markdown {
       },
     },
   });
-  function parse(tokens: Token[]): Parsed {
+  function parse(document: Token[], tail: Token[]): Parsed {
     headings = [];
     icons = new Set();
-    const html = markdown.parser(tokens);
+    const parser = new ScopedParser(markdown.defaults, elements);
+    const html = parser.parse(document) + parser.parse(tail);
     return { html, headings, icons };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
+}
+
+// marked's parser, with each call that writes the page a scope of the raw HTML elements: what a paragraph, a list
+// item or the document leaves open is closed where it ends. Writing plain text, such as alt text, writes no tags.
+class ScopedParser extends Parser {
+  readonly #elements: RawElements;
+
+  constructor(options: MarkedOptions, elements: RawElements) {
+    super(options);
+    this.#elements = elements;
+  }
+
+  override parse(tokens: Token[]): string {
+    return this.#elements.scope(() => super.parse(tokens));
+  }
+
+  override parseInline(tokens: Token[], renderer?: Renderer | TextRenderer): string {
+    if (renderer !== undefined && renderer !== this.renderer) return super.parseInline(tokens, renderer);
+    return this.#elements.scope(() => super.parseInline(tokens));
+  }
 }
 
 // The page cannot run scripts, so the button is a link the app intercepts. It holds both icons; the stylesheet shows
