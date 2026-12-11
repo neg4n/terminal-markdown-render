@@ -70,6 +70,21 @@ test("a 1 MB line without a newline closes that client and others keep working",
   client.destroy();
 });
 
+test("a client that never reads is dropped once 1 MiB waits for it, and others keep working", async () => {
+  await until(() => !sync.hasClients(), "earlier clients to go");
+  const stuck = await connect();
+  stuck.pause();
+  const file = `/${"x".repeat(4096)}.md`;
+  for (let line = 1; line <= 1000; line++) sync.send({ file, line });
+  await until(() => !sync.hasClients(), "the client that does not read to be dropped");
+  stuck.destroy();
+
+  const client = await connect();
+  client.write(`${JSON.stringify({ file: "/doc.md", line: 5 })}\n`);
+  await positionArrives("/doc.md", 5);
+  client.destroy();
+});
+
 test("at most 64 clients at once", async () => {
   await until(() => !sync.hasClients(), "earlier clients to go");
   const clients = [];
