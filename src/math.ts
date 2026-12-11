@@ -41,11 +41,11 @@ export function mathExtension(plain: () => boolean, renderFormula: FormulaRender
     const formula = formulas.get(generic);
     if (!formula) return "";
     if (plain()) return generic.raw;
-    if (!fitsKatex(formula.tex)) {
+    const html = fitsKatex(formula.tex) ? renderFormula(formula.tex, formula.display) : null;
+    if (html === null) {
       const source = escapeHtml(generic.raw);
       return generic.type === "mathBlock" ? `<p>${source.replace(/\n+$/, "")}</p>\n` : source;
     }
-    const html = renderFormula(formula.tex, formula.display);
     return generic.type === "mathBlock" ? `<div class="math-block">${html}</div>\n` : html;
   }
 
@@ -147,10 +147,13 @@ export function fitsKatex(tex: string): boolean {
   return tex.length <= MAX_TEX_LENGTH;
 }
 
-export type FormulaRenderer = (tex: string, display: boolean) => string;
+// The HTML of a formula, or null when KaTeX threw.
+export type FormulaRenderer = (tex: string, display: boolean) => string | null;
 
 // Renders a formula with KaTeX, which gives the same HTML for the same TeX and display mode, so a formula rendered
 // lately is not rendered again. The formulas kept, TeX and HTML together, add up to at most `budget` characters.
+// KaTeX shows a formula it cannot parse as an error, but it can still throw, as a stack overflow does for a few
+// thousand nested square roots; such a formula is not kept, since that can depend on the stack it was rendered on.
 export function formulaRenderer(budget: number): FormulaRenderer {
   const rendered = createLru<string, string>({ budget, measure: textLength });
   return (tex, display) => {
@@ -159,7 +162,12 @@ export function formulaRenderer(budget: number): FormulaRenderer {
     if (cached !== undefined) return cached;
     const loaded = katex.loaded();
     if (!loaded) throw new Error("KaTeX was used before it was loaded");
-    const html = loaded.renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
+    let html: string;
+    try {
+      html = loaded.renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
+    } catch {
+      return null;
+    }
     rendered.set(key, html);
     return html;
   };

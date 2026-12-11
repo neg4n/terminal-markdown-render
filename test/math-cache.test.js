@@ -35,6 +35,27 @@ test("a formula rendered before, in the same display mode, is not rendered again
   assert.equal(pages[0].match(/<span class="katex">/g).length, 4);
 });
 
+test("a formula KaTeX throws on shows its source and is tried again on the next render", async () => {
+  const katex = (await import("katex")).default;
+  const original = katex.renderToString;
+  const calls = [];
+  katex.renderToString = (tex, options) => {
+    calls.push(tex);
+    if (tex === "boom") throw new RangeError("Maximum call stack size exceeded");
+    return original(tex, options);
+  };
+  try {
+    const render = createRenderer({ highlight: fakeHighlighter().highlight });
+    for (let round = 0; round < 2; round++) {
+      const page = await render("$boom$ and $x$\n", "test", colors);
+      assert.match(page, /<p>\$boom\$ and <span class="katex">/);
+    }
+  } finally {
+    katex.renderToString = original;
+  }
+  assert.deepEqual(calls, ["boom", "x", "boom"]);
+});
+
 test("renderers do not share rendered formulas", async () => {
   const calls = await katexCalls(async () => {
     await renderBody("$y$");

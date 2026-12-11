@@ -100,6 +100,17 @@ test("a formula KaTeX cannot parse shows its source and the page still renders",
   assert.match(body, / formula<\/p>/);
 });
 
+test("a formula that overflows KaTeX's stack shows its source and the rest of the page renders", async () => {
+  // 4,901 characters, 700 square roots deep.
+  const formula = `${"\\sqrt{".repeat(700)}x${"}".repeat(700)}`;
+  const source = `# Title\n\nIn $${formula}$ and $$${formula}$$ and $y$.\n\n$$\n${formula}\n$$\n\n\`\`\`math\n${formula}\n\`\`\`\n\nEnd\n`;
+  const body = await renderBody(source);
+  assert.ok(body.includes(`<p>In $${formula}$ and $$${formula}$$ and <span class="katex">`), "inline");
+  assert.ok(body.includes(`<p>$$\n${formula}\n$$</p>`), "display");
+  assert.ok(body.includes(`<pre><code class="language-math">${formula}\n</code></pre>`), "fence");
+  assert.match(body, /<p>End<\/p>/);
+});
+
 test("a heading's id is made from the formula as written", async () => {
   const body = withoutButtons(await renderBody("## Area $r^2$\n"));
   assert.match(body, /<h2 id="area-r2">Area <span class="katex">/);

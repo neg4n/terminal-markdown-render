@@ -434,7 +434,9 @@ function markdownFor(formulaBudget: number): Markdown {
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
-        if (isMathBlock(token)) return `<div class="math-block">${renderFormula(token.text, true)}</div>\n`;
+        // A math block KaTeX throws on shows as code.
+        const formula = isMathBlock(token) ? renderFormula(token.text, true) : null;
+        if (formula !== null) return `<div class="math-block">${formula}</div>\n`;
         const image = DIAGRAMS.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
