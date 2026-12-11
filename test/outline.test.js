@@ -2,10 +2,10 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors, fakeHighlighter } = require("./renderer");
+const { colors, fakeHighlighter, fileUrl } = require("./renderer");
 
 async function page(source) {
-  return createRenderer(fakeHighlighter().highlight)(source, "test", colors);
+  return createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(source, "test", colors);
 }
 
 function controls(html) {

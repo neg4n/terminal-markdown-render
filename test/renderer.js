@@ -15,6 +15,11 @@ const colors = {
   scheme: "dark",
 };
 
+// Stands in for the app's md://local URLs.
+function fileUrl(absolutePath) {
+  return `test-file://${absolutePath}`;
+}
+
 // Marks the first word of each code block as a keyword and records every code block it was given.
 function fakeHighlighter() {
   const calls = [];
@@ -28,7 +33,7 @@ function fakeHighlighter() {
 
 // Renders a document and returns the contents of <main>: the document without the page's controls.
 async function renderBody(source, highlight = fakeHighlighter().highlight) {
-  const html = await createRenderer(highlight)(source, "test", colors);
+  const html = await createRenderer({ highlight, fileUrl })(source, "test", colors);
   const main = /<body><main>([\s\S]*)<\/main>/.exec(html);
   if (!main) throw new Error(`no <main> in the rendered page: ${html}`);
   return main[1];
@@ -41,4 +46,4 @@ function withoutButtons(html) {
     .replace(/<div class="code-block">(<pre>[\s\S]*?<\/pre>)<a class="copy" [^>]*>[\s\S]*?<\/a><\/div>/g, "$1");
 }
 
-module.exports = { colors, fakeHighlighter, renderBody, withoutButtons };
+module.exports = { colors, fakeHighlighter, fileUrl, renderBody, withoutButtons };

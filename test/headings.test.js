@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors, fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
+const { colors, fakeHighlighter, fileUrl, renderBody, withoutButtons } = require("./renderer");
 
 test("a heading gets its slug as id", async () => {
   const body = withoutButtons(await renderBody("## Getting Started, Fast!\n"));
@@ -23,7 +23,7 @@ test("a heading without an id has no permalink", async () => {
 });
 
 test("the permalink sits in the left gutter and shows on hover or focus", async () => {
-  const html = await createRenderer(fakeHighlighter().highlight)("", "test", colors);
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })("", "test", colors);
   const style = /<style>([\s\S]*)<\/style>/.exec(html)[1];
   assert.match(style, /\.anchor\[href\] \{ position: absolute; left: -24px;[^}]*opacity: 0;/);
   assert.match(style, /h2:hover > \.anchor/);

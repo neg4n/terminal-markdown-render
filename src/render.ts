@@ -8,10 +8,12 @@ import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
+import { type FileUrl, loadMathStyle, MATH_TOKENS, mathExtension, renderMath } from "./math";
 import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
 import { outline, type OutlineHeading } from "./outline";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
+import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
 export interface PageColors {
@@ -39,22 +41,33 @@ export type Highlight = (code: string) => Promise<readonly Span[]>;
 
 export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
 
+export interface RendererOptions {
+  highlight: Highlight;
+  // The URL the page loads a local file from, such as a math font.
+  fileUrl: FileUrl;
+}
+
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
 const DIFF_LANGUAGES = new Set(["diff", "patch"]);
+const MATH_LANGUAGE = "math";
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function createRenderer(highlight: Highlight): Render {
+export function createRenderer({ highlight, fileUrl }: RendererOptions): Render {
   let markdown: Promise<Markdown> | undefined;
+  let mathStyle: Promise<string> | undefined;
   return async (source, title, colors) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
-    const { html, headings } = await toHtml(await markdown, highlight, source);
+    const { html, headings, math } = await toHtml(await markdown, highlight, source);
+    // KaTeX's stylesheet is about 25 kB, so only a page with math gets it.
+    if (math) mathStyle ??= loadMathStyle(fileUrl);
+    const style = stylesheet(colors) + (math && mathStyle ? await mathStyle : "");
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>${stylesheet(colors)}</style></head>
+<style>${style}</style></head>
 <body><main>${html}</main>${outline(headings)}</body></html>`;
   };
 }
@@ -65,7 +78,7 @@ async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
   highlight: Highlight,
   source: string,
-): Promise<Parsed> {
+): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
   const lexed = markdown.lexer(body);
@@ -76,17 +89,24 @@ async function toHtml(
   if (section) tokens.splice(tokens.length - 1, 0, section);
   const extensionWalk = markdown.defaults.walkTokens;
   const blocks: Tokens.Code[] = [];
+  let math = false;
   markdown.walkTokens(tokens, (token) => {
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
-    if (isCode(token)) blocks.push(token);
+    if (MATH_TOKENS.has(token.type)) math = true;
+    else if (isCode(token) && languageOf(token) === MATH_LANGUAGE) math = true;
+    else if (isCode(token)) blocks.push(token);
   });
   for (const block of blocks) await highlightBlock(block, highlight);
-  return parse(tokens);
+  return { ...parse(tokens), math };
+}
+
+function languageOf(token: Tokens.Code): string | undefined {
+  return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
 }
 
 async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise<void> {
-  const language = token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
+  const language = languageOf(token);
   if (!language || PLAIN_LANGUAGES.has(language)) return;
   if (DIFF_LANGUAGES.has(language)) {
     token.text = paintDiff(token.text);
@@ -128,10 +148,14 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   const plain = (): boolean => slugging;
   const notes = footnotes(plain);
   const front = frontmatter();
+  const emoji = emojiExtension(shortcodes, plain);
+  const math = mathExtension(plain);
   const extensions = [
     front.extension,
     markedGitHubAlerts(alertOptions),
-    emojiExtension(shortcodes, plain),
+    emoji.extension,
+    math.extension,
+    textRuns(emoji.starts + math.starts),
     notes.extension,
   ];
   const markdown = new Marked(...extensions, {
@@ -171,6 +195,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
+        if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderMath(token.text, true)}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
         const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
@@ -351,6 +376,8 @@ function stylesheet(colors: PageColors): string {
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
   main > img { display: block; margin: 0 0 1em; }
+  .math-block { margin: 0 0 1em; overflow-x: auto; overflow-y: hidden; }
+  .katex-display { overflow-x: auto; overflow-y: hidden; } .math-block > .katex-display { margin: 0; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
   .outline-toggle { position: fixed; top: 8px; right: 8px; display: flex; padding: 6px; border: 1px solid ${hairline}; border-radius: 6px; background: ${field}; color: ${muted}; cursor: pointer; }

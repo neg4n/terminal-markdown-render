@@ -1,0 +1,103 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const { createRenderer } = require("../dist/render.js");
+const { colors, fakeHighlighter, fileUrl, renderBody, withoutButtons } = require("./renderer");
+
+const inlineFormulas = (body) => (body.match(/<span class="katex">/g) || []).length;
+const displayFormulas = (body) => (body.match(/<span class="katex-display">/g) || []).length;
+
+test("inline formulas in dollars and in dollar-backtick pairs render with KaTeX", async () => {
+  const body = await renderBody("Inline $E = mc^2$ math and $`a < b`$ backtick form.\n");
+  assert.equal(inlineFormulas(body), 2);
+  assert.doesNotMatch(body, /\$/);
+  assert.match(body, /<span class="mrel">&lt;<\/span>/);
+  assert.doesNotMatch(body, /<code>/);
+});
+
+test("dollar amounts and dollars next to whitespace stay text, as on GitHub", async () => {
+  for (const text of ["Not math: $5 and $10.", "Nor $ x$ here", "Nor $x $ here", "Nor $x$5 here"]) {
+    assert.equal(await renderBody(`${text}\n`), `<!--line:1--><p>${text}</p>\n<!--line:2-->`);
+  }
+});
+
+test("an escaped dollar is a dollar and opens nothing", async () => {
+  const body = await renderBody("\\$5 and \\$x$\n");
+  assert.equal(inlineFormulas(body), 0);
+  assert.match(body, /<p>\$5 and \$x\$<\/p>/);
+});
+
+test("dollars in code spans and code blocks stay as written", async () => {
+  const { highlight } = fakeHighlighter();
+  const body = await renderBody("`$x$` text\n\n```\n$y$\n```\n\n    $z$\n", highlight);
+  assert.equal(inlineFormulas(body), 0);
+  assert.match(body, /<code>\$x\$<\/code>/);
+  assert.match(body, /<pre><code>\$y\$\n<\/code><\/pre>/);
+  assert.match(body, /<pre><code>\$z\$\n<\/code><\/pre>/);
+});
+
+test("$$ on lines of its own is a display formula block that keeps the line markers right", async () => {
+  const body = await renderBody("$$\n\\sum_{i=1}^n i = \\frac{n(n+1)}{2}\n$$\n\nafter\n");
+  assert.match(body, /^<!--line:1--><div class="math-block"><span class="katex-display">/);
+  assert.equal(displayFormulas(body), 1);
+  assert.match(body, /<\/div>\n<!--line:5--><p>after<\/p>/);
+});
+
+test("$$ inside a paragraph is a display formula", async () => {
+  const body = await renderBody("$$a$$ inline dollars\n");
+  assert.match(body, /^<!--line:1--><p><span class="katex-display">/);
+  assert.match(body, / inline dollars<\/p>/);
+});
+
+test("a math code block is a display formula without a copy button and is not highlighted", async () => {
+  const { highlight, calls } = fakeHighlighter();
+  const body = await renderBody("```math\n\\sqrt{2}\n```\n\n```js\nx\n```\n", highlight);
+  assert.deepEqual(calls, ["x"]);
+  assert.match(body, /^<!--line:1--><div class="math-block"><span class="katex-display">/);
+  assert.deepEqual([...body.matchAll(/href="(md:\/\/copy\/\d+)"/g)].map((match) => match[1]), ["md://copy/1"]);
+});
+
+test("a formula KaTeX cannot parse shows its source and the page still renders", async () => {
+  const body = await renderBody("Broken $\\frac{$ formula\n");
+  assert.match(body, /<span class="katex-error" [^>]*>\\frac\{<\/span>/);
+  assert.match(body, / formula<\/p>/);
+});
+
+test("a heading's id is made from the formula as written", async () => {
+  const body = withoutButtons(await renderBody("## Area $r^2$\n"));
+  assert.match(body, /<h2 id="area-r2">Area <span class="katex">/);
+});
+
+async function style(source) {
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(source, "test", colors);
+  return /<style>([\s\S]*)<\/style>/.exec(html)[1];
+}
+
+test("a page with math gets KaTeX's stylesheet with its fonts loaded through fileUrl", async () => {
+  const css = await style("$x$\n");
+  const fonts = [...css.matchAll(/@font-face\{[^}]*src:url\("([^"]*)"\) format\("woff2"\)\}/g)].map((match) => match[1]);
+  assert.ok(fonts.length >= 20, `${fonts.length} fonts`);
+  for (const font of fonts) assert.match(font, /^test-file:\/\/\/.*\/katex\/dist\/fonts\/KaTeX_[\w-]+\.woff2$/);
+  assert.doesNotMatch(css, /url\(fonts\//);
+});
+
+test("a page without math does not get KaTeX's stylesheet", async () => {
+  assert.doesNotMatch(await style("$5 and $10\n"), /@font-face|KaTeX_/);
+});
+
+test("long paragraphs of words or of formulas render in linear time", async () => {
+  const words = Array.from({ length: 20000 }, (_, i) => `word${i}`).join(" ");
+  let start = Date.now();
+  await renderBody(`${words}\n`);
+  assert.ok(Date.now() - start < 2000, `words took ${Date.now() - start} ms`);
+
+  const formulas = Array.from({ length: 5000 }, () => "$x$").join(" ");
+  start = Date.now();
+  assert.equal(inlineFormulas(await renderBody(`${formulas}\n`)), 5000);
+  assert.ok(Date.now() - start < 2000, `formulas took ${Date.now() - start} ms`);
+
+  const amounts = Array.from({ length: 20000 }, (_, i) => `$${i}`).join(" ");
+  start = Date.now();
+  assert.equal(inlineFormulas(await renderBody(`${amounts}\n`)), 0);
+  assert.ok(Date.now() - start < 2000, `dollar amounts took ${Date.now() - start} ms`);
+});
