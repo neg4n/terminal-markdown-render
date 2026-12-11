@@ -90,7 +90,9 @@ async function toHtml(
   const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
   const lexed = markdown.lexer(body);
   if (front) lexed.unshift(front);
-  const section = footnotes.section(lexed);
+  const section = footnotes.section(lexed, (inside, visit) => {
+    markdown.walkTokens(inside, visit);
+  });
   const tokens = markLines(lexed);
   // Before the closing marker, so that marker still stands for the end of the document.
   if (section) tokens.splice(tokens.length - 1, 0, section);

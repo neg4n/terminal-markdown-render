@@ -6,16 +6,10 @@ interface Definition {
   // As written in the definition; ids and links are made from it.
   readonly label: string;
   readonly content: Token[];
+  // The references that count, from `section`.
   references: number;
-  // Its place among the referenced notes, 0 until it is referenced.
+  // Its place among the listed notes, 0 while it is not listed.
   number: number;
-}
-
-// One per document: every definition by its normalized label, and the referenced ones in the order of their first
-// reference, which gives their numbers.
-interface Notes {
-  readonly definitions: Map<string, Definition>;
-  readonly cited: Definition[];
 }
 
 interface Reference {
@@ -25,14 +19,19 @@ interface Reference {
   readonly occurrence: number;
 }
 
+// Calls `visit` with each token of `tokens` and every token inside it, in reading order.
+export type Walk = (tokens: Token[], visit: (token: Token) => void) => void;
+
 export interface Footnotes {
   extension: MarkedExtension;
-  // The section that lists the referenced notes of the document lexed into `tokens`, or undefined if none is.
-  section(tokens: Token[]): Tokens.Generic | undefined;
+  // Numbers the references of the document lexed into `tokens` and gives the section that lists the referenced
+  // notes, or undefined if none is.
+  section(tokens: Token[], walk: Walk): Tokens.Generic | undefined;
 }
 
-const DEFINITION = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]*/;
-const REFERENCE = /^\[\^([^\]\s]+)\]/;
+// A label is at most 200 characters, so a line of `[^` that never closes is not read to its end at every `[`.
+const DEFINITION = /^ {0,3}\[\^([^\]\s]{1,200})\]:[ \t]*/;
+const REFERENCE = /^\[\^([^\]\s]{1,200})\]/;
 const INDENTED = /^(?: {4}|\t)/;
 const BLANK = /^[ \t]*$/;
 // Lines that start a block of their own instead of continuing a definition's first paragraph.
@@ -40,17 +39,21 @@ const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\
 
 // GitHub's footnotes: `[^name]` references and `[^name]: text` definitions, with continuation lines indented by four
 // spaces or a tab. Definitions render where they are as nothing, and the referenced ones are listed in `section`.
+// Notes are numbered by their first reference in the document's text, in reading order. The references in a note
+// count once the note is listed, so a note referenced only from a note that is not listed is not listed either.
 // The token objects are keys into these maps, so the renderers read typed data instead of marked's untyped fields.
 // While `plain()` is true a reference renders as its number alone, which heading slugs are made from.
 export function footnotes(plain: () => boolean): Footnotes {
-  const notesByDocument = new WeakMap<Token[], Notes>();
-  const references = new WeakMap<Tokens.Generic, Reference>();
+  const definitionsByDocument = new WeakMap<Token[], Map<string, Definition>>();
+  // The note a reference token points to, from lexing, and its number and occurrence, from `section`.
+  const targets = new WeakMap<object, Definition>();
+  const references = new WeakMap<object, Reference>();
   const sections = new WeakMap<Tokens.Generic, readonly Definition[]>();
 
-  function notesFor(document: Token[]): Notes {
-    const notes = notesByDocument.get(document) ?? { definitions: new Map(), cited: [] };
-    notesByDocument.set(document, notes);
-    return notes;
+  function definitionsFor(document: Token[]): Map<string, Definition> {
+    const definitions = definitionsByDocument.get(document) ?? new Map<string, Definition>();
+    definitionsByDocument.set(document, definitions);
+    return definitions;
   }
 
   const extension: MarkedExtension = {
@@ -61,7 +64,7 @@ export function footnotes(plain: () => boolean): Footnotes {
         tokenizer(src) {
           const definition = readDefinition(src);
           if (!definition) return undefined;
-          const { definitions } = notesFor(this.lexer.tokens);
+          const definitions = definitionsFor(this.lexer.tokens);
           const key = normalize(definition.label);
           const content = this.lexer.blockTokens(definition.text, []);
           // As in cmark-gfm, the first definition of a label wins.
@@ -79,17 +82,10 @@ export function footnotes(plain: () => boolean): Footnotes {
           const match = REFERENCE.exec(src);
           const label = match?.[1];
           if (!match || label === undefined) return undefined;
-          const notes = notesFor(this.lexer.tokens);
-          const definition = notes.definitions.get(normalize(label));
+          const definition = definitionsFor(this.lexer.tokens).get(normalize(label));
           if (!definition) return undefined;
-          if (definition.references === 0) definition.number = notes.cited.push(definition);
-          definition.references += 1;
           const token = { type: "footnoteReference", raw: match[0] };
-          references.set(token, {
-            label: definition.label,
-            number: definition.number,
-            occurrence: definition.references,
-          });
+          targets.set(token, definition);
           return token;
         },
         renderer(token) {
@@ -119,8 +115,21 @@ export function footnotes(plain: () => boolean): Footnotes {
     ],
   };
 
-  function section(tokens: Token[]): Tokens.Generic | undefined {
-    const cited = notesByDocument.get(tokens)?.cited ?? [];
+  function section(tokens: Token[], walk: Walk): Tokens.Generic | undefined {
+    const cited: Definition[] = [];
+    const cite = (token: Token): void => {
+      const definition = targets.get(token);
+      if (!definition) return;
+      if (definition.number === 0) definition.number = cited.push(definition);
+      definition.references += 1;
+      references.set(token, { label: definition.label, number: definition.number, occurrence: definition.references });
+    };
+    walk(tokens, cite);
+    // A listed note can reference further notes, which are listed after it.
+    for (let index = 0; index < cited.length; index++) {
+      const definition = cited[index];
+      if (definition) walk(definition.content, cite);
+    }
     if (cited.length === 0) return undefined;
     // The notes' content goes in `tokens` so that walking the document reaches the code blocks in them.
     const token = { type: "footnotes", raw: "", tokens: cited.flatMap((definition) => definition.content) };

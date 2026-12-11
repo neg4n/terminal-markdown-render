@@ -66,6 +66,29 @@ test("a note ending in a list gets its back link after the list", async () => {
   assert.match(body, /<ul>\n<li>list in note<\/li>\n<\/ul>\n<a href="#fnref-n" data-footnote-backref[^>]*>↩<\/a>\n<\/li>/);
 });
 
+test("notes are numbered by their first reference in the text, not by where they are defined", async () => {
+  const body = await renderBody("[^1]: See also [^2].\n[^2]: Second.\n\nBody cites [^1] only.\n");
+  assert.match(body, /<p>Body cites <sup><a href="#fn-1" id="fnref-1" [^>]*>1<\/a><\/sup> only.<\/p>/);
+  const items = [...body.matchAll(/<li id="(fn-[^"]*)">/g)].map((match) => match[1]);
+  assert.deepEqual(items, ["fn-1", "fn-2"]);
+  assert.match(body, /See also <sup><a href="#fn-2" id="fnref-2" [^>]*>2<\/a><\/sup>/);
+  assert.match(body, /<p>Second. <a href="#fnref-2" data-footnote-backref aria-label="Back to reference 2">/);
+});
+
+test("a note cited only from a note that is not listed is not listed either", async () => {
+  const body = await renderBody("Text [^a].\n\n[^a]: A.\n[^b]: B refers to [^c].\n[^c]: C.\n");
+  const items = [...body.matchAll(/<li id="(fn-[^"]*)">/g)].map((match) => match[1]);
+  assert.deepEqual(items, ["fn-a"]);
+  assert.doesNotMatch(body, /fnref-c/);
+});
+
+test("a long line of unclosed reference openers renders quickly", async () => {
+  const start = Date.now();
+  const body = await renderBody(`${"[^".repeat(60000)}\n`);
+  assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+  assert.ok(body.startsWith("<!--line:1--><p>[^[^"));
+});
+
 test("unreferenced notes are dropped and references without a note stay text", async () => {
   const body = await renderBody("Missing[^nope] here.\n\n[^unused]: Never referenced.\n");
   assert.match(body, /<p>Missing\[\^nope\] here.<\/p>/);
