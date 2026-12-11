@@ -63,6 +63,7 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    process.off("exit", close);
     for (const client of clients) client.destroy();
     server.close();
     try {
