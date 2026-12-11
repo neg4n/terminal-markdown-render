@@ -69,6 +69,21 @@ class BrowserWindow {
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
 // What the app registers with the fake pixel modules.
 const registered = { handler: null };
+
+// The pane the app loads its page into. `scripts` holds what the app evaluated in the page, and `answer` gives
+// what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it.
+const pane = {
+  url: "",
+  reloads: 0,
+  scripts: [],
+  answer: () => null,
+  listeners: new Map(),
+  load(url) {
+    pane.url = url;
+    for (const listener of pane.listeners.get("did-finish-load") ?? []) listener();
+  },
+};
+
 const rgba = [0, 0, 0, 255];
 const fakes = {
   "@zenbu-labs/pixel": {
@@ -76,7 +91,25 @@ const fakes = {
       info: { colors: {} },
       stop() {},
       setTitle() {},
-      loadURL: () => ({ webContents: { on() {}, getURL: () => "" }, onChange() {}, reload() {} }),
+      loadURL: (url) => {
+        pane.url = url;
+        return {
+          webContents: {
+            on(event, listener) {
+              pane.listeners.set(event, [...(pane.listeners.get(event) ?? []), listener]);
+            },
+            getURL: () => pane.url,
+            executeJavaScript: async (script) => {
+              pane.scripts.push(script);
+              return pane.answer(script);
+            },
+          },
+          onChange() {},
+          reload() {
+            pane.reloads += 1;
+          },
+        };
+      },
     }),
     makeTheme: () => new Proxy({}, { get: () => rgba }),
   },
@@ -122,4 +155,4 @@ function holdCalls() {
   return releases;
 }
 
-module.exports = { hidden, registered, userData, settle, answerAll, holdCalls };
+module.exports = { hidden, registered, pane, userData, settle, answerAll, holdCalls };

@@ -117,6 +117,12 @@ let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
 let shownFile: string | null = null;
+// The stat of watched as last seen, by the poll or after an event in its directory. A change reloads.
+let lastStat = "";
+let checking = false;
+let checkAgain = false;
+// A watcher for each directory that holds watched or shownFile, with the names of those files in it.
+const directories = new Map<string, { watcher: fs.FSWatcher; names: Set<string> }>();
 let lastInput = 0;
 let syncedTo = "";
 // The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
@@ -299,6 +305,8 @@ function follow(url: string): void {
   if (watched) fs.unwatchFile(watched, onFileChange);
   watched = shown;
   shownFile = realpath(shown);
+  lastStat = statKeySync(shown);
+  watchDirectories();
   // A document opens at its top, so a click or key press that scrolls nothing sends nothing.
   syncedTo = `1:${shownFile}`;
   clientLine = null;
@@ -320,6 +328,7 @@ function retarget(): void {
   const real = realpath(watched);
   if (real === shownFile) return;
   shownFile = real;
+  watchDirectories();
   clientLine = null;
   sync.send({ file: real });
 }
@@ -335,7 +344,98 @@ function realpath(target: string): string {
 // fs.watchFile calls this only when the stat changed, and libuv leaves atime out of the comparison, so reading
 // the file does not get here. The mtime alone can stay the same: a file moved away and back, a chmod.
 function onFileChange(): void {
-  void reload();
+  checkFile();
+}
+
+// The poll sees a save up to POLL_MS late, so an event in the directory of the file checks it at once. The
+// directory, not the file: an editor that saves by renaming a new file over the old one replaces the file a
+// watcher on it would follow. Some platforms name no file in an event. Without a watcher, the poll alone sees saves.
+function watchDirectories(): void {
+  const wanted = new Map<string, Set<string>>();
+  for (const target of [watched, shownFile]) {
+    if (!target) continue;
+    const directory = path.dirname(target);
+    const names = wanted.get(directory) ?? new Set<string>();
+    names.add(path.basename(target));
+    wanted.set(directory, names);
+  }
+  for (const [directory, { watcher }] of directories) {
+    if (wanted.has(directory)) continue;
+    watcher.close();
+    directories.delete(directory);
+  }
+  for (const [directory, names] of wanted) {
+    const current = directories.get(directory);
+    if (current) current.names = names;
+    else watchDirectory(directory, names);
+  }
+}
+
+function watchDirectory(directory: string, names: Set<string>): void {
+  let watcher: fs.FSWatcher;
+  try {
+    watcher = fs.watch(directory, { persistent: false }, (_event, name) => {
+      if (name === null || directories.get(directory)?.names.has(name)) checkFile();
+    });
+  } catch {
+    return;
+  }
+  watcher.on("error", () => {
+    watcher.close();
+    if (directories.get(directory)?.watcher === watcher) directories.delete(directory);
+  });
+  directories.set(directory, { watcher, names });
+}
+
+function unwatchDirectories(): void {
+  for (const { watcher } of directories.values()) watcher.close();
+  directories.clear();
+}
+process.on("exit", unwatchDirectories);
+
+// Reloads when the stat of the watched file differs from the one last seen. One stat at a time, so the events of
+// one save and the poll that sees it too compare in order, and the save reloads once.
+function checkFile(): void {
+  if (checking) {
+    checkAgain = true;
+    return;
+  }
+  checking = true;
+  void (async () => {
+    do {
+      checkAgain = false;
+      const target = watched;
+      if (!target) break;
+      const stat = await statKey(target);
+      if (target !== watched || stat === lastStat) continue;
+      lastStat = stat;
+      void reload();
+    } while (checkAgain);
+    checking = false;
+  })();
+}
+
+// What libuv's poll compares, but for atime. A file that cannot be read compares as one more state.
+async function statKey(target: string): Promise<string> {
+  try {
+    return keyOf(await fs.promises.stat(target));
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+function statKeySync(target: string): string {
+  try {
+    return keyOf(fs.statSync(target));
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+const UNREADABLE = "unreadable";
+
+function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }: fs.Stats): string {
+  return [dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs].join(":");
 }
 
 async function reload(): Promise<void> {
