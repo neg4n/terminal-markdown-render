@@ -52,9 +52,10 @@ const SETTLE_MS = 150;
 // of it.
 const HIGHLIGHT_WAIT_MS = 30;
 // How long the first page of a document that can be patched waits for diagrams it has to draw. Those not drawn by
-// then show as code, and an update draws them in once they are. An update after a save waits for its diagrams, so an
+// then show as code, and an update draws each in once it is. An update after a save waits for its diagrams, so an
 // edited diagram goes from one drawing to the next.
 const DIAGRAM_WAIT_MS = 30;
+const FIRST_PAGE_WAITS = { highlightWait: HIGHLIGHT_WAIT_MS, diagramWait: DIAGRAM_WAIT_MS };
 
 const CSP = [
   "default-src 'none'",
@@ -88,9 +89,10 @@ async function startWindowsFor(target: string): Promise<void> {
 }
 interface Rendered {
   parts: PageParts;
+  // The Markdown the page was rendered from.
+  source: string;
   // See RenderedParts.
-  highlighting: Promise<boolean> | null;
-  diagrams: Promise<boolean> | null;
+  later: Promise<boolean>[];
 }
 // A page served, with the stat key its file had before the page read it.
 interface Answer extends Rendered {
@@ -111,10 +113,11 @@ type Reading =
   | { kind: "notice"; notice: Notice }
   | { kind: "stopped" };
 
-// A page served or patched, with the generation the app gave it.
+// A page served or patched, with the Markdown it was rendered from and the generation the app gave it.
 interface Shown {
   file: string;
   parts: PageParts;
+  source: string;
   generation: number;
 }
 
@@ -131,10 +134,11 @@ let screen: Shown | null = null;
 let generations = 0;
 // Counts the navigations, so the answer of a page that is being replaced is not taken for the next one's.
 let navigations = 0;
+// Whether an update runs, and what waits for it: an update after a save, a follow-up of the page on screen.
 let updating = false;
-let updateAgain = false;
-// Whether the next update follows a save, and the file a reload that follows a save reloads: both wait for diagrams.
-let saved = false;
+let saveWaiting = false;
+let followUpWaiting = false;
+// The file a reload that follows a save reloads: its render waits for diagrams.
 let reloadedAfterSave: string | null = null;
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
@@ -460,7 +464,7 @@ function checkFile(): void {
         const settled = await settledStat(target, stat);
         if (target !== watched || settled === lastStat) continue;
         lastStat = settled;
-        requestUpdate(true);
+        requestUpdate();
       } while (checkAgain);
     } finally {
       checking = false;
@@ -527,23 +531,30 @@ async function reload(afterSave = false): Promise<void> {
   }
 }
 
-// One update at a time; changes that arrive meanwhile collapse into one more, which follows a save if any of them
-// did. An update that throws reloads.
-function requestUpdate(afterSave: boolean): void {
-  saved ||= afterSave;
-  if (updating) {
-    updateAgain = true;
-    return;
-  }
+function requestUpdate(): void {
+  saveWaiting = true;
+  runUpdates();
+}
+
+function requestFollowUp(): void {
+  followUpWaiting = true;
+  runUpdates();
+}
+
+// One update at a time. Saves that arrive meanwhile collapse into one more update, and so do follow-ups; an update
+// after a save takes the place of a follow-up waiting with it, as its render finds what the follow-up would add in
+// the caches. An update that throws reloads.
+function runUpdates(): void {
+  if (updating) return;
   updating = true;
   void (async () => {
     try {
-      do {
-        updateAgain = false;
-        const waits = saved;
-        saved = false;
-        await update(waits).catch(() => reload(waits));
-      } while (updateAgain);
+      while (saveWaiting || followUpWaiting) {
+        const afterSave = saveWaiting;
+        saveWaiting = false;
+        followUpWaiting = false;
+        await (afterSave ? update() : followUp()).catch(() => reload(afterSave));
+      }
     } finally {
       updating = false;
     }
@@ -555,61 +566,73 @@ function requestUpdate(afterSave: boolean): void {
 // block that does not stand on its own; the page refuses the patch. A page that changed meanwhile is planned
 // against again. A symlink pointed elsewhere is followed first, as a load follows it, so that the file announced,
 // synced and watched is the one the page shows.
-async function update(afterSave: boolean): Promise<void> {
+async function update(): Promise<void> {
   retarget();
   const shown = screen;
-  if (!shown || !page || shown.file !== watched) return reload(afterSave);
-  const reading = await readPage(shown.file, afterSave);
+  if (!shown || !page || shown.file !== watched) return reload(true);
+  const reading = await readPage(shown.file, true);
   // The file changed again since the stat this update follows, maybe while it was read: the page stays as it is
   // until the file settles again.
   const changed = (await statOf(shown.file)).key !== lastStat;
   if (screen !== shown) {
-    updateAgain = true;
-    saved ||= afterSave;
+    saveWaiting = true;
     return;
   }
   if (changed) {
     checkFile();
     return;
   }
-  if (reading.kind !== "page") return reload(afterSave);
-  const plan = planUpdate(shown.parts, reading.page.parts);
+  if (reading.kind !== "page") return reload(true);
+  return patchScreen(shown, reading.page, true);
+}
+
+// Renders the page on screen again from the Markdown it was built from, with what the caches got since, and patches
+// what changed. A page replaced meanwhile, or one a save is about to replace, is left as it is, and so is one the
+// render gives again as it is: what it still waits for, the page on screen waits for too.
+async function followUp(): Promise<void> {
+  const shown = screen;
+  if (!shown || !page) return;
+  const { later, ...parts } = await render(
+    shown.source,
+    path.basename(shown.file),
+    pageColors(root.info.colors),
+    undefined,
+    FIRST_PAGE_WAITS,
+  );
+  if (screen !== shown || saveWaiting || joinParts(parts) === joinParts(shown.parts)) return;
+  return patchScreen(shown, { parts, source: shown.source, later }, false);
+}
+
+// Patches the page on screen into `next`, or reloads when it cannot. When the page was replaced meanwhile, an update
+// after a save runs again against the new page.
+async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Promise<void> {
+  const plan = planUpdate(shown.parts, next.parts);
   if (plan.kind === "reload") return reload(afterSave);
   const generation = ++generations;
-  const script = applyPatch(plan.patch, shown.generation, generation);
-  const applied = await callPage(script, PATCH_MS);
+  const applied = await callPage(applyPatch(plan.patch, shown.generation, generation), PATCH_MS);
   if (screen !== shown) {
-    updateAgain = true;
-    saved ||= afterSave;
+    saveWaiting ||= afterSave;
     return;
   }
   if (applied !== true) return reload(afterSave);
-  onScreen({ file: shown.file, parts: reading.page.parts, generation }, reading.page);
+  onScreen(shown.file, generation, next);
 }
 
 // Sets the page on screen. The highlighting and drawing its render stopped waiting for go on and fill the caches.
-// Once any of them put something there while the page is still on screen, an update renders the page again from the
-// caches and patches it. That render waits for the rest as briefly as the first page did, so what comes in together
-// shows in one patch, and what comes later brings an update of its own. Only a page that can be patched has any.
-function onScreen(shown: Shown, { highlighting, diagrams }: Rendered): void {
+// Each of them that puts something there while the page is still on screen brings a follow-up, which renders the page
+// again and patches it. That render waits for the rest as briefly as the first page did, so what comes in together
+// shows in one patch. Only a page that can be patched has any.
+function onScreen(file: string, generation: number, { parts, source, later }: Rendered): void {
+  const shown: Shown = { file, parts, source, generation };
   screen = shown;
-  const later = [highlighting, diagrams].filter((pending) => pending !== null);
-  if (later.length === 0) return;
-  void firstCached(later).then((cached) => {
-    if (cached && screen === shown) requestUpdate(false);
-  });
-}
-
-// Settles true once any of `pending` settles true, and false once all of them settled otherwise.
-function firstCached(pending: Promise<boolean>[]): Promise<boolean> {
-  return new Promise((resolve) => {
-    let left = pending.length;
-    const settled = (cached: boolean): void => {
-      left -= 1;
-      if (cached || left === 0) resolve(cached);
-    };
-    for (const one of pending) one.then(settled, () => settled(false));
-  });
+  for (const pending of later) {
+    pending.then(
+      (cached) => {
+        if (cached && screen === shown) requestFollowUp();
+      },
+      () => {},
+    );
+  }
 }
 
 // The page that finished loading can be patched when the app knows the parts of the answer it was built from, which
@@ -625,7 +648,7 @@ function takeServed(url: string): void {
     if (typeof generation !== "number" || navigation !== navigations) return;
     const answer = answers.get(generation);
     if (!answer) return;
-    onScreen({ file: target, parts: answer.parts, generation }, answer);
+    onScreen(target, generation, answer);
     // The file was watched only from the load on, so a write since the answer read it is checked for now. The stat
     // is the one from before the read, so a write during the read counts too.
     if (target !== watched) return;
@@ -697,9 +720,7 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     if (current.waitsForDiagrams || !waitsForDiagrams) return current;
   } else current?.controller.abort();
   const controller = new AbortController();
-  const waits = waitsForDiagrams
-    ? { highlightWait: HIGHLIGHT_WAIT_MS }
-    : { highlightWait: HIGHLIGHT_WAIT_MS, diagramWait: DIAGRAM_WAIT_MS };
+  const waits = waitsForDiagrams ? { highlightWait: HIGHLIGHT_WAIT_MS } : FIRST_PAGE_WAITS;
   const job: Rendering = {
     source,
     colorsKey,
@@ -708,9 +729,9 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     page: (async () => {
       const title = path.basename(target);
       const first = await render(source, title, colors, controller.signal, waits);
-      const done = first.patchable || (first.highlighting === null && first.diagrams === null);
-      const { highlighting, diagrams, ...parts } = done ? first : await render(source, title, colors, controller.signal);
-      return { parts, highlighting, diagrams };
+      const done = first.patchable || first.later.length === 0;
+      const { later, ...parts } = done ? first : await render(source, title, colors, controller.signal);
+      return { parts, source, later };
     })(),
   };
   rendering.set(target, job);

@@ -116,11 +116,10 @@ export interface RenderOptions {
 }
 
 export interface RenderedParts extends PageParts {
-  // The highlighting the render stopped waiting for, which goes on and fills the cache: it settles true once it put
-  // spans in the cache that a render would now find, false when it put none there. Null when the render waited.
-  highlighting: Promise<boolean> | null;
-  // The same for the drawing of the diagrams: true once it put an image in the cache, false when it put none there.
-  diagrams: Promise<boolean> | null;
+  // What the render stopped waiting for, which goes on and fills the caches: the highlighting of its code, and the
+  // drawing of each of its diagrams. Each settles true once it put in a cache what a render would now find, and false
+  // when it put nothing there. Empty when the render waited for all of it.
+  later: Promise<boolean>[];
 }
 
 export function createRenderer(options: RendererOptions): Render {
@@ -142,7 +141,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
     let finished = false;
     try {
       const draw = diagram && ((code: string) => drawImage(code, colors.scheme, { diagram, images, drawing }, use));
-      const { prelude, blocks, tail, patchable, headings, math, highlighting, diagrams } = await toHtml(
+      const { prelude, blocks, tail, patchable, headings, math, later } = await toHtml(
         markdown,
         { highlight, painted, inFlight, draw, use },
         source,
@@ -157,7 +156,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
 <style>${style}</style></head>
 <body>${ICON_SPRITE}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
       finished = true;
-      return { shell, blocks, tail, outline: entries, patchable, highlighting, diagrams };
+      return { shell, blocks, tail, outline: entries, patchable, later };
     } finally {
       renders.end(use, finished);
     }
@@ -181,7 +180,7 @@ async function toHtml(
   signal: AbortSignal | undefined,
   { highlightWait, diagramWait }: RenderOptions,
 ): Promise<
-  Pick<Parsed, "headings"> & Content & Pick<RenderedParts, "highlighting" | "diagrams"> & { math: boolean }
+  Pick<Parsed, "headings"> & Content & Pick<RenderedParts, "later"> & { math: boolean }
 > {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
@@ -225,10 +224,13 @@ async function toHtml(
   signal?.throwIfAborted();
   const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightWait);
   signal?.throwIfAborted();
-  const drawing = drawDiagrams(diagrams, draw, signal);
-  const drawn = diagramWait === undefined ? await drawing.then(() => true) : await settlesWithin(drawing, diagramWait);
+  const drawings = drawDiagrams(diagrams, draw, signal);
+  const undrawn = new Set(drawings);
+  for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
+  const drawn = Promise.all(drawings);
+  await (diagramWait === undefined ? drawn : settlesWithin(drawn, diagramWait));
   signal?.throwIfAborted();
-  const later = { highlighting, diagrams: drawn ? null : drawing };
+  const later = [...(highlighting ? [highlighting] : []), ...undrawn];
   const { prelude, blocks, notes, endLine, balanced, ...parsed } = parse(
     tokens,
     section,
@@ -238,7 +240,7 @@ async function toHtml(
   );
   if (balanced) {
     const patchable = prelude === "";
-    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, ...later };
+    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, later };
   }
   // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
   const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
@@ -249,7 +251,7 @@ async function toHtml(
     tail: { line: endLine, html: settled },
     patchable: false,
     math,
-    ...later,
+    later,
   };
 }
 
@@ -268,19 +270,19 @@ interface BlockPainters {
 // The image of each Mermaid block that could be drawn.
 const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 
-// Draws the diagrams one at a time, in document order: the diagram window does one thing at a time. Stops once the
-// signal is aborted. Settles true when it put any image in the cache.
-async function drawDiagrams(
+// Draws the diagrams one at a time, in document order: the diagram window does one thing at a time. Draws none once
+// the signal is aborted. Gives one promise per diagram, which settles true when its drawing put the image in the cache.
+function drawDiagrams(
   tokens: Tokens.Code[],
   draw: BlockPainters["draw"],
   signal: AbortSignal | undefined,
-): Promise<boolean> {
-  let cached = false;
-  for (const token of tokens) {
-    if (signal?.aborted) break;
-    if (await drawDiagram(token, draw)) cached = true;
-  }
-  return cached;
+): Promise<boolean>[] {
+  let previous: Promise<unknown> = Promise.resolve();
+  return tokens.map((token) => {
+    const drawing = previous.then(() => !signal?.aborted && drawDiagram(token, draw));
+    previous = drawing;
+    return drawing;
+  });
 }
 
 // A diagram that cannot be drawn, or whose drawing is not an SVG document, leaves the block as plain code. Mermaid's
@@ -383,7 +385,7 @@ async function highlightBlocks(
   painters: Omit<BlockPainters, "draw">,
   signal: AbortSignal | undefined,
   wait: number | undefined,
-): Promise<Pick<RenderedParts, "highlighting">> {
+): Promise<{ highlighting: Promise<boolean> | null }> {
   const { painted, use } = painters;
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
