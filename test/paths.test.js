@@ -53,6 +53,13 @@ test("a path found nowhere, or a document outside any repository, keeps the path
   assert.equal(resolveLocal("/LICENSE", outsideDoc), "/LICENSE");
 });
 
+test("a root-relative link cannot leave the repository", (t) => {
+  const { repoDoc, outsideDoc } = tree(t);
+  const target = `/../${path.basename(path.dirname(outsideDoc))}/${path.basename(outsideDoc)}`;
+  assert.equal(resolveLocal(target, repoDoc), target);
+  assert.equal(resolveLocal("/docs/../../outside/notes.md", repoDoc), "/docs/../../outside/notes.md");
+});
+
 test("hasMarkdownExtension accepts the Markdown extensions in any case", () => {
   for (const name of ["a.md", "a.markdown", "a.mdown", "a.mkdn", "a.mkd", "a.mdx", "/x/README.MD", "b.MdX"]) {
     assert.equal(hasMarkdownExtension(name), true, name);

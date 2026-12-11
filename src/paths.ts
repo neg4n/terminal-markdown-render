@@ -26,7 +26,14 @@ export function resolveLocal(target: string, shown: string): string {
   const root = repositoryRoot(path.dirname(shown));
   if (root === null) return target;
   const candidate = path.join(root, target);
+  // As on GitHub, `..` cannot climb out of the repository.
+  if (!isInside(root, candidate)) return target;
   return fs.existsSync(candidate) ? candidate : target;
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 // The nearest directory with a .git entry: a directory in a clone, a file in a worktree or a submodule.
