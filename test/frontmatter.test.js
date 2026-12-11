@@ -30,6 +30,20 @@ test("front matter that is not a YAML mapping shows as a yaml code block", async
   assert.match(scalar, /<code class="language-yaml"><span class="t-keyword">just<\/span> text\n<\/code>/);
 });
 
+test("front matter of more than 16,000 characters shows as a yaml code block, not parsed", async () => {
+  // 1,600 lines of 10 characters: 16,000 characters of YAML between the dashes.
+  const lines = Array.from({ length: 1600 }, (_, index) => `k${String(index).padStart(5, "0")}: v\n`);
+  const fits = withoutButtons(await renderBody(`---\n${lines.join("")}---\n# After\n`));
+  assert.match(fits, /^<!--line:1--><table><thead><tr><th>k00000<\/th>/);
+  assert.match(fits, /\n<!--line:1603--><h1 id="after">/);
+  lines[0] = "k00000: vv\n";
+  const { highlight, calls } = fakeHighlighter();
+  const long = withoutButtons(await renderBody(`---\n${lines.join("")}---\n# After\n`, highlight));
+  assert.match(long, /^<!--line:1--><pre><code class="language-yaml"><span class="t-keyword">k00000<\/span>: vv\nk00001: v\n/);
+  assert.match(long, /k01599: v\n<\/code><\/pre>\n<!--line:1603--><h1 id="after">/);
+  assert.equal(calls.length, 1);
+});
+
 test("front matter values show as written", async () => {
   const source = "---\nversion: 1.10\nzip: 01234\nhex: 0x1F\nbig: 12345678901234567890\ne: 1e3\nok: yes\nquoted: 'a''b'\nnone: ~\n---\n";
   const cells = [...(await renderBody(source)).matchAll(/<td><div>([^<]*)<\/div><\/td>/g)].map((match) => match[1]);

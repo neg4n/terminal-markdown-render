@@ -17,9 +17,13 @@ export interface Frontmatter {
 
 const FRONTMATTER = /^---[ \t]*\n((?:[^\n]*\n)*?)---[ \t]*(?:\n|$)/;
 
+// The yaml package's parse time grows with the square of the input: 195 KB of aliases took 13.5 seconds. Longer
+// front matter is not parsed.
+const MAX_PARSED_LENGTH = 16_000;
+
 // A document that starts with `---`, YAML and `---` shows the YAML as a table, as GitHub shows a file's front
 // matter: a header row of keys and a row of values, with mappings and lists inside as tables of their own. YAML that
-// does not parse, or is not a mapping, shows as a yaml code block. Either way the block is one top-level token whose
+// does not parse, is not a mapping, or is over MAX_PARSED_LENGTH characters shows as a yaml code block. Either way the block is one top-level token whose
 // raw is its source lines, so the line markers after it stay right.
 export function frontmatter(): Frontmatter {
   // The table of each front matter token.
@@ -41,6 +45,8 @@ export function frontmatter(): Frontmatter {
     const text = match?.[1];
     if (!match || text === undefined) return { token: undefined, body: source };
     const body = source.slice(match[0].length);
+    const code: Tokens.Code = { type: "code", raw: match[0], lang: "yaml", text: text.replace(/\n$/, "") };
+    if (text.length > MAX_PARSED_LENGTH) return { token: code, body };
     const yaml = await yamlModule.load();
     const document = yaml.parseDocument(text);
     // Empty front matter shows nothing. A space token still counts its lines for the line markers.
@@ -48,10 +54,7 @@ export function frontmatter(): Frontmatter {
       const space: Tokens.Space = { type: "space", raw: match[0] };
       return { token: space, body };
     }
-    if (document.errors.length > 0 || !yaml.isMap(document.contents)) {
-      const code: Tokens.Code = { type: "code", raw: match[0], lang: "yaml", text: text.replace(/\n$/, "") };
-      return { token: code, body };
-    }
+    if (document.errors.length > 0 || !yaml.isMap(document.contents)) return { token: code, body };
     const token = { type: "frontmatter", raw: match[0] };
     tables.set(token, mapTable(yaml, document.contents));
     return { token, body };
