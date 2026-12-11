@@ -72,8 +72,20 @@ test("raw HTML keeps an id that only looks like a reserved one", async () => {
   }
 });
 
-test("the icons take the colour of their button", async () => {
-  const style = /<style>([\s\S]*)<\/style>/.exec(await page(""))[1];
-  assert.match(style, /\.anchor svg \{ fill: currentColor; \}/);
-  assert.match(style, /\.copy svg \{ fill: currentColor; \}/);
+test("every icon a page draws is in its sprite, and every icon in its sprite is drawn", async () => {
+  const documents = [
+    "",
+    "# Heading\n",
+    "```\ncode\n```\n",
+    "# One\n\n```js\na\n```\n\n## Two\n\n> [!NOTE]\n> An alert\n\n```\nb\n```\n",
+    '<div id="tmr.icon-copy">raw</div>\n\n# !!!\n',
+  ];
+  for (const source of documents) {
+    const html = await page(source);
+    const sprite = /<body>(<svg [^>]*>(?:<symbol [\s\S]*?<\/symbol>)+<\/svg>)?<main>/.exec(html);
+    assert.ok(sprite, source);
+    const symbols = new Set([...(sprite[1] ?? "").matchAll(/<symbol id="([^"]+)"/g)].map((match) => match[1]));
+    const drawn = new Set([...html.matchAll(/<use href="#([^"]+)"/g)].map((match) => match[1]));
+    assert.deepEqual([...drawn].sort(), [...symbols].sort(), source);
+  }
 });
