@@ -3,7 +3,8 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueCalls, retryOnce, splitByLength, TimedOut, timeLimit } from "./queue";
+import { createTextSet } from "./lru";
+import { queueCalls, retryOnce, splitByLength, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
 import type { Highlight, Span } from "./render";
 
 interface Lexer {
@@ -17,18 +18,21 @@ const MAX_CODE_LENGTH = 100_000;
 // lex within the timeout than a single code of the longest length sent.
 const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
 // A fresh lexer sets up its GPU pipeline on its first lex, which on a software adapter takes about 8 seconds.
-const START_UP_MS = 30_000;
+const START_UP_MS = 15_000;
 const CALL_MS = 10_000;
-// After this many renders in a row lose highlighting to a timeout, highlighting is off until the app restarts.
-const TIMED_OUT_RENDERS = 2;
 
-// A lexer that fails or takes too long is replaced and the call tried once more. A call that still fails turns
-// highlighting off until the app restarts; one that still takes too long gives its codes, and those of the calls
-// after it in the same render, no spans.
+class StartUpTimedOut extends Error {
+  override name = "StartUpTimedOut";
+}
+
+// A lexer that fails or takes too long to lex is replaced and the call tried once more. A call that still fails,
+// or a lexer that takes too long to start, turns highlighting off until the app restarts. A call that still takes
+// too long gives its codes, and those of the calls after it in the same render, no spans, and its codes are not
+// sent again.
 export function createHighlighter(): Highlight {
   let lexer: Lexer | null = null;
   let failed = false;
-  let timedOutRenders = 0;
+  const tooSlow = createTextSet(TOO_SLOW_BUDGET);
   // A lexer that failed or stopped answering is thrown away; the next call loads a fresh one.
   const discard = (): void => {
     if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
@@ -45,13 +49,18 @@ export function createHighlighter(): Highlight {
   };
   const lexOnce = async (codes: readonly string[]): Promise<Span[][]> => {
     const { ready } = (lexer ??= openLexer());
-    const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the lexer");
+    const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the lexer").catch((error: unknown) => {
+      throw error instanceof TimedOut ? new StartUpTimedOut(error.message) : error;
+    });
     const lists: unknown = await timeLimit(() => page.executeJavaScript(lexScript(codes)), CALL_MS, discard, "lexing");
     return toSpanLists(lists, codes);
   };
   // The retry runs inside the queued call, so it never runs alongside the next call.
   const call = queueCalls<readonly string[], readonly (readonly Span[])[] | null>({
-    run: (codes) => (failed ? Promise.resolve(null) : retryOnce(() => lexOnce(codes), discard)),
+    run: (codes) =>
+      failed
+        ? Promise.resolve(null)
+        : retryOnce(() => lexOnce(codes), discard, (error) => !(error instanceof StartUpTimedOut)),
     lengthOf: totalLength,
     maxLength: MAX_CALL_LENGTH,
     fallback: [],
@@ -61,35 +70,32 @@ export function createHighlighter(): Highlight {
     try {
       return await call(codes);
     } catch (error) {
-      if (error instanceof TimedOut) {
+      if (error instanceof StartUpTimedOut) {
+        turnOff(error.message);
+      } else if (error instanceof TimedOut) {
         log(`code highlighting timed out: ${error.message}`);
         return "timed out";
+      } else {
+        turnOff(String(error));
       }
-      turnOff(String(error));
       return null;
     }
   };
   // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
   return async (codes, signal) => {
     // Each code is sent once, so a call that fails cannot replace the spans an earlier call gave a repeated code.
-    const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH);
+    const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH && !tooSlow.has(code));
     const spans = new Map<string, readonly Span[]>();
-    let highlighted = false;
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
       if (signal?.aborted || failed) break;
       const lists = await lexCall(batch);
       if (lists === "timed out") {
-        timedOutRenders += 1;
-        if (timedOutRenders >= TIMED_OUT_RENDERS) {
-          turnOff(`${TIMED_OUT_RENDERS} renders in a row timed out`);
-        }
-        return codes.map((code) => spans.get(code) ?? []);
+        for (const code of batch) tooSlow.add(code);
+        break;
       }
       if (lists === null) break;
-      highlighted = true;
       batch.forEach((code, index) => spans.set(code, lists[index] ?? []));
     }
-    if (highlighted) timedOutRenders = 0;
     return codes.map((code) => spans.get(code) ?? []);
   };
 }

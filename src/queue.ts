@@ -29,6 +29,10 @@ export class TimedOut extends Error {
   override name = "TimedOut";
 }
 
+// The most characters of input a worker keeps as too slow to be sent again after its call timed out, as in the
+// caches.
+export const TOO_SLOW_BUDGET = 2_000_000;
+
 // Splits items, in order, into runs whose lengths add up to at most maxLength. An item longer than that gets a run
 // of its own.
 export function splitByLength<Item>(

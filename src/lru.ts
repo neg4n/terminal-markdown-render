@@ -53,3 +53,17 @@ export function createLru<Key, Value>({ budget, measure }: LruOptions<Key, Value
     },
   };
 }
+
+export interface TextSet {
+  has(text: string): boolean;
+  add(text: string): void;
+}
+
+// Texts whose lengths add up to at most `budget`, the least recently used dropped first.
+export function createTextSet(budget: number): TextSet {
+  const texts = createLru<string, true>({ budget, measure: (text) => text.length });
+  return {
+    has: (text) => texts.get(text) !== undefined,
+    add: (text) => texts.set(text, true),
+  };
+}

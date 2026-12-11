@@ -154,40 +154,65 @@ test("a timed-out call's retry and the next render's call never run at the same 
   assert.equal(most, 1);
 });
 
-test("two renders in a row that time out turn highlighting off, and the third sends nothing", async (t) => {
-  const lines = slowWindow(t, { call: NEVER });
+// The window never answers for a code that starts with "hang".
+const hangs = (script) => (script.includes('"hang') ? NEVER() : undefined);
+
+test("a code whose call timed out is not sent again, and the other codes are still highlighted", async (t) => {
+  const lines = slowWindow(t, { call: 0 });
+  hidden.gate = hangs;
   const highlight = createHighlighter();
-  await timed(highlight(fourCalls));
-  await timed(highlight(fourCalls));
-  const sent = hidden.scripts.length;
-  assert.deepEqual(await timed(highlight(fourCalls)), { value: [[], [], [], []], seconds: 0 });
-  assert.equal(hidden.scripts.length, sent);
-  assert.deepEqual(lines, [
-    TIMED_OUT,
-    TIMED_OUT,
-    "terminal-markdown-render: code highlighting is off: 2 renders in a row timed out\n",
-  ]);
+  for (let save = 0; save < 3; save++) {
+    const sent = hidden.scripts.length;
+    const { value, seconds } = await timed(highlight(["hang"]));
+    assert.deepEqual(value, [[]]);
+    assert.equal(hidden.scripts.length - sent, save === 0 ? 2 : 0);
+    assert.equal(seconds, save === 0 ? 20 : 0);
+  }
+  const { value, seconds } = await timed(highlight(["hang", "a"]));
+  assert.deepEqual(value, [[], keyword]);
+  assert.equal(seconds, 0);
+  assert.deepEqual(lines, [TIMED_OUT]);
 });
 
-test("a render that highlights resets the count of renders that timed out", async (t) => {
-  const lines = slowWindow(t, { call: NEVER });
+test("calls that time out again and again leave highlighting on", async (t) => {
+  const lines = slowWindow(t, { call: 0 });
+  hidden.gate = hangs;
   const highlight = createHighlighter();
-  await timed(highlight(["a"]));
-  hidden.gate = null;
+  for (const code of ["hang1", "hang2", "hang3"]) await timed(highlight([code]));
   assert.deepEqual((await timed(highlight(["a"]))).value, [keyword]);
-  hidden.gate = NEVER;
-  await timed(highlight(["a"]));
-  hidden.gate = null;
-  assert.deepEqual((await timed(highlight(["b"]))).value, [spansOf("b")]);
-  assert.deepEqual(lines, [TIMED_OUT, TIMED_OUT]);
+  assert.deepEqual(lines, [TIMED_OUT, TIMED_OUT, TIMED_OUT]);
 });
 
-test("a lexer that does not start within 30 seconds is replaced, and the call tried once more", async (t) => {
+test("a call that times out sends none of the calls after it in the same render", async (t) => {
+  slowWindow(t, { call: 0 });
+  hidden.gate = hangs;
+  const highlight = createHighlighter();
+  const hang = `hang${"x".repeat(60_000)}`;
+  const sent = hidden.scripts.length;
+  const { value } = await timed(highlight([hang, "a".repeat(60_000)]));
+  assert.deepEqual(value, [[], []]);
+  assert.equal(hidden.scripts.length - sent, 2);
+  assert.deepEqual((await timed(highlight(["a".repeat(60_000)]))).value, [keyword]);
+});
+
+const OFF = "terminal-markdown-render: code highlighting is off: starting the lexer took over 15 seconds\n";
+
+test("a lexer that does not start within 15 seconds turns highlighting off at once", async (t) => {
+  const lines = slowWindow(t, { call: 0 });
+  hidden.startUp = NEVER;
+  const firstWindow = hidden.windows.length;
+  const highlight = createHighlighter();
+  assert.deepEqual(await timed(highlight(["a"])), { value: [[]], seconds: 15 });
+  assert.deepEqual(await timed(highlight(["b"])), { value: [[]], seconds: 0 });
+  assert.equal(hidden.windows.length - firstWindow, 1);
+  assert.deepEqual(lines, [OFF]);
+});
+
+test("a lexer that fails to start is replaced, and the call tried once more", async (t) => {
   const lines = slowWindow(t, { call: 0 });
   let starts = 0;
-  hidden.startUp = () => (starts++ === 0 ? NEVER() : Promise.resolve());
-  const { value, seconds } = await timed(createHighlighter()(["a"]));
-  assert.deepEqual(value, [keyword]);
-  assert.equal(seconds, 30);
+  hidden.startUp = () => (starts++ === 0 ? Promise.reject(new Error("no WebGPU adapter")) : Promise.resolve());
+  assert.deepEqual((await timed(createHighlighter()(["a"]))).value, [keyword]);
+  assert.equal(starts, 2);
   assert.deepEqual(lines, []);
 });

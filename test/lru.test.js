@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { createLru } = require("../dist/lru.js");
+const { createLru, createTextSet } = require("../dist/lru.js");
 
 // A cache whose entries measure as long as their values.
 function lengthLru(budget) {
@@ -60,4 +60,13 @@ test("the measure sees the key too", () => {
   lru.set("d", "e");
   assert.equal(lru.get("abc"), undefined);
   assert.equal(lru.get("d"), "e");
+});
+
+test("a text set keeps the texts most recently used within its budget of characters", () => {
+  const set = createTextSet(10);
+  set.add("aaaa");
+  set.add("bbbb");
+  assert.ok(set.has("aaaa"));
+  set.add("cccc");
+  assert.deepEqual([set.has("aaaa"), set.has("bbbb"), set.has("cccc")], [true, false, true]);
 });
