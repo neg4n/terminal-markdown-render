@@ -9,7 +9,7 @@ test("a line marker precedes each top-level block with its source line", async (
   assert.match(body, /^<!--line:1--><h1/);
   assert.match(body, /<!--line:3--><p>First paragraph/);
   assert.match(body, /<!--line:6--><ul>/);
-  assert.match(body, /<!--line:9--><pre>/);
+  assert.match(body, /<!--line:9--><div class="code-block"><pre>/);
   assert.match(body, /<!--line:12-->$/);
 });
 

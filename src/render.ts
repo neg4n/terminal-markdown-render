@@ -2,12 +2,13 @@ import { Marked, Renderer } from "marked";
 import type { Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
+import { copyHref } from "./copy";
 import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { LINK_ICON } from "./octicons";
+import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -111,6 +112,7 @@ interface Markdown {
 function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
+  const codeBlocksByParser = new WeakMap<object, number>();
   // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
   let slugging = false;
   const plain = (): boolean => slugging;
@@ -157,9 +159,22 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${LINK_ICON}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
+      code(token) {
+        const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
+        codeBlocksByParser.set(this.parser, block);
+        const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
+        return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
+      },
     },
   });
   return { markdown, frontmatter: front, footnotes: notes };
+}
+
+// The page cannot run scripts, so the button is a link the app intercepts. It holds both icons; the stylesheet shows
+// the check while the app has the link marked as copied.
+function copyButton(block: number): string {
+  const icons = `<span class="copy-icon">${COPY_ICON}</span><span class="copied-icon">${CHECK_ICON}</span>`;
+  return `<a class="copy" href="${copyHref(block)}" role="button" aria-label="Copy">${icons}</a>`;
 }
 
 // Puts <!--line:N--> before each top-level block, N being its 1-based source line, and one after the last block
@@ -307,6 +322,12 @@ function stylesheet(colors: PageColors): string {
   code { background: ${field}; padding: 0.1em 0.35em; border-radius: 4px; }
   pre { background: ${field}; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
+  .code-block { position: relative; margin: 0 0 1em; } .code-block > pre { margin: 0; }
+  .copy[href] { position: absolute; top: 6px; right: 6px; display: flex; padding: 6px; border: 1px solid ${hairline}; border-radius: 6px; background: ${field}; color: ${muted}; opacity: 0; }
+  .copy[href]:hover { color: ${fg}; text-decoration: none; }
+  .copy svg { fill: currentColor; } .copy .copied-icon, .copy.copied .copy-icon { display: none; }
+  .copy.copied .copied-icon { display: flex; } .copy.copied[href] { color: ${green}; }
+  .code-block:hover > .copy, .copy:focus-visible, .copy.copied { opacity: 1; }
   blockquote { color: ${muted}; border-left: 3px solid ${hairline}; margin-left: 0; padding-left: 14px; }
   hr { border: 0; border-top: 1px solid ${hairline}; margin: 2em 0; }
   table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }

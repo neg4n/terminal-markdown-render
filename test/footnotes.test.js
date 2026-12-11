@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { fakeHighlighter, renderBody, withoutAnchors } = require("./renderer");
+const { fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
 
 const notes = [
   "Text with a note[^1] and another[^named] and repeat[^1].",
@@ -55,7 +55,7 @@ test("blocks after a definition keep their line markers", async () => {
   assert.match(body, /<!--line:8--><p>After the notes.<\/p>/);
   const source = "Ref[^a].\n\n[^a]: lazy\ncontinued\n\n    ```js\n    code\n    ```\n# After\n\npara\n";
   const { highlight, calls } = fakeHighlighter();
-  const nested = withoutAnchors(await renderBody(source, highlight));
+  const nested = withoutButtons(await renderBody(source, highlight));
   assert.match(nested, /<!--line:9--><h1 id="after">After<\/h1>\n<!--line:11--><p>para<\/p>/);
   assert.deepEqual(calls, ["code"]);
   assert.match(nested, /<p>lazy\ncontinued<\/p>\n<pre><code class="language-js"><span class="t-keyword">code<\/span>/);

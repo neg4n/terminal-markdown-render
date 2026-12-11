@@ -2,10 +2,10 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors, fakeHighlighter, renderBody, withoutAnchors } = require("./renderer");
+const { colors, fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
 
 test("a heading gets its slug as id", async () => {
-  const body = withoutAnchors(await renderBody("## Getting Started, Fast!\n"));
+  const body = withoutButtons(await renderBody("## Getting Started, Fast!\n"));
   assert.match(body, /<h2 id="getting-started-fast">Getting Started, Fast!<\/h2>/);
 });
 

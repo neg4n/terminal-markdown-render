@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { fakeHighlighter, renderBody } = require("./renderer");
+const { fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
 
 test("a fenced block with a language is painted with the highlighter's spans", async () => {
   const { highlight, calls } = fakeHighlighter();
@@ -45,7 +45,7 @@ test("code blocks are highlighted one at a time in document order, nested ones i
   const body = await renderBody(nestedBlocks, highlight);
   assert.deepEqual(calls, ["one", "two", "three", "four", "five", "six"].map((code) => ({ code, running: 1 })));
   assert.equal(body.match(/<span class="t-keyword">/g).length, 6);
-  assert.match(body, /<div class="markdown-alert-content"><pre><code class="language-js"><span class="t-keyword">four<\/span>/);
+  assert.match(withoutButtons(body), /<div class="markdown-alert-content"><pre><code class="language-js"><span class="t-keyword">four<\/span>/);
 });
 
 test("a block whose highlighting fails renders as plain code and the page still renders", async () => {

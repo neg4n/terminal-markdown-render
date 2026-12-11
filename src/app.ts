@@ -4,9 +4,10 @@ import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
-import { nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/electron";
+import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
+import { copyHref, parseCopyLink } from "./copy";
 import { createHighlighter } from "./highlight";
 import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
 import type { Notice } from "./notice";
@@ -20,6 +21,7 @@ import { startSync } from "./sync";
 const SCHEME = "md";
 const POLL_MS = 100;
 const CLICK_MS = 1000;
+const COPIED_MS = 2000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
@@ -134,6 +136,8 @@ const sync = startSync({
 
 protocol.handle(SCHEME, (request) => {
   const { pathname } = new URL(request.url);
+  // A copy button's link reaches here only if something loads it as a resource, and it names no file.
+  if (parseCopyLink(request.url)) return notice(pathname, NOT_FOUND);
   const target = localFile(pathname);
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
@@ -160,15 +164,44 @@ page.onChange((state) => follow(state.url));
 // a page that navigates on its own, such as a meta refresh, opens nothing.
 function keepInPane(url: string): boolean {
   if (!URL.canParse(url)) return false;
+  const copy = parseCopyLink(url);
+  if (copy) {
+    if (copy.kind === "block" && clickedJustNow()) void copyBlock(copy.block);
+    return false;
+  }
   const target = new URL(url);
   const local = target.protocol === `${SCHEME}:`;
   // An undecodable path names no file: a Markdown link to it shows the not found page, any other reveals nothing.
   const file = local ? localFile(target.pathname) : null;
   if (local && isMarkdown(file ?? target.pathname)) return true;
-  if (Date.now() - lastInput > CLICK_MS) return false;
+  if (!clickedJustNow()) return false;
   if (file) shell.showItemInFolder(file);
   else if (!local && EXTERNAL_SCHEMES.has(target.protocol)) void shell.openExternal(target.href);
   return false;
+}
+
+// Whether a navigation follows the user's click or key press rather than the page navigating on its own.
+function clickedJustNow(): boolean {
+  return Date.now() - lastInput <= CLICK_MS;
+}
+
+// Copies the text of a code block, without its final newline, and marks its button as copied for a moment.
+async function copyBlock(block: number): Promise<void> {
+  const text: unknown = await page?.webContents.executeJavaScript(copyScript(copyHref(block))).catch(() => null);
+  if (typeof text === "string") clipboard.writeText(text);
+}
+
+// Finds the button by its href and reads the pre before it. A second copy within COPIED_MS restarts the timer.
+function copyScript(href: string): string {
+  return `(() => {
+  const button = document.querySelector(${JSON.stringify(`a.copy[href="${href}"]`)});
+  const pre = button?.previousElementSibling;
+  if (!pre || pre.localName !== "pre") return null;
+  button.classList.add("copied");
+  clearTimeout(button.copiedTimer);
+  button.copiedTimer = setTimeout(() => button.classList.remove("copied"), ${COPIED_MS});
+  return pre.textContent.replace(/\\n$/, "");
+})()`;
 }
 
 // Syncs at most every SYNC_EVERY_MS while input keeps coming, and again SYNC_SETTLE_MS after it stops, until

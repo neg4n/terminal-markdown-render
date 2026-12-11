@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { renderBody, withoutAnchors } = require("./renderer");
+const { renderBody, withoutButtons } = require("./renderer");
 
 test("elements and attributes GitHub keeps stay as written", async () => {
   const source = [
@@ -66,7 +66,7 @@ test("javascript, vbscript and data URLs are removed from links and sources, als
 });
 
 test("an opening tag and its closing tag in separate blocks keep the Markdown between them", async () => {
-  const body = withoutAnchors(await renderBody('<div align="center">\n\n# Title\n\n</div>\n'));
+  const body = withoutButtons(await renderBody('<div align="center">\n\n# Title\n\n</div>\n'));
   assert.equal(body, '<!--line:1--><div align="center"><!--line:3--><h1 id="title">Title</h1>\n<!--line:5--></div>\n<!--line:6-->');
 });
 
@@ -79,7 +79,7 @@ test("attribute values with brackets and quotes, and upper-case names, are writt
 });
 
 test("a tag or attribute left open at the end of a block shows as text and the page after it renders", async () => {
-  const tag = withoutAnchors(await renderBody('<div>\n<img src="x.png"\n\n# After\n'));
+  const tag = withoutButtons(await renderBody('<div>\n<img src="x.png"\n\n# After\n'));
   assert.match(tag, /<div>\n&lt;img src="x.png"<!--line:4--><h1 id="after">After<\/h1>/);
   const attribute = await renderBody('<div>\n<span title="open\n\nnext paragraph\n');
   assert.match(attribute, /<div>\n&lt;span title="open<!--line:4--><p>next paragraph<\/p>/);

@@ -34,9 +34,11 @@ async function renderBody(source, highlight = fakeHighlighter().highlight) {
   return body[1];
 }
 
-// The rendered page without the permalink icons of its headings, for tests about something else.
-function withoutAnchors(html) {
-  return html.replace(/<a class="anchor" [^>]*>[\s\S]*?<\/a>/g, "");
+// The rendered page without heading permalinks and code block copy buttons, for tests about something else.
+function withoutButtons(html) {
+  return html
+    .replace(/<a class="anchor" [^>]*>[\s\S]*?<\/a>/g, "")
+    .replace(/<div class="code-block">(<pre>[\s\S]*?<\/pre>)<a class="copy" [^>]*>[\s\S]*?<\/a><\/div>/g, "$1");
 }
 
-module.exports = { colors, fakeHighlighter, renderBody, withoutAnchors };
+module.exports = { colors, fakeHighlighter, renderBody, withoutButtons };
