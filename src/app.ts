@@ -93,8 +93,16 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 const mainFile = path.resolve(file);
 
 const render = createRenderer({ highlight: createHighlighter(), diagram: createDiagrams() });
-// The render in progress for each file, so a newer request for the file can stop it.
-const rendering = new Map<string, AbortController>();
+interface Rendering {
+  source: string;
+  colorsKey: string;
+  controller: AbortController;
+  page: Promise<string>;
+}
+
+// The render in progress for each file, so a request for the same content can share it and a request for other
+// content can stop it.
+const rendering = new Map<string, Rendering>();
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
@@ -325,21 +333,9 @@ async function reload(): Promise<void> {
   page?.reload();
 }
 
-// Never rejects: a file that cannot be shown gets a page that says why. A new request for a file stops the render
-// of the request before it, whose page a reload has already replaced.
+// Never rejects: a file that cannot be shown gets a page that says why.
 async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
-  const controller = new AbortController();
-  rendering.get(target)?.abort();
-  rendering.set(target, controller);
-  try {
-    return await serveMarkdown(target, controller.signal);
-  } finally {
-    if (rendering.get(target) === controller) rendering.delete(target);
-  }
-}
-
-async function serveMarkdown(target: string, signal: AbortSignal): Promise<Response> {
   const problem = await servingProblem(target, MAX_MARKDOWN_BYTES);
   if (problem) return notice(target, problem);
   let source: string;
@@ -348,13 +344,37 @@ async function serveMarkdown(target: string, signal: AbortSignal): Promise<Respo
   } catch (error) {
     return notice(target, readFailure(error));
   }
+  const job = renderingOf(target, source, pageColors(root.info.colors));
   try {
-    return htmlResponse(await render(source, path.basename(target), pageColors(root.info.colors), signal), 200);
+    return htmlResponse(await job.page, 200);
   } catch (error) {
-    // Nobody reads the answer to a stopped render.
-    if (signal.aborted) return new Response(null, { status: 503 });
+    // Only a render for other content stops this one, and the page that asked for it is already gone.
+    if (job.controller.signal.aborted) return new Response(null, { status: 503 });
     return notice(target, renderFailure(error));
   }
+}
+
+// The render in flight for the file when it renders the same source in the same colours, such as for an image
+// request for the document the page shows. Otherwise a new render, which stops the one in flight: that one's
+// page a reload has already replaced.
+function renderingOf(target: string, source: string, colors: PageColors): Rendering {
+  const colorsKey = JSON.stringify(colors);
+  const current = rendering.get(target);
+  if (current && current.source === source && current.colorsKey === colorsKey) return current;
+  current?.controller.abort();
+  const controller = new AbortController();
+  const job: Rendering = {
+    source,
+    colorsKey,
+    controller,
+    page: render(source, path.basename(target), colors, controller.signal),
+  };
+  rendering.set(target, job);
+  const forget = (): void => {
+    if (rendering.get(target) === job) rendering.delete(target);
+  };
+  job.page.then(forget, forget);
+  return job;
 }
 
 async function serveFile(target: string): Promise<Response> {
