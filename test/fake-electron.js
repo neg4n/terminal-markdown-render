@@ -78,6 +78,7 @@ const pane = {
   reloads: 0,
   scripts: [],
   answer: () => null,
+  throws: false,
   listeners: new Map(),
   load(url) {
     pane.url = url;
@@ -100,9 +101,15 @@ const fakes = {
               pane.listeners.set(event, [...(pane.listeners.get(event) ?? []), listener]);
             },
             getURL: () => pane.url,
-            executeJavaScript: async (script) => {
+            // Throws at once, as Electron does for a destroyed page, while `pane.throws` is set.
+            executeJavaScript: (script) => {
               pane.scripts.push(script);
-              return pane.answer(script);
+              if (pane.throws) throw new Error("object has been destroyed");
+              try {
+                return Promise.resolve(pane.answer(script));
+              } catch (error) {
+                return Promise.reject(error);
+              }
             },
           },
           onChange() {},

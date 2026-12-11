@@ -30,6 +30,9 @@ const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
+// How long a patch and a read of the top line may take before the app reloads the page without their answer.
+const PATCH_MS = 2000;
+const TOP_LINE_MS = 500;
 
 const CSP = [
   "default-src 'none'",
@@ -200,7 +203,7 @@ function clickedJustNow(): boolean {
 
 // Copies the text of a code block, without its final newline, and marks its button as copied for a moment.
 async function copyBlock(block: number): Promise<void> {
-  const text: unknown = await page?.webContents.executeJavaScript(copyScript(copyHref(block))).catch(() => null);
+  const text = await callPage(copyScript(copyHref(block)));
   if (typeof text === "string") clipboard.writeText(text);
 }
 
@@ -273,10 +276,29 @@ async function applyPending(): Promise<void> {
   applying = false;
 }
 
-async function evaluate(expression: string): Promise<number | null> {
-  if (!page) return null;
-  const value: unknown = await page.webContents.executeJavaScript(expression).catch(() => null);
+async function evaluate(expression: string, ms?: number): Promise<number | null> {
+  const value = await callPage(expression, ms);
   return typeof value === "number" ? value : null;
+}
+
+const NO_ANSWER: unique symbol = Symbol("no answer");
+
+// What the page gives for script, or NO_ANSWER when there is no page, the call throws or rejects, as it does for a
+// page that is gone, or no answer comes within ms. An answer that comes later is dropped. Never rejects.
+function callPage(script: string, ms?: number): Promise<unknown> {
+  return new Promise((resolve) => {
+    const timer = ms === undefined ? undefined : setTimeout(() => resolve(NO_ANSWER), ms);
+    const answer = (value: unknown): void => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    try {
+      if (!page) answer(NO_ANSWER);
+      else page.webContents.executeJavaScript(script).then(answer, () => answer(NO_ANSWER));
+    } catch {
+      answer(NO_ANSWER);
+    }
+  });
 }
 
 function follow(url: string): void {
@@ -422,13 +444,18 @@ function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }
   return [dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs].join(":");
 }
 
+// Never rejects.
 async function reload(): Promise<void> {
   screen = null;
-  restoreLine = clientLine === null ? await evaluate(TOP_LINE) : null;
-  page?.reload();
+  restoreLine = clientLine === null ? await evaluate(TOP_LINE, TOP_LINE_MS) : null;
+  try {
+    page?.reload();
+  } catch {
+    // A page that is gone has nothing to reload.
+  }
 }
 
-// One update at a time; changes that arrive meanwhile collapse into one more.
+// One update at a time; changes that arrive meanwhile collapse into one more. An update that throws reloads.
 function requestUpdate(): void {
   if (updating) {
     updateAgain = true;
@@ -436,11 +463,14 @@ function requestUpdate(): void {
   }
   updating = true;
   void (async () => {
-    do {
-      updateAgain = false;
-      await update();
-    } while (updateAgain);
-    updating = false;
+    try {
+      do {
+        updateAgain = false;
+        await update().catch(() => reload());
+      } while (updateAgain);
+    } finally {
+      updating = false;
+    }
   })();
 }
 
@@ -461,7 +491,7 @@ async function update(): Promise<void> {
   if (plan.kind === "reload") return reload();
   const generation = ++generations;
   const script = applyPatch(plan.patch, shown.generation, generation);
-  const applied: unknown = await page.webContents.executeJavaScript(script).catch(() => false);
+  const applied = await callPage(script, PATCH_MS);
   if (screen !== shown) {
     updateAgain = true;
     return;
@@ -476,7 +506,7 @@ function takeServed(url: string): void {
   const entry = target === null ? undefined : served.get(target);
   served.clear();
   screen = target !== null && entry ? { file: target, ...entry } : null;
-  if (screen) void page?.webContents.executeJavaScript(setGeneration(screen.generation)).catch(() => {});
+  if (screen) void callPage(setGeneration(screen.generation));
 }
 
 // Never rejects: a file that cannot be shown gets a page that says why.
