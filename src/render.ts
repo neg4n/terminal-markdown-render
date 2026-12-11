@@ -1,5 +1,5 @@
 import { Marked, Renderer, TextRenderer } from "marked";
-import type { Parser, Token, Tokens } from "marked";
+import type { MarkedExtension, Parser, Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { copyHref } from "./copy";
@@ -270,13 +270,13 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
     math.extension,
     textRuns(emoji.starts + math.starts),
     notes.extension,
+    lineMarkers,
   ];
   const markdown = new Marked(...extensions, {
     gfm: true,
     renderer: {
       html(token) {
-        // The line markers are the renderer's own. Raw HTML from the source keeps only what GitHub keeps.
-        if (LINE_MARKERS.has(token)) return token.text;
+        // Raw HTML from the source keeps only what GitHub keeps.
         return filterHtml(filterTags(token.text));
       },
       text(token) {
@@ -344,7 +344,7 @@ function markLines<T extends Token[]>(tokens: T): T {
   for (const token of tokens) {
     if (token.type !== "space") marked.push(lineMarker(line));
     marked.push(token);
-    line += token.raw.split("\n").length - 1;
+    line += newlines(token.raw);
   }
   const last = tokens.at(-1);
   marked.push(lineMarker(last && !last.raw.endsWith("\n") ? line + 1 : line));
@@ -355,14 +355,27 @@ function markLines<T extends Token[]>(tokens: T): T {
   return tokens;
 }
 
-// The marker tokens, told apart from raw HTML in the source by identity, so a `<!--line:N-->` written in the source
-// is dropped like any other comment.
-const LINE_MARKERS = new WeakSet<Tokens.HTML | Tokens.Tag>();
+function newlines(text: string): number {
+  let count = 0;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) count += 1;
+  return count;
+}
 
-function lineMarker(line: number): Tokens.HTML {
-  const marker: Tokens.HTML = { type: "html", raw: "", text: `<!--line:${line}-->`, block: true, pre: false };
-  LINE_MARKERS.add(marker);
-  return marker;
+// The marker tokens have a type of their own that no tokenizer gives, so a document cannot write one: a
+// `<!--line:N-->` written in the source is raw HTML and dropped like any other comment.
+const LINE_MARKER = "lineMarker";
+
+const lineMarkers: MarkedExtension = {
+  extensions: [
+    {
+      name: LINE_MARKER,
+      renderer: ({ line }) => (typeof line === "number" ? `<!--line:${line}-->` : ""),
+    },
+  ],
+};
+
+function lineMarker(line: number): Tokens.Generic {
+  return { type: LINE_MARKER, raw: "", line };
 }
 
 // GFM's tagfilter: the opening `<` of these tags becomes `&lt;`, so a stray `<textarea>` or `<style>` in the source
