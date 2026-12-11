@@ -246,8 +246,10 @@ function realpath(target: string): string {
   }
 }
 
-function onFileChange(current: fs.Stats, previous: fs.Stats): void {
-  if (current.mtimeMs !== previous.mtimeMs) void reload();
+// fs.watchFile calls this only when the stat changed, and libuv leaves atime out of the comparison, so reading
+// the file does not get here. The mtime alone can stay the same: a file moved away and back, a chmod.
+function onFileChange(): void {
+  void reload();
 }
 
 async function reload(): Promise<void> {
