@@ -38,15 +38,17 @@ export function filterHtml(source: string, elements: RawElements): string {
   return loadedHtml().filter(source, elements);
 }
 
-// CommonMark's character references: a name, or a decimal or hexadecimal number, between `&` and `;`.
-const CHARACTER_REFERENCE = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{0,31});/g;
+// CommonMark's backslash escapes, a backslash before ASCII punctuation, and its character references, a name or a
+// decimal or hexadecimal number between `&` and `;`. One pass, so an escaped `&` starts no reference.
+const ESCAPE_OR_REFERENCE = /\\([!-/:-@[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{0,31});/g;
 
-// The text with its character references decoded, as CommonMark decodes a code fence's info string. The filter is
-// loaded when the text has a `&`.
-export function decodeCharacterReferences(text: string): string {
-  if (!text.includes("&")) return text;
-  const { decode } = loadedHtml();
-  return text.replace(CHARACTER_REFERENCE, (reference) => decode(reference));
+// The text with its backslash escapes and character references decoded, as CommonMark decodes a code fence's info
+// string. The filter is loaded when the text has a `&`.
+export function decodeInfoString(text: string): string {
+  const decode = text.includes("&") ? loadedHtml().decode : undefined;
+  return text.replace(ESCAPE_OR_REFERENCE, (match: string, escaped: string | undefined) =>
+    escaped ?? decode?.(match) ?? match,
+  );
 }
 
 function loadedHtml(): Html {

@@ -15,7 +15,7 @@ import { iconSprite, iconUse, type Icon } from "./icons";
 import { nestingLimit } from "./nesting";
 import { outline, type OutlineHeading } from "./outline";
 import { RawElements } from "./raw-elements";
-import { decodeCharacterReferences, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
+import { decodeInfoString, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { settle } from "./settle";
 import { textRuns } from "./text-runs";
@@ -128,7 +128,7 @@ async function toHtml(
     else if (isCode(token)) codes.push(token);
   });
   // The HTML filter decodes the character references in info strings.
-  if (codes.some(({ lang }) => lang?.includes("&"))) await loadHtmlFilter();
+  if (codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
   const blocks: Tokens.Code[] = [];
   const diagrams: Tokens.Code[] = [];
   for (const code of codes) {
@@ -198,10 +198,20 @@ async function drawImage(
   return image;
 }
 
-// The first word of a code block's info string, after its character references are decoded as CommonMark decodes
-// them, so `a&#32;b` is `a`.
+const FENCE_INFO = /^ {0,3}(?:`{3,}|~{3,})(.*)/;
+
+// A fence's info string as written. marked's `lang` has its backslash escapes removed already, which turns the
+// literal `&` of `\&` into one that starts a character reference. A block with no fence, such as front matter, has
+// its `lang`.
+function infoString(token: Tokens.Code): string {
+  const fence = FENCE_INFO.exec(token.raw);
+  return fence ? (fence[1] ?? "").trim() : (token.lang ?? "");
+}
+
+// The first word of a code block's info string, after its backslash escapes and character references are decoded
+// as CommonMark decodes them, so `a&#32;b` is `a`.
 function infoWord(token: Tokens.Code): string | undefined {
-  return decodeCharacterReferences(token.lang ?? "").match(/^\S+/)?.[0];
+  return decodeInfoString(infoString(token)).match(/^\S+/)?.[0];
 }
 
 function languageOf(token: Tokens.Code): string | undefined {

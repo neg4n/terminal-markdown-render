@@ -124,6 +124,8 @@ test("a code block's class is the first word of its info string, with character 
     "a&quot;b c": 'language-a"b',
     "a&lt;b&#x3e; c": "language-a<b>",
     "a&amp;#32;copied": "language-a&#32;copied",
+    "\\&#109;ath": "language-&#109;ath",
+    "a\\_b\\\\": "language-a_b\\",
   };
   for (const [info, expected] of Object.entries(cases)) {
     assert.deepEqual(await codeClasses("```" + info + "\nx\n```\n"), [expected], info);
@@ -149,4 +151,10 @@ test("mermaid, math and diff blocks are found by the decoded first word", async 
   await render("```MERMAID&#32;x\ngraph TD\n```\n", "t", colors);
   assert.deepEqual(drawn, ["graph TD"]);
   assert.deepEqual(calls, []);
+});
+
+test("an escaped ampersand in an info string starts no character reference", async () => {
+  const body = await renderBody("```\\&#109;ath\nx\n```\n", fakeHighlighter().highlight);
+  assert.match(body, /^<!--line:1--><div class="code-block"><pre><code class="language-&#38;#109;ath">/);
+  assert.doesNotMatch(body, /katex/);
 });
