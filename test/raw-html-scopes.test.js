@@ -1,11 +1,40 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { parse } = require("parse5");
+const { parse, serialize } = require("parse5");
 
+const { ALLOWED_ELEMENTS } = require("../dist/html-allowlist.js");
+const { NestingTooDeep } = require("../dist/nesting.js");
 const { createRenderer } = require("../dist/render.js");
+const settling = require("../dist/settle.js");
 const { colors, fakeHighlighter, renderBody } = require("./renderer");
 
 const render = createRenderer({ highlight: fakeHighlighter().highlight });
+
+// Renders with the settling step watched: `settled` says whether the page went through it.
+async function renderWatched(source) {
+  const settle = settling.settle;
+  let settled = false;
+  settling.settle = (html) => {
+    settled = true;
+    return settle(html);
+  };
+  try {
+    return { page: await render(source, "t", colors), settled };
+  } finally {
+    settling.settle = settle;
+  }
+}
+
+// The page with its raw HTML written out as the filter let it through, as it was before raw HTML was settled.
+async function renderAsWritten(source) {
+  const settle = settling.settle;
+  settling.settle = async (html) => html;
+  try {
+    return await render(source, "t", colors);
+  } finally {
+    settling.settle = settle;
+  }
+}
 
 function elementChildren(node) {
   return (node.childNodes ?? []).filter((child) => child.tagName !== undefined);
@@ -15,43 +44,31 @@ function attribute(node, name) {
   return node.attrs?.find((attr) => attr.name === name)?.value;
 }
 
-function find(node, test) {
-  if (test(node)) return node;
-  for (const child of node.childNodes ?? []) {
-    const found = find(child, test);
-    if (found) return found;
-  }
-  for (const child of node.content?.childNodes ?? []) {
-    const found = find(child, test);
-    if (found) return found;
-  }
-  return undefined;
+function walk(node, visit) {
+  visit(node);
+  for (const child of node.childNodes ?? []) walk(child, visit);
+  for (const child of node.content?.childNodes ?? []) walk(child, visit);
 }
 
-function lineMarkers(node, found = []) {
-  for (const child of node.childNodes ?? []) {
-    const line = child.nodeName === "#comment" ? /^line:(\d+)$/.exec(child.data) : null;
-    if (line) found.push({ line: Number(line[1]), node: child });
-    lineMarkers(child, found);
-  }
-  return found;
+function bodyOf(page) {
+  const document = parse(page, { sourceCodeLocationInfo: true });
+  const html = elementChildren(document).find((node) => node.tagName === "html");
+  return elementChildren(html).find((node) => node.tagName === "body");
 }
 
-// Checks the page as a browser builds it: <body> holds the icon sprite, <main>, and the outline's button and menu,
-// and nothing else; every line marker is a direct child of <main>, in increasing order. The exception: a raw
-// element opened in a top-level HTML block and not closed there stays open over the blocks after it, up to its end
-// tag or the end of the document, and the markers between are inside it. `exempt` says whether a marker is one of
-// those.
-function assertPageShape(page, exempt, context) {
-  const html = elementChildren(parse(page)).find((node) => node.tagName === "html");
-  const body = elementChildren(html).find((node) => node.tagName === "body");
+// Checks the page as a browser builds it: <body> holds the icon sprite, then <main>, closed by its own end tag, then
+// the outline's button and menu, and nothing else; the footnotes section and the closing line marker are children
+// of <main>.
+function assertPageShape(page, context) {
+  const body = bodyOf(page);
   const children = elementChildren(body);
   const main = children.find((node) => node.tagName === "main");
   assert.ok(main, `${context}: <main> is not a child of <body>`);
+  assert.ok(main.sourceCodeLocation?.endTag, `${context}: <main> is not closed by its own end tag`);
   for (const child of children) {
     const own =
       child === main ||
-      (child.tagName === "svg" && attribute(child, "aria-hidden") === "true") ||
+      (child.tagName === "svg" && attribute(child, "aria-hidden") === "true" && children.indexOf(child) === 0) ||
       (child.tagName === "button" && attribute(child, "class") === "outline-toggle") ||
       (child.tagName === "nav" && attribute(child, "id") === "tmr.outline");
     assert.ok(own, `${context}: <${child.tagName}> from the document is a child of <body>`);
@@ -60,46 +77,64 @@ function assertPageShape(page, exempt, context) {
     assert.match(text.value, /^\s*$/, `${context}: text from the document is a child of <body>`);
   }
   if (page.includes('id="tmr.outline"')) {
-    const nav = find(html, (node) => node.tagName === "nav" && attribute(node, "id") === "tmr.outline");
-    const button = find(html, (node) => node.tagName === "button" && attribute(node, "class") === "outline-toggle");
-    assert.equal(nav?.parentNode, body, `${context}: the outline is not a child of <body>`);
-    assert.equal(button?.parentNode, body, `${context}: the outline button is not a child of <body>`);
+    assert.ok(children.some((node) => node.tagName === "nav"), `${context}: the outline is not a child of <body>`);
+    assert.ok(children.some((node) => node.tagName === "button"), `${context}: the outline button is not a child of <body>`);
   }
-  let previous = 0;
-  for (const marker of lineMarkers(main)) {
-    if (marker.node.parentNode !== main) {
-      assert.ok(exempt(marker), `${context}: the marker of line ${marker.line} is not a child of <main>`);
-      continue;
+  const markers = [];
+  let footnotes = 0;
+  walk(main, (node) => {
+    if (node.nodeName === "#comment" && /^line:\d+$/.test(node.data)) markers.push(node);
+    if (node.tagName === "section" && attribute(node, "class") === "footnotes") {
+      footnotes += 1;
+      assert.ok(node.parentNode === main, `${context}: the footnotes section is not a child of <main>`);
     }
-    assert.ok(marker.line > previous, `${context}: the marker of line ${marker.line} comes after line ${previous}`);
-    previous = marker.line;
-  }
-  return lineMarkers(main)
-    .filter((marker) => marker.node.parentNode === main)
-    .map((marker) => marker.line);
+  });
+  if (page.includes("data-footnotes")) assert.equal(footnotes, 1, `${context}: the footnotes section is missing`);
+  assert.ok(markers.at(-1)?.parentNode === main, `${context}: the closing line marker is not a child of <main>`);
 }
 
-const none = () => false;
+// The <body> a browser builds from a page.
+function tree(page) {
+  return serialize(bodyOf(page));
+}
 
-test("an unclosed table in a heading ends with the heading, and the outline stays outside it", async () => {
-  const page = await render("# w\n# <table>t\n", "t", colors);
-  assert.deepEqual(assertPageShape(page, none, "table"), [1, 2, 3]);
+test("raw HTML that a later block closes is settled as the browser reads it as written", async () => {
+  const cases = [
+    "<details><summary>More</summary>\n\nHidden text.</details>\n\nAFTER\n",
+    '<div align="center">\n\n**Centered**</div>\n\nAFTER\n',
+    "<blockquote>\n\nquoted</blockquote>\n\nAFTER\n",
+    '<a href="https://example.com">\n\n![logo](logo.png)\n</a>\n\nAFTER\n',
+    "<table>\n<tr><td>\n\nleft **md**</td><td>\n\nAFTER right</td></tr>\n</table>\n",
+    "<b>bold\n\nstill bold</b> AFTER\n",
+  ];
+  for (const source of cases) {
+    const { page, settled } = await renderWatched(source);
+    assert.ok(settled, source);
+    assert.equal(tree(page), tree(await renderAsWritten(source)), source);
+    assertPageShape(page, source);
+  }
 });
 
-test("an unclosed <b> in a heading does not wrap the rest of the page", async () => {
-  const page = await render("# a<b>\n# w\n", "t", colors);
-  assert.deepEqual(assertPageShape(page, none, "b"), [1, 2, 3]);
-});
-
-test("a lone <span> line is closed before the closing line marker", async () => {
-  const page = await render("<span>\n", "t", colors);
-  assert.deepEqual(assertPageShape(page, none, "span"), [1, 2]);
-});
-
-test("the markers after an unclosed top-level table are inside it, and the closing marker is not", async () => {
-  const page = await render("<table>\n\n<div>\n", "t", colors);
-  // Line 3 is between the open <table> of line 1 and the end of the document.
-  assert.deepEqual(assertPageShape(page, ({ line }) => line === 3, "table and div"), [1, 4]);
+test("raw HTML left open cannot reach the page's own controls or the end of <main>", async () => {
+  const cases = [
+    "# w\n# <table>t\n",
+    "# a<b>\n# w\n",
+    "<span>\n",
+    "<table>\n\n<div>\n",
+    "<p>foo\n",
+    '# T\n\ntext\n\n<p align="center">closing words\n',
+    "a <div></div> ~~b <p>~~\n\nnext\n\n## Later\n\n[^1]: n\n\nx[^1]\n",
+    "a <div></div><span>*<p>*</span> b\n\nnext\n\n## Later\n",
+    "a <div></div><video>[<p>](javascript:x)\n\nnext\n\n## Later\n",
+    "<table>\n\n| a |\n|---|\n| b |\n\n<li>x\n\nnext\n\n[^1]: n\n\ny[^1]\n",
+    "<table>\n\na <table>\n\n<dd>x\n\nnext\n",
+    "x[^1]\n\n## Next\n\n[^1]: <b>open <table>\n",
+  ];
+  for (const source of cases) {
+    const { page, settled } = await renderWatched(source);
+    assert.ok(settled, source);
+    assertPageShape(page, source);
+  }
 });
 
 test("well-formed raw HTML is written as before", async () => {
@@ -108,6 +143,17 @@ test("well-formed raw HTML is written as before", async () => {
       "<details><summary>x</summary>\n\nSome *text*.\n\n- a\n- b\n\n</details>\n",
       "<!--line:1--><details><summary>x</summary><!--line:3--><p>Some <em>text</em>.</p>\n<!--line:5--><ul>\n" +
         "<li>a</li>\n<li>b</li>\n</ul>\n<!--line:8--></details>\n<!--line:9-->",
+    ],
+    [
+      "<details>\n<summary>Setup</summary>\n\nRun it.\n\n</details>\n\nAfter\n",
+      "<!--line:1--><details>\n<summary>Setup</summary><!--line:4--><p>Run it.</p>\n<!--line:6--></details>" +
+        "<!--line:8--><p>After</p>\n<!--line:9-->",
+    ],
+    [
+      '<div align="center">\n\n# Title\n\n</div>\n\ntext\n',
+      '<!--line:1--><div align="center"><!--line:3--><h1 id="title">Title<a class="anchor" href="#title" ' +
+        'aria-label="Permalink: Title"><svg aria-hidden="true" width="16" height="16"><use href="#tmr.icon-link"/>' +
+        "</svg></a></h1>\n<!--line:5--></div><!--line:7--><p>text</p>\n<!--line:8-->",
     ],
     [
       '<p align="center"><img src="a.png"></p>\n',
@@ -119,25 +165,35 @@ test("well-formed raw HTML is written as before", async () => {
         "<!--line:5-->",
     ],
     ["Some <b>bold</b> text.\n", "<!--line:1--><p>Some <b>bold</b> text.</p>\n<!--line:2-->"],
-    ["<ul><li>a<li>b</ul>\n", "<!--line:1--><ul><li>a<li>b</ul>\n<!--line:2-->"],
-    ["<p>a<p>b\n", "<!--line:1--><p>a<p>b\n<!--line:2-->"],
   ];
   for (const [source, expected] of cases) assert.equal(await renderBody(source), expected, source);
 });
 
-test("an end tag closes the elements opened after it, and one that matches nothing is dropped", async () => {
-  assert.equal(await renderBody("a <b><i>x</b>y</i>\n"), "<!--line:1--><p>a <b><i>x</i></b>y</p>\n<!--line:2-->");
-  assert.equal(await renderBody("a </p> b </br>\n"), "<!--line:1--><p>a  b </p>\n<!--line:2-->");
+test("raw HTML that leaves end tags out reads as the browser reads it as written", async () => {
+  for (const source of ["<ul><li>a<li>b</ul>\n", "<p>a<p>b\n\nend\n", "a <b><i>x</b>y</i>\n", "a </p> b </br>\n"]) {
+    assert.equal(tree(await render(source, "t", colors)), tree(await renderAsWritten(source)), source);
+  }
 });
 
-test("an end tag in a later block does not close an element opened inside a paragraph", async () => {
-  const body = await renderBody("a <span>b\n\n</span>\n");
-  assert.equal(body, "<!--line:1--><p>a <span>b</span></p>\n<!--line:3-->\n<!--line:4-->");
+test("raw HTML nested more than 512 elements deep is refused", async () => {
+  await assert.rejects(render("<div>".repeat(100_000), "t", colors), NestingTooDeep);
+  await assert.rejects(render(`a ${"<span>".repeat(513)}\n`, "t", colors), NestingTooDeep);
+  const page = await render(`<ul>${"<li>x".repeat(2000)}\n\n${"<div>".repeat(500)}\n`, "t", colors);
+  assertPageShape(page, "2000 items and 500 divs");
 });
 
-test("a table part outside a raw table is dropped, so a Markdown table keeps its cells", async () => {
-  const body = await renderBody("| a | b |\n|---|---|\n| <td>x</td> | <tr>y |\n");
-  assert.match(body, /<td>x<\/td>\n<td>y<\/td>/);
+test("raw HTML that needs settling takes time in proportion to its length", async () => {
+  const n = 40_000;
+  for (const source of [
+    `<div>${"<span>".repeat(n)}${"<li></li>".repeat(n)}\n`,
+    `a ${"<span>".repeat(n)}${"<dd></dd>".repeat(n)}\n`,
+    `<ul>${"<li>x".repeat(n)}\n`,
+    `<div>${"<b></i>".repeat(n)}\n`,
+  ]) {
+    const start = performance.now();
+    await render(source, "t", colors).catch((error) => assert.ok(error instanceof NestingTooDeep));
+    assert.ok(performance.now() - start < 2000, `${source.slice(0, 30)}: ${performance.now() - start} ms`);
+  }
 });
 
 // A small seeded generator, so a failure names a case that can be run again.
@@ -152,57 +208,61 @@ function random(seed) {
   };
 }
 
-const NAMES = [
-  "a", "b", "i", "em", "strong", "span", "code", "kbd", "del", "ins", "q", "s", "sub", "sup", "mark", "div", "p",
-  "section", "details", "summary", "blockquote", "pre", "h1", "h2", "h6", "ul", "ol", "li", "dl", "dt", "dd",
-  "table", "thead", "tbody", "tfoot", "tr", "td", "th", "ruby", "rp", "rt", "picture", "video", "img", "br", "hr",
-  "source", "form", "button", "select", "option", "nav", "main", "template", "font", "nobr",
-];
+const NAMES = [...ALLOWED_ELEMENTS, "main", "nav", "template", "select", "button", "form", "table", "x-y"];
 
-// Start tags, end tags and words, with no character that would end the Markdown around them.
-function soup(next, length, title) {
+// Start tags, end tags, Markdown delimiters and words, with no character that would end the block around them.
+// A nested soup closes each element it opens, innermost first, and writes no delimiters.
+function soup(next, length, nested) {
   const pick = (list) => list[Math.floor(next() * list.length)];
-  const attributes = title ? ' title="raw-top"' : "";
+  const open = [];
   let html = "";
   for (let index = 0; index < length; index++) {
     const roll = next();
-    if (roll < 0.45) html += `<${pick(NAMES)}${attributes}>`;
-    else if (roll < 0.8) html += `</${pick(NAMES)}>`;
-    else html += pick(["x", " y ", "z"]);
+    if (roll < 0.35) {
+      const name = pick(NAMES);
+      html += `<${name}>`;
+      if (!VOID.has(name)) open.push(name);
+    } else if (roll < 0.6 && !nested) html += `</${pick(NAMES)}>`;
+    else if (roll < 0.6) html += open.length > 0 ? `</${open.pop()}>` : "x";
+    else if (roll < 0.75 && !nested) html += pick(["~~", "*", "**", "_", "`"]);
+    else html += pick(["x", " y ", "it's", "[z](u)"]);
   }
+  if (nested) html += open.reverse().map((name) => `</${name}>`).join("");
   return html;
 }
+
+const VOID = new Set(["br", "hr", "img", "source", "wbr", "input"]);
 
 function document(next) {
   const blocks = ["# Start", "## Next"];
   const count = 2 + Math.floor(next() * 6);
+  const nested = next() < 0.4;
+  const inline = () => soup(next, 1 + Math.floor(next() * 8), nested);
   for (let index = 0; index < count; index++) {
-    const inline = soup(next, 1 + Math.floor(next() * 8), false);
-    const kind = Math.floor(next() * 9);
-    if (kind === 0) blocks.push(`## Heading ${inline}`);
-    else if (kind === 1) blocks.push(`Some ${inline} text`);
-    else if (kind === 2) blocks.push(`- item ${inline}\n- next`);
-    else if (kind === 3) blocks.push(`> quoted ${inline}`);
-    else if (kind === 4) blocks.push(`| a | b |\n|---|---|\n| ${inline} | c |`);
-    else if (kind === 5) blocks.push(`See [the ${inline} link](x.md) and **strong ${inline}**`);
-    else if (kind === 6) blocks.push(`- item\n\n  <div>${inline}`);
-    else blocks.push(`<div title="raw-top">${soup(next, 1 + Math.floor(next() * 10), true)}`);
+    const kind = Math.floor(next() * 12);
+    if (kind === 0) blocks.push(`## Heading ${inline()}`);
+    else if (kind === 1) blocks.push(`Some ${inline()} text[^n${index}]`);
+    else if (kind === 2) blocks.push(`- item ${inline()}\n  - nested ${inline()}\n- next`);
+    else if (kind === 3) blocks.push(`> quoted ${inline()}`);
+    else if (kind === 4) blocks.push(`> [!NOTE]\n> alert ${inline()}`);
+    else if (kind === 5) blocks.push(`| a | b |\n|---|---|\n| ${inline()} | ${inline()} |`);
+    else if (kind === 6) blocks.push(`See [the ${inline()} link](x.md) and ~~struck ${inline()}~~ and *em ${inline()}*`);
+    else if (kind === 7) blocks.push(`- item\n\n  <div>${inline()}`);
+    else if (kind === 8) blocks.push(`[^n${index}]: note ${inline()}`);
+    else blocks.push(`<div>${soup(next, 1 + Math.floor(next() * 10), nested)}${nested ? "</div>" : ""}`);
   }
-  return blocks.join("\n\n") + "\n";
+  return `${blocks.join("\n\n")}\n\nlast[^n1]\n`;
 }
 
-// A marker inside an element written by a top-level HTML block is one the exception allows.
-function insideTopLevelElement({ node }) {
-  for (let parent = node.parentNode; parent && parent.tagName !== "main"; parent = parent.parentNode) {
-    if (attribute(parent, "title") === "raw-top") return true;
-  }
-  return false;
-}
-
-test("random tag soups in every kind of block stay inside <main> and keep the line markers in place", async () => {
+test("random tag soups in every kind of block stay inside <main>", async () => {
+  let balanced = 0;
   for (let seed = 1; seed <= 400; seed++) {
     const source = document(random(seed));
-    const page = await render(source, "t", colors);
-    assertPageShape(page, insideTopLevelElement, `seed ${seed}: ${JSON.stringify(source)}`);
+    const { page, settled } = await renderWatched(source);
+    const context = `seed ${seed}: ${JSON.stringify(source)}`;
+    assertPageShape(page, context);
+    if (!settled) balanced += 1;
   }
+  // Both ways of writing the page are tried.
+  assert.ok(balanced > 20 && balanced < 380, `${balanced} of 400 pages were written as they were`);
 });

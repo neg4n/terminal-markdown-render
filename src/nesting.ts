@@ -9,7 +9,7 @@ export const MAX_NESTED_SOURCE = 256_000_000;
 
 export class NestingTooDeep extends Error {
   constructor() {
-    super(`the document is nested more than ${MAX_NESTING} levels deep`);
+    super("the document is nested too deeply");
     this.name = "NestingTooDeep";
   }
 }

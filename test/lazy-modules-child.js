@@ -8,9 +8,11 @@ const DOCUMENTS = {
   emoji: "# Emoji\n\nParty :tada:\n",
   html: "# HTML\n\n<kbd>Ctrl</kbd> and <b>bold</b>\n",
   frontmatter: "---\ntitle: Front\n---\n\n# Body\n",
+  // Its <b> is closed in a later paragraph, so the page is settled.
+  settled: "# Settled\n\n<b>bold\n\nstill bold</b>\n",
 };
 
-const PACKAGE = /\/node_modules\/(katex|yaml|gemoji|htmlparser2)\//;
+const PACKAGE = /\/node_modules\/(katex|yaml|gemoji|htmlparser2|parse5)\//;
 
 async function main(names) {
   const loaded = new Set();

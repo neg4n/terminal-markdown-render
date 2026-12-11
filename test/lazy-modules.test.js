@@ -13,9 +13,9 @@ function renderInNewProcess(names) {
   return JSON.parse(output);
 }
 
-const PACKAGES = { math: "katex", emoji: "gemoji", html: "htmlparser2", frontmatter: "yaml" };
+const PACKAGES = { math: "katex", emoji: "gemoji", html: "htmlparser2", frontmatter: "yaml", settled: "parse5" };
 
-// The page of each document as a new process renders it once it has loaded all four packages: it renders each
+// The page of each document as a new process renders it once it has loaded all the packages: it renders each
 // document once to load them, and then each again.
 function pagesWithEverythingLoaded() {
   const names = Object.keys(PACKAGES);
@@ -33,8 +33,8 @@ test("loading the renderer and rendering a plain document loads none of the pack
 
 test("each document loads what it needs when it comes, and renders as in a process that has everything", () => {
   const orders = [
-    ["math", "emoji", "html", "frontmatter"],
-    ["frontmatter", "html", "emoji", "math"],
+    ["math", "emoji", "html", "settled", "frontmatter"],
+    ["frontmatter", "html", "settled", "emoji", "math"],
   ];
   const expected = pagesWithEverythingLoaded();
   for (const order of orders) {

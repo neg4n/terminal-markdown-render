@@ -32,7 +32,7 @@ export async function loadHtmlFilter(): Promise<void> {
   await html.load();
 }
 
-// Raw HTML as GitHub keeps it, its elements opened and closed in `elements`. A document with raw HTML has a `<`,
+// Raw HTML as GitHub keeps it, its tags counted in `elements`. A document with raw HTML has a `<`,
 // so loadHtmlFilterFor loaded the filter for it.
 export function filterHtml(source: string, elements: RawElements): string {
   return loadedHtml().filter(source, elements);
@@ -100,8 +100,10 @@ const html = lazy<Html>(async () => {
     let attribute: { name: string; value: string } | undefined;
     const name = (start: number, end: number): string => html.slice(start, end).toLowerCase();
     const openTagEnd = (end: number): void => {
-      const before = tag && ALLOWED_ELEMENTS.has(tag.name) ? elements.start(tag.name) : null;
-      if (tag && before !== null) out += before + openTagHtml(tag, decodeAttribute);
+      if (tag && ALLOWED_ELEMENTS.has(tag.name)) {
+        elements.start(tag.name);
+        out += openTagHtml(tag, decodeAttribute);
+      }
       tag = undefined;
       consumed = end + 1;
     };
@@ -144,7 +146,10 @@ const html = lazy<Html>(async () => {
             return;
           }
           const tagName = name(start, end);
-          if (ALLOWED_ELEMENTS.has(tagName)) out += elements.end(tagName);
+          if (ALLOWED_ELEMENTS.has(tagName)) {
+            elements.end(tagName);
+            out += `</${tagName}>`;
+          }
           consumed = close + 1;
         },
         oncomment: skip,

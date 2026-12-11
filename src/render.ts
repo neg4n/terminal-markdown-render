@@ -17,6 +17,7 @@ import { outline, type OutlineHeading } from "./outline";
 import { RawElements } from "./raw-elements";
 import { decodeCharacterReferences, filterHtml, loadHtmlFilter, loadHtmlFilterFor } from "./sanitize";
 import type { ColorScheme } from "./scheme";
+import { settle } from "./settle";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
@@ -103,7 +104,7 @@ async function toHtml(
   { draw, ...painters }: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
-): Promise<Parsed & { math: boolean }> {
+): Promise<Pick<Parsed, "headings" | "icons"> & { html: string; math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
   // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
@@ -116,13 +117,11 @@ async function toHtml(
     markdown.walkTokens(inside, visit);
   });
   const tokens = markLines(lexed);
-  // The footnotes and the closing marker come after the document, so its raw HTML is closed before them.
   const end = tokens.splice(-1);
-  const tail = section ? [section, ...end] : end;
   const extensionWalk = markdown.defaults.walkTokens;
   const codes: Tokens.Code[] = [];
   let math = false;
-  markdown.walkTokens([...tokens, ...tail], (token) => {
+  markdown.walkTokens(section ? [...tokens, section] : tokens, (token) => {
     // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
@@ -146,7 +145,15 @@ async function toHtml(
     await drawDiagram(block, draw);
   }
   signal?.throwIfAborted();
-  return { ...parse(tokens, tail, section ? footnotes.ids(section) : []), math };
+  const { blocks: written, notes, closing, balanced, ...parsed } = parse(
+    tokens,
+    section,
+    end,
+    section ? footnotes.ids(section) : [],
+  );
+  // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
+  const html = balanced ? written + notes + closing : (await settle(written)) + (await settle(notes)) + closing;
+  return { ...parsed, html, math };
 }
 
 interface BlockPainters {
@@ -316,12 +323,16 @@ interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  // The document's tokens, then the tokens shown after it. Headings get no id in `reserved`.
-  parse(document: Token[], tail: Token[], reserved: readonly string[]): Parsed;
+  // The document's tokens, its footnotes section and its closing line marker. Headings get no id in `reserved`.
+  parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[]): Parsed;
 }
 
 interface Parsed {
-  html: string;
+  blocks: string;
+  notes: string;
+  closing: string;
+  // Whether the browser reads `blocks` and `notes` as written; see RawElements.
+  balanced: boolean;
   // The headings that got an id, in document order.
   headings: OutlineHeading[];
   // The icons the page refers to.
@@ -426,19 +437,21 @@ function markdownFor(formulaBudget: number): Markdown {
       },
     },
   });
-  function parse(document: Token[], tail: Token[], reserved: readonly string[]): Parsed {
+  function parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[]): Parsed {
     headings = [];
     icons = new Set();
+    elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
-    const html = parser.parse(document) + parser.parse(tail);
-    return { html, headings, icons };
+    const blocks = parser.parse(document);
+    const notes = section ? parser.parse([section]) : "";
+    return { blocks, notes, closing: parser.parse(end), balanced: elements.balanced, headings, icons };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
 
-// marked's parser, with each call that writes the page a scope of the raw HTML elements: what a paragraph, a list
-// item or the document leaves open is closed where it ends. Writing plain text, such as alt text, writes no tags.
+// marked's parser, with each call that writes the page a scope of the raw HTML elements. Writing plain text, such as
+// alt text, writes no tags.
 class ScopedParser extends Parser {
   readonly #elements: RawElements;
 
