@@ -38,9 +38,10 @@ const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
-// How long a patch and a read of the top line may take before the app reloads the page without their answer.
+// How long a patch may take before the app reloads the page without its answer, and how long any other call to the
+// page may take before the app goes on without its answer.
 const PATCH_MS = 2000;
-const TOP_LINE_MS = 500;
+const CALL_MS = 500;
 // A changed file is shown once two stats SETTLE_STEP_MS apart agree, one seen empty meanwhile once it stayed the
 // same for EMPTY_MS, or as it is after SETTLE_MS: an editor that writes in place truncates the file and writes it
 // in parts.
@@ -219,7 +220,7 @@ page.webContents.on("input-event", (_event, input) => {
 page.webContents.on("did-finish-load", () => {
   reloadedAfterSave = null;
   // The page evaluates scripts in the order they are sent, so this runs before any call below.
-  void callPage(INSTALL);
+  void callPage(INSTALL, CALL_MS);
   if (page) {
     follow(page.webContents.getURL());
     takeServed(page.webContents.getURL());
@@ -257,7 +258,7 @@ function clickedJustNow(): boolean {
 
 // Copies the text of a code block, without its final newline, and marks its button as copied for a moment.
 async function copyBlock(block: number): Promise<void> {
-  const text = await callPage(copyScript(copyHref(block)));
+  const text = await callPage(copyScript(copyHref(block)), CALL_MS);
   if (typeof text === "string") clipboard.writeText(text);
 }
 
@@ -296,7 +297,7 @@ function settleSync(): void {
 async function syncClients(): Promise<boolean> {
   const shown = shownFile;
   if (!shown || !sync.hasClients()) return false;
-  const line = await evaluate(TOP_LINE);
+  const line = await evaluate(TOP_LINE, CALL_MS);
   if (line === null) return false;
   const target = `${line}:${shown}`;
   if (target === syncedTo) return false;
@@ -316,21 +317,25 @@ function scrollPreview(line: number): void {
   void applyPending();
 }
 
-// One scroll at a time; lines that arrive meanwhile collapse into the newest.
+// One scroll at a time; lines that arrive meanwhile collapse into the newest, which follows once the page answered
+// the scroll before or the answer was given up on.
 async function applyPending(): Promise<void> {
   if (applying) return;
   applying = true;
-  while (pendingLine !== null && shownFile) {
-    const shown = shownFile;
-    const line = pendingLine;
-    pendingLine = null;
-    const top = await evaluate(scrollToLine(line));
-    if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
+  try {
+    while (pendingLine !== null && shownFile) {
+      const shown = shownFile;
+      const line = pendingLine;
+      pendingLine = null;
+      const top = await evaluate(scrollToLine(line), CALL_MS);
+      if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
+    }
+  } finally {
+    applying = false;
   }
-  applying = false;
 }
 
-async function evaluate(expression: string, ms?: number): Promise<number | null> {
+async function evaluate(expression: string, ms: number): Promise<number | null> {
   const value = await callPage(expression, ms);
   return typeof value === "number" ? value : null;
 }
@@ -339,9 +344,9 @@ const NO_ANSWER: unique symbol = Symbol("no answer");
 
 // What the page gives for script, or NO_ANSWER when there is no page, the call throws or rejects, as it does for a
 // page that is gone, or no answer comes within ms. An answer that comes later is dropped. Never rejects.
-function callPage(script: string, ms?: number): Promise<unknown> {
+function callPage(script: string, ms: number): Promise<unknown> {
   return new Promise((resolve) => {
-    const timer = ms === undefined ? undefined : setTimeout(() => resolve(NO_ANSWER), ms);
+    const timer = setTimeout(() => resolve(NO_ANSWER), ms);
     const answer = (value: unknown): void => {
       clearTimeout(timer);
       resolve(value);
@@ -526,7 +531,7 @@ async function reload(afterSave = false): Promise<void> {
   screen = null;
   navigations += 1;
   reloadedAfterSave = afterSave ? watched : null;
-  restoreLine = clientLine === null ? await evaluate(TOP_LINE, TOP_LINE_MS) : null;
+  restoreLine = clientLine === null ? await evaluate(TOP_LINE, CALL_MS) : null;
   try {
     page?.reload();
   } catch {
@@ -641,7 +646,7 @@ function takeServed(url: string): void {
   screen = null;
   const navigation = (navigations += 1);
   if (target === null || !answers) return;
-  void callPage(GENERATION).then((generation) => {
+  void callPage(GENERATION, CALL_MS).then((generation) => {
     if (typeof generation !== "number" || navigation !== navigations) return;
     const answer = answers.get(generation);
     if (!answer) return;
