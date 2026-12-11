@@ -7,6 +7,8 @@ import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { createHighlighter } from "./highlight";
+import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
+import type { Notice } from "./notice";
 import { decodePath } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
@@ -122,7 +124,7 @@ const sync = startSync({
 protocol.handle(SCHEME, (request) => {
   const { pathname } = new URL(request.url);
   const target = decodePath(pathname);
-  return target === null ? notFound(pathname) : serve(target);
+  return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
 
 page = root.loadURL(documentUrl(path.resolve(file)), {
@@ -253,20 +255,35 @@ async function reload(): Promise<void> {
   page?.reload();
 }
 
+// Never rejects: a file that cannot be shown gets a page that says why.
 async function serve(target: string): Promise<Response> {
-  if (!fs.existsSync(target)) return notFound(target);
-  if (!isMarkdown(target)) return net.fetch(pathToFileURL(target).toString());
-  const source = await fs.promises.readFile(target, "utf8");
-  const html = await render(source, path.basename(target), pageColors(root.info.colors));
-  return new Response(html, {
-    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
-  });
+  if (!isMarkdown(target)) return serveFile(target);
+  let source: string;
+  try {
+    source = await fs.promises.readFile(target, "utf8");
+  } catch (error) {
+    return notice(target, readFailure(error));
+  }
+  try {
+    return htmlResponse(await render(source, path.basename(target), pageColors(root.info.colors)), 200);
+  } catch (error) {
+    return notice(target, renderFailure(error));
+  }
 }
 
-function notFound(target: string): Response {
-  return new Response(`Not found: ${target}`, {
-    status: 404,
-    headers: { "content-type": "text/plain; charset=utf-8" },
+async function serveFile(target: string): Promise<Response> {
+  if (!fs.existsSync(target)) return notice(target, NOT_FOUND);
+  return net.fetch(pathToFileURL(target).toString()).catch((error: unknown) => notice(target, readFailure(error)));
+}
+
+function notice(target: string, { status, reason }: Notice): Response {
+  return htmlResponse(noticePage(target, reason, pageColors(root.info.colors)), status);
+}
+
+function htmlResponse(html: string, status: number): Response {
+  return new Response(html, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
   });
 }
 
