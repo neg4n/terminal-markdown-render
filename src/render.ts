@@ -41,27 +41,34 @@ export type Highlight = (code: string) => Promise<readonly Span[]>;
 
 export type Render = (source: string, title: string, colors: PageColors) => Promise<string>;
 
+// The SVG of a Mermaid diagram, or null when it cannot be drawn.
+export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | null>;
+
 export interface RendererOptions {
   highlight: Highlight;
   // The URL the page loads a local file from, such as a math font.
   fileUrl: FileUrl;
+  // Without it, Mermaid blocks show as code.
+  diagram?: Diagram;
 }
 
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
 const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const MATH_LANGUAGE = "math";
+const MERMAID_LANGUAGE = "mermaid";
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function createRenderer({ highlight, fileUrl }: RendererOptions): Render {
+export function createRenderer({ highlight, fileUrl, diagram }: RendererOptions): Render {
   let markdown: Promise<Markdown> | undefined;
   let mathStyle: Promise<string> | undefined;
   return async (source, title, colors) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
-    const { html, headings, math } = await toHtml(await markdown, highlight, source);
+    const draw = diagram && ((code: string) => diagram(code, colors.scheme));
+    const { html, headings, math } = await toHtml(await markdown, { highlight, draw }, source);
     // KaTeX's stylesheet is about 25 kB, so only a page with math gets it.
     if (math) mathStyle ??= loadMathStyle(fileUrl);
     const style = stylesheet(colors) + (math && mathStyle ? await mathStyle : "");
@@ -76,7 +83,7 @@ export function createRenderer({ highlight, fileUrl }: RendererOptions): Render 
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
-  highlight: Highlight,
+  { highlight, draw }: BlockPainters,
   source: string,
 ): Promise<Parsed & { math: boolean }> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
@@ -97,8 +104,31 @@ async function toHtml(
     else if (isCode(token) && languageOf(token) === MATH_LANGUAGE) math = true;
     else if (isCode(token)) blocks.push(token);
   });
-  for (const block of blocks) await highlightBlock(block, highlight);
+  // One at a time, in document order: the highlighter and the diagram window each do one thing at a time.
+  for (const block of blocks) {
+    if (languageOf(block) === MERMAID_LANGUAGE) await drawDiagram(block, draw);
+    else await highlightBlock(block, highlight);
+  }
   return { ...parse(tokens), math };
+}
+
+interface BlockPainters {
+  highlight: Highlight;
+  draw: ((code: string) => Promise<string | null>) | undefined;
+}
+
+// The SVG drawn for each Mermaid block that could be drawn.
+const DIAGRAMS = new WeakMap<Tokens.Code, string>();
+
+// A diagram that cannot be drawn leaves the block as plain code.
+async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<void> {
+  if (!draw) return;
+  try {
+    const svg = await draw(token.text);
+    if (svg !== null) DIAGRAMS.set(token, svg);
+  } catch {
+    // The block stays plain code, so one failing diagram does not fail the page.
+  }
 }
 
 function languageOf(token: Tokens.Code): string | undefined {
@@ -196,6 +226,8 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
       },
       code(token) {
         if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderMath(token.text, true)}</div>\n`;
+        const svg = DIAGRAMS.get(token);
+        if (svg !== undefined) return `<div class="mermaid">${svg}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
         const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
@@ -376,6 +408,7 @@ function stylesheet(colors: PageColors): string {
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
   main > img { display: block; margin: 0 0 1em; }
+  .mermaid { margin: 0 0 1em; text-align: center; } .mermaid svg { max-width: 100%; height: auto; }
   .math-block { margin: 0 0 1em; overflow-x: auto; overflow-y: hidden; }
   .katex-display { overflow-x: auto; overflow-y: hidden; } .math-block > .katex-display { margin: 0; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueLexer } from "./lex-queue";
+import { queueCalls } from "./queue";
 import type { Highlight, Span } from "./render";
 
 interface Lexer {
@@ -14,8 +14,8 @@ interface Lexer {
 export function createHighlighter(): Highlight {
   let lexer: Lexer | null = null;
   let failed = false;
-  const highlight = queueLexer({
-    async lex(code) {
+  const highlight = queueCalls<string, readonly Span[]>({
+    async run(code) {
       if (failed) return [];
       lexer ??= openLexer();
       const spans: unknown = await (await lexer.ready).executeJavaScript(`lex(${JSON.stringify(code)})`);
@@ -26,6 +26,10 @@ export function createHighlighter(): Highlight {
       if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
       lexer = null;
     },
+    lengthOf: (code) => code.length,
+    // Code over the limit, or code that takes too long, renders as plain code.
+    fallback: [],
+    limits: { maxLength: 100_000, timeoutMs: 10_000 },
   });
   return async (code) => {
     try {

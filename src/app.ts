@@ -8,6 +8,7 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { copyHref, parseCopyLink } from "./copy";
+import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
 import { NOT_FOUND, noticePage, readFailure, renderFailure } from "./notice";
 import type { Notice } from "./notice";
@@ -91,7 +92,7 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 // The file the preview was started with renders as Markdown whatever its extension.
 const mainFile = path.resolve(file);
 
-const render = createRenderer({ highlight: createHighlighter(), fileUrl: documentUrl });
+const render = createRenderer({ highlight: createHighlighter(), fileUrl: documentUrl, diagram: createDiagrams() });
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by

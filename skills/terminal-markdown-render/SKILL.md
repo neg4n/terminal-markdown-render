@@ -36,8 +36,7 @@ A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` o
 - Images from a relative path or from the web. A root-relative path such as `/docs/logo.png` points at the repository root, as on GitHub; links work the same way.
 - Raw HTML that GitHub keeps, such as `<details>`, `<summary>`, `<kbd>`, `<sub>`, `<sup>`, `<picture>`, `<img>` and `<div align="center">`. Other tags are dropped and their text kept; `style`, `class`, `data-*` and event attributes are dropped. Scripts do not run.
 - Math, as on GitHub: `$…$` or `` $`…`$ `` inline, `$$` on the lines before and after a display formula, or a ```` ```math ```` block. A `$` followed by a space or a closing `$` followed by a digit stays a dollar sign, so `$5 and $10` is text.
-
-Mermaid diagrams do not render. They show as plain code, so use a table, a list or an image.
+- Mermaid diagrams in a ```` ```mermaid ```` block, in the terminal's light or dark theme. A diagram with a syntax error, or over 50,000 characters, shows as plain code. Font Awesome icons (`fa:`) in labels do not show.
 
 ## When it fails
 

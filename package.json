@@ -11,9 +11,9 @@
     "skills"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/vendor-mermaid.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepare": "tsc -p tsconfig.json",
+    "prepare": "pnpm build",
     "test": "pnpm build && node --test \"test/**/*.test.js\"",
     "changeset": "changeset"
   },
@@ -30,6 +30,7 @@
   "devDependencies": {
     "@changesets/cli": "3.1.0",
     "@types/node": "^22.20.7",
+    "mermaid": "^12.4.1",
     "typescript": "^7.0.2"
   },
   "packageManager": "pnpm@11.28.13",
