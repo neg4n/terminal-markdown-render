@@ -2,4 +2,4 @@
 'terminal-markdown-render': patch
 ---
 
-While a document is saved in quick succession, the preview shows the latest save sooner instead of falling behind, because it stops working on pages a newer save has replaced.
+While a document is saved in quick succession, the preview stops highlighting code and drawing diagrams for a page that a newer save has replaced, and the newer page reuses the code highlighting already under way instead of starting it again.

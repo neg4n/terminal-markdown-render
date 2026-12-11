@@ -39,11 +39,11 @@ export interface Span {
   end: number;
 }
 
-// One span list per code, in order.
-export type Highlight = (codes: readonly string[]) => Promise<readonly (readonly Span[])[]>;
+// One span list per code, in order. Once the signal is aborted, codes not yet lexed may get no spans.
+export type Highlight = (codes: readonly string[], signal?: AbortSignal) => Promise<readonly (readonly Span[])[]>;
 
 // A render whose signal is aborted rejects with the signal's reason before its next call to the highlighter or the
-// diagram function. What those calls gave before stays cached.
+// diagram function, and its call to the highlighter stops early. What those calls gave stays cached.
 export type Render = (source: string, title: string, colors: PageColors, signal?: AbortSignal) => Promise<string>;
 
 // The SVG of a Mermaid diagram, or null when it cannot be drawn.
@@ -72,10 +72,11 @@ export function createRenderer({ highlight, diagram }: RendererOptions): Render 
   let markdown: Markdown | undefined;
   const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
   const images = createLru<string, string>({ budget: IMAGE_BUDGET, measure: (_key, image) => image.length });
+  const inFlight = new Map<string, Promise<Highlighting>>();
   return async (source, title, colors, signal) => {
     markdown ??= markdownFor();
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { html, headings, icons, math } = await toHtml(markdown, { highlight, painted, draw }, source, signal);
+    const { html, headings, icons, math } = await toHtml(markdown, { highlight, painted, inFlight, draw }, source, signal);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
@@ -89,7 +90,7 @@ export function createRenderer({ highlight, diagram }: RendererOptions): Render 
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
-  { highlight, painted, draw }: BlockPainters,
+  { draw, ...painters }: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
 ): Promise<Parsed & { math: boolean }> {
@@ -119,7 +120,7 @@ async function toHtml(
     else if (isCode(token)) blocks.push(token);
   });
   signal?.throwIfAborted();
-  await highlightBlocks(blocks, highlight, painted);
+  await highlightBlocks(blocks, painters, signal);
   // One at a time, in document order: the diagram window does one thing at a time.
   for (const block of diagrams) {
     signal?.throwIfAborted();
@@ -133,6 +134,8 @@ interface BlockPainters {
   highlight: Highlight;
   // The highlighter gets no language, so the same code paints the same in every block.
   painted: Lru<string, string>;
+  // The highlighting of each code a render is waiting for, so another render that needs the code waits for the same.
+  inFlight: Map<string, Promise<Highlighting>>;
   // The image of a diagram, or null.
   draw: ((code: string) => Promise<string | null>) | undefined;
 }
@@ -173,11 +176,17 @@ function languageOf(token: Tokens.Code): string | undefined {
   return token.lang?.match(/^\S+/)?.[0]?.toLowerCase();
 }
 
+// What a render gets for a code it sent or joined: its painting, nothing because the call failed, or nothing because
+// the render that sent it was aborted, so the code may never have reached the highlighter.
+type Highlighting = { kind: "painted"; html: string } | { kind: "failed" } | { kind: "unsent" };
+
 // Paints diff blocks and blocks highlighted before, and sends the code of the others to the highlighter in one call.
+// A code another render already sent is not sent again: this render waits for that call. That call stays tied to
+// the signal of the render that sent it, so it can leave codes unsent, and this render then sends those itself.
 async function highlightBlocks(
   tokens: Tokens.Code[],
-  highlight: Highlight,
-  painted: Lru<string, string>,
+  { highlight, painted, inFlight }: Omit<BlockPainters, "draw">,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
@@ -190,28 +199,56 @@ async function highlightBlocks(
       else setPainted(token, cached);
     }
   }
-  if (missed.length === 0) return;
-  const codes = [...new Set(missed.map(({ text }) => text))];
-  let results: readonly (readonly Span[])[];
-  try {
-    results = await highlight(codes);
-  } catch {
-    // The blocks stay plain code, so a failing highlighter does not fail the page.
-    return;
-  }
   const html = new Map<string, string>();
-  codes.forEach((code, index) => {
-    const spans = results[index];
-    if (spans === undefined) return;
-    const painting = paint(code, spans);
-    html.set(code, painting);
-    // No spans is also what a failed or timed-out call gives, so such a block is sent again next time.
-    if (spans.length > 0) painted.set(code, painting);
-  });
+  let wanted = [...new Set(missed.map(({ text }) => text))];
+  while (wanted.length > 0 && !signal?.aborted) {
+    const waits = new Map<string, Promise<Highlighting>>();
+    const fresh: string[] = [];
+    for (const code of wanted) {
+      const shared = inFlight.get(code);
+      if (shared) waits.set(code, shared);
+      else fresh.push(code);
+    }
+    if (fresh.length > 0) {
+      // A failing highlighter leaves the blocks plain code instead of failing the page.
+      const call = highlight(fresh, signal).catch(() => null);
+      fresh.forEach((code, index) => {
+        const result: Promise<Highlighting> = call.then((lists) => {
+          if (inFlight.get(code) === result) inFlight.delete(code);
+          return settleHighlighting(code, lists === null ? undefined : lists[index], signal, painted);
+        });
+        inFlight.set(code, result);
+        waits.set(code, result);
+      });
+    }
+    const unsent: string[] = [];
+    for (const [code, result] of waits) {
+      const highlighting = await result;
+      if (highlighting.kind === "painted") html.set(code, highlighting.html);
+      else if (highlighting.kind === "unsent") unsent.push(code);
+    }
+    wanted = unsent;
+  }
   for (const token of missed) {
     const painting = html.get(token.text);
     if (painting !== undefined) setPainted(token, painting);
   }
+}
+
+// Code with spans is painted and cached, also when the render that sent it was aborted meanwhile. Code without spans
+// is painted but not cached, because no spans is also what a timed-out call gives; from a call that was aborted it
+// counts as unsent.
+function settleHighlighting(
+  code: string,
+  spans: readonly Span[] | undefined,
+  signal: AbortSignal | undefined,
+  painted: Lru<string, string>,
+): Highlighting {
+  if (spans === undefined) return { kind: "failed" };
+  if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
+  const html = paint(code, spans);
+  if (spans.length > 0) painted.set(code, html);
+  return { kind: "painted", html };
 }
 
 function setPainted(token: Tokens.Code, html: string): void {

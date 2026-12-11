@@ -50,10 +50,12 @@ export function createHighlighter(): Highlight {
       return [];
     }
   };
-  return async (codes) => {
+  // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
+  return async (codes, signal) => {
     const sent = codes.filter((code) => code.length <= MAX_CODE_LENGTH);
     const spans = new Map<string, readonly Span[]>();
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
+      if (signal?.aborted) break;
       const lists = await lexCall(batch);
       batch.forEach((code, index) => spans.set(code, lists[index] ?? []));
     }
