@@ -6,8 +6,6 @@ import type { MarkedExtension, Token, Tokens } from "marked";
 
 import type { InlineExtension } from "./text-runs";
 
-export type FileUrl = (absolutePath: string) => string;
-
 interface Formula {
   tex: string;
   display: boolean;
@@ -132,15 +130,26 @@ export function renderMath(tex: string, display: boolean): string {
   return renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
 }
 
-// KaTeX's stylesheet with each font loaded from its woff2 file through `fileUrl`, as the page cannot load files
-// any other way.
-export async function loadMathStyle(fileUrl: FileUrl): Promise<string> {
+let style: Promise<string> | undefined;
+
+// KaTeX's stylesheet with each woff2 font embedded as a data: URL, made once per process. The page's origin is
+// opaque and fonts load in CORS mode, so a font from a URL of the app's own scheme is blocked.
+export function mathStyle(): Promise<string> {
+  style ??= embedFonts();
+  return style;
+}
+
+async function embedFonts(): Promise<string> {
   const dist = path.dirname(require.resolve("katex"));
   const css = await fs.promises.readFile(path.join(dist, "katex.min.css"), "utf8");
-  return css.replace(FONT_SOURCES, (_sources, file: string) => {
-    const url = fileUrl(path.join(dist, "fonts", file));
-    return `src:url(${JSON.stringify(url)}) format("woff2")`;
-  });
+  const fonts = new Map<string, string>();
+  for (const [, file] of css.matchAll(FONT_SOURCES)) {
+    if (file !== undefined && !fonts.has(file)) {
+      fonts.set(file, await fs.promises.readFile(path.join(dist, "fonts", file), "base64"));
+    }
+  }
+  // Only the woff2 source is kept; Electron reads woff2, and each embedded source adds to every page with math.
+  return css.replace(FONT_SOURCES, (_sources, file: string) => `src:url(data:font/woff2;base64,${fonts.get(file)}) format("woff2")`);
 }
 
 const FONT_SOURCES = /src:url\(fonts\/([\w-]+\.woff2)\) format\("woff2"\)(?:,url\([^)]*\) format\("[\w-]+"\))*/g;

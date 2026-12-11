@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors, fakeHighlighter, fileUrl, renderBody, withoutButtons } = require("./renderer");
+const { colors, fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
 
 const inlineFormulas = (body) => (body.match(/<span class="katex">/g) || []).length;
 const displayFormulas = (body) => (body.match(/<span class="katex-display">/g) || []).length;
@@ -74,20 +74,24 @@ test("an image's alt text has the formula as written", async () => {
 });
 
 async function style(source) {
-  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(source, "test", colors);
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight })(source, "test", colors);
   return /<style>([\s\S]*)<\/style>/.exec(html)[1];
 }
 
-test("a page with math gets KaTeX's stylesheet with its fonts loaded through fileUrl", async () => {
+// The page's origin is opaque, so a font loads only from a data: URL in the stylesheet.
+test("a page with math gets KaTeX's stylesheet with its woff2 fonts embedded", async () => {
   const css = await style("$x$\n");
-  const fonts = [...css.matchAll(/@font-face\{[^}]*src:url\("([^"]*)"\) format\("woff2"\)\}/g)].map((match) => match[1]);
-  assert.ok(fonts.length >= 20, `${fonts.length} fonts`);
-  for (const font of fonts) assert.match(font, /^test-file:\/\/\/.*\/katex\/dist\/fonts\/KaTeX_[\w-]+\.woff2$/);
-  assert.doesNotMatch(css, /url\(fonts\//);
+  const faces = [...css.matchAll(/@font-face\{[^}]*\}/g)].map((match) => match[0]);
+  assert.ok(faces.length >= 20, `${faces.length} fonts`);
+  for (const face of faces) assert.match(face, /src:url\(data:font\/woff2;base64,[A-Za-z0-9+/]+=*\) format\("woff2"\)\}$/);
+  for (const family of ["KaTeX_Main", "KaTeX_Math"]) {
+    assert.ok(faces.some((face) => face.includes(`font-family:${family};`) && face.includes("data:font/woff2;base64,")), family);
+  }
+  assert.doesNotMatch(css, /md:|fonts\/|\.woff\)|\.ttf\)/);
 });
 
 test("a page without math does not get KaTeX's stylesheet", async () => {
-  assert.doesNotMatch(await style("$5 and $10\n"), /@font-face|KaTeX_/);
+  assert.doesNotMatch(await style("$5 and $10\n"), /@font-face|KaTeX_|data:font/);
 });
 
 test("long paragraphs of words or of formulas render in linear time", async () => {

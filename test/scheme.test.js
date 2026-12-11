@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { colorScheme } = require("../dist/scheme.js");
-const { colors, fakeHighlighter, fileUrl } = require("./renderer");
+const { colors, fakeHighlighter } = require("./renderer");
 const { createRenderer } = require("../dist/render.js");
 
 test("a dark terminal background is the dark scheme, a light one the light scheme", () => {
@@ -21,7 +21,7 @@ test("a mid grey counts by luminance, not by the average of its channels", () =>
 });
 
 async function style(scheme) {
-  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })("", "test", { ...colors, scheme });
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight })("", "test", { ...colors, scheme });
   return /<style>([\s\S]*)<\/style>/.exec(html)[1];
 }
 
@@ -38,7 +38,7 @@ test("the page declares the terminal's scheme and hides images meant for the oth
 });
 
 test("a theme-only image keeps its fragment in the page, so the stylesheet can match it", async () => {
-  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight })(
     "![dark](https://example.com/d.png#gh-dark-mode-only)\n\n<img src=\"l.png#gh-light-mode-only\">\n",
     "test",
     colors,

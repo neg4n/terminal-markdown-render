@@ -9,7 +9,7 @@ import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { type FileUrl, loadMathStyle, MATH_TOKENS, mathExtension, renderMath } from "./math";
+import { MATH_TOKENS, mathExtension, mathStyle, renderMath } from "./math";
 import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
 import { outline, type OutlineHeading } from "./outline";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
@@ -47,8 +47,6 @@ export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | nu
 
 export interface RendererOptions {
   highlight: Highlight;
-  // The URL the page loads a local file from, such as a math font.
-  fileUrl: FileUrl;
   // Without it, Mermaid blocks show as code.
   diagram?: Diagram;
 }
@@ -61,18 +59,16 @@ const MERMAID_LANGUAGE = "mermaid";
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-export function createRenderer({ highlight, fileUrl, diagram }: RendererOptions): Render {
+export function createRenderer({ highlight, diagram }: RendererOptions): Render {
   let markdown: Promise<Markdown> | undefined;
-  let mathStyle: Promise<string> | undefined;
   return async (source, title, colors) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
     const draw = diagram && ((code: string) => diagram(code, colors.scheme));
     const { html, headings, math } = await toHtml(await markdown, { highlight, draw }, source);
-    // KaTeX's stylesheet is about 25 kB, so only a page with math gets it.
-    if (math) mathStyle ??= loadMathStyle(fileUrl);
-    const style = stylesheet(colors) + (math && mathStyle ? await mathStyle : "");
+    // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
+    const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>

@@ -79,7 +79,7 @@ const CSP = [
   "default-src 'none'",
   "script-src 'none'",
   "style-src 'unsafe-inline'",
-  `font-src ${SCHEME}:`,
+  "font-src data:",
   `img-src ${SCHEME}: https: http: data:`,
   `media-src ${SCHEME}: https: http: data:`,
   "object-src 'none'",
@@ -92,7 +92,7 @@ if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
 // The file the preview was started with renders as Markdown whatever its extension.
 const mainFile = path.resolve(file);
 
-const render = createRenderer({ highlight: createHighlighter(), fileUrl: documentUrl, diagram: createDiagrams() });
+const render = createRenderer({ highlight: createHighlighter(), diagram: createDiagrams() });
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by

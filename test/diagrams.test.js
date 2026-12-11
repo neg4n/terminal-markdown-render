@@ -2,10 +2,10 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors, fakeHighlighter, fileUrl } = require("./renderer");
+const { colors, fakeHighlighter } = require("./renderer");
 
 async function render(source, options, scheme = "dark") {
-  const html = await createRenderer({ fileUrl, ...options })(source, "test", { ...colors, scheme });
+  const html = await createRenderer(options)(source, "test", { ...colors, scheme });
   return /<body><main>([\s\S]*)<\/main>/.exec(html)[1];
 }
 
@@ -77,7 +77,7 @@ test("one failing diagram does not keep the others from showing", async () => {
 });
 
 test("a diagram is centred and scales down to the page width", async () => {
-  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })("", "test", colors);
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight })("", "test", colors);
   const style = /<style>([\s\S]*)<\/style>/.exec(html)[1];
   assert.match(style, /\.mermaid \{[^}]*text-align: center;/);
   assert.match(style, /\.mermaid img \{ max-width: 100%; height: auto; \}/);

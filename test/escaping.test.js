@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { colors, fileUrl, renderBody } = require("./renderer");
+const { colors, renderBody } = require("./renderer");
 const { createRenderer } = require("../dist/render.js");
 
 test("HTML special characters in text are escaped", async () => {
@@ -15,6 +15,6 @@ test("HTML special characters in a code span are escaped", async () => {
 });
 
 test("the title is escaped", async () => {
-  const html = await createRenderer({ highlight: async () => [], fileUrl })("", "<a & b>", colors);
+  const html = await createRenderer({ highlight: async () => [] })("", "<a & b>", colors);
   assert.match(html, /<title>&#60;a &#38; b&#62;<\/title>/);
 });
