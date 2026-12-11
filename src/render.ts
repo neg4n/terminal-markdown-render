@@ -4,6 +4,7 @@ import type { Token, Tokens } from "marked";
 import { alertOptions } from "./alerts";
 import { emojiExtension, loadShortcodes, type Shortcodes } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
+import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
@@ -52,8 +53,15 @@ export function createRenderer(highlight: Highlight): Render {
 
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
-async function toHtml({ markdown, footnotes }: Markdown, highlight: Highlight, source: string): Promise<string> {
-  const lexed = markdown.lexer(source);
+async function toHtml(
+  { markdown, frontmatter, footnotes }: Markdown,
+  highlight: Highlight,
+  source: string,
+): Promise<string> {
+  // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
+  const { token: front, body } = frontmatter.split(source.replace(/\r\n?/g, "\n"));
+  const lexed = markdown.lexer(body);
+  if (front) lexed.unshift(front);
   const section = footnotes.section(lexed);
   const tokens = markLines(lexed);
   // Before the closing marker, so that marker still stands for the end of the document.
@@ -90,6 +98,7 @@ async function highlightBlock(token: Tokens.Code, highlight: Highlight): Promise
 
 interface Markdown {
   markdown: Marked;
+  frontmatter: Frontmatter;
   footnotes: Footnotes;
 }
 
@@ -98,8 +107,16 @@ function markdownFor(shortcodes: Shortcodes): Markdown {
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   // True while a heading's slug text is written: GitHub makes the slug of `## Hi :tada:` from the shortcode.
   let slugging = false;
-  const footnoteMarkdown = footnotes(() => slugging);
-  const markdown = new Marked(markedGitHubAlerts(alertOptions), emojiExtension(shortcodes, () => slugging), footnoteMarkdown.extension, {
+  const plain = (): boolean => slugging;
+  const notes = footnotes(plain);
+  const front = frontmatter();
+  const extensions = [
+    front.extension,
+    markedGitHubAlerts(alertOptions),
+    emojiExtension(shortcodes, plain),
+    notes.extension,
+  ];
+  const markdown = new Marked(...extensions, {
     gfm: true,
     renderer: {
       html({ text }) {
@@ -131,7 +148,7 @@ function markdownFor(shortcodes: Shortcodes): Markdown {
       },
     },
   });
-  return { markdown, footnotes: footnoteMarkdown };
+  return { markdown, frontmatter: front, footnotes: notes };
 }
 
 // Puts <!--line:N--> before each top-level block, N being its 1-based source line, and one after the last block
