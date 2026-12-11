@@ -1,8 +1,9 @@
-import { Marked } from "marked";
+import { Marked, Renderer } from "marked";
 import type { Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
+import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
 export interface PageColors {
   bg: string;
@@ -81,6 +82,15 @@ function markdownFor(): Marked {
     renderer: {
       html({ text }) {
         return filterTags(text);
+      },
+      link(token) {
+        if (isDroppedUrl(token.href) || isBareFtpLink(token)) return this.parser.parseInline(token.tokens);
+        return Renderer.prototype.link.call(this, { ...token, href: inPageHref(token.href) });
+      },
+      image(token) {
+        if (!isDroppedUrl(token.href)) return false;
+        // GitHub keeps such an image without a source. marked's markup starts with the source attribute.
+        return Renderer.prototype.image.call(this, { ...token, href: "" }).replace(/^<img src=""/, "<img");
       },
       heading({ tokens, depth }) {
         const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
