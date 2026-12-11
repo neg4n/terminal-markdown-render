@@ -100,19 +100,27 @@ const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, san
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
 // The page as parts; see Render. With `highlightWait`, the render waits at most that many milliseconds for the
-// highlighter, and code it does not have by then shows plain.
+// highlighter, and code it does not have by then shows plain. With `diagramWait`, it waits at most that many
+// milliseconds for the diagrams it has to draw, and those not drawn by then show as code.
 export type RenderParts = (
   source: string,
   title: string,
   colors: PageColors,
   signal?: AbortSignal,
-  options?: { highlightWait?: number },
+  options?: RenderOptions,
 ) => Promise<RenderedParts>;
+
+export interface RenderOptions {
+  highlightWait?: number;
+  diagramWait?: number;
+}
 
 export interface RenderedParts extends PageParts {
   // The highlighting the render stopped waiting for, which goes on and fills the cache: it settles true once it put
   // spans in the cache that a render would now find, false when it put none there. Null when the render waited.
   highlighting: Promise<boolean> | null;
+  // The same for the drawing of the diagrams: true once it put an image in the cache, false when it put none there.
+  diagrams: Promise<boolean> | null;
 }
 
 export function createRenderer(options: RendererOptions): Render {
@@ -127,18 +135,19 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
   const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength, renders });
   const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
   const inFlight = new Map<string, Promise<Highlighting>>();
+  const drawing = new Map<string, Promise<Drawn>>();
   return async (source, title, colors, signal, options) => {
     markdown ??= markdownFor(budgets.formulas, renders);
     const use = renders.begin();
     let finished = false;
     try {
-      const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images, use));
-      const { prelude, blocks, tail, patchable, headings, icons, math, highlighting } = await toHtml(
+      const draw = diagram && ((code: string) => drawImage(code, colors.scheme, { diagram, images, drawing }, use));
+      const { prelude, blocks, tail, patchable, headings, icons, math, highlighting, diagrams } = await toHtml(
         markdown,
         { highlight, painted, inFlight, draw, use },
         source,
         signal,
-        options?.highlightWait,
+        options ?? {},
       );
       // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
@@ -148,7 +157,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
 <style>${style}</style></head>
 <body>${iconSprite(icons)}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
       finished = true;
-      return { shell, blocks, tail, outline: entries, patchable, highlighting };
+      return { shell, blocks, tail, outline: entries, patchable, highlighting, diagrams };
     } finally {
       renders.end(use, finished);
     }
@@ -170,8 +179,10 @@ async function toHtml(
   { draw, ...painters }: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
-  highlightWait: number | undefined,
-): Promise<Pick<Parsed, "headings" | "icons"> & Content & Pick<RenderedParts, "highlighting"> & { math: boolean }> {
+  { highlightWait, diagramWait }: RenderOptions,
+): Promise<
+  Pick<Parsed, "headings" | "icons"> & Content & Pick<RenderedParts, "highlighting" | "diagrams"> & { math: boolean }
+> {
   // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
   // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
@@ -213,12 +224,11 @@ async function toHtml(
   if (math) await loadMath();
   signal?.throwIfAborted();
   const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightWait);
-  // One at a time, in document order: the diagram window does one thing at a time.
-  for (const block of diagrams) {
-    signal?.throwIfAborted();
-    await drawDiagram(block, draw);
-  }
   signal?.throwIfAborted();
+  const drawing = drawDiagrams(diagrams, draw, signal);
+  const drawn = diagramWait === undefined ? await drawing.then(() => true) : await settlesWithin(drawing, diagramWait);
+  signal?.throwIfAborted();
+  const later = { highlighting, diagrams: drawn ? null : drawing };
   const { prelude, blocks, notes, endLine, balanced, held, ...parsed } = parse(
     tokens,
     section,
@@ -228,7 +238,7 @@ async function toHtml(
   );
   if (balanced) {
     const patchable = !held && prelude === "";
-    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, highlighting };
+    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, ...later };
   }
   // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
   const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
@@ -239,7 +249,7 @@ async function toHtml(
     tail: { line: endLine, html: settled },
     patchable: false,
     math,
-    highlighting,
+    ...later,
   };
 }
 
@@ -250,7 +260,7 @@ interface BlockPainters {
   // The highlighting of each code a render is waiting for, so another render that needs the code waits for the same.
   inFlight: Map<string, Promise<Highlighting>>;
   // The image of a diagram, or null.
-  draw: ((code: string) => Promise<string | null>) | undefined;
+  draw: ((code: string) => Promise<Drawn>) | undefined;
   // The id of the render, which keeps what it uses in the caches.
   use: number;
 }
@@ -258,16 +268,47 @@ interface BlockPainters {
 // The image of each Mermaid block that could be drawn.
 const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 
+// Draws the diagrams one at a time, in document order: the diagram window does one thing at a time. Stops once the
+// signal is aborted. Settles true when it put any image in the cache.
+async function drawDiagrams(
+  tokens: Tokens.Code[],
+  draw: BlockPainters["draw"],
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  let cached = false;
+  for (const token of tokens) {
+    if (signal?.aborted) break;
+    if (await drawDiagram(token, draw)) cached = true;
+  }
+  return cached;
+}
+
 // A diagram that cannot be drawn, or whose drawing is not an SVG document, leaves the block as plain code. Mermaid's
-// SVG keeps HTML and CSS from the document, so the page shows it as an image and never as markup.
-async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<void> {
-  if (!draw) return;
+// SVG keeps HTML and CSS from the document, so the page shows it as an image and never as markup. Gives whether the
+// drawing put the image in the cache.
+async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<boolean> {
+  if (!draw) return false;
   try {
-    const image = await draw(token.text);
+    const { image, cached } = await draw(token.text);
     if (image !== null) DIAGRAMS.set(token, image);
+    return cached;
   } catch {
     // The block stays plain code, so one failing diagram does not fail the page.
+    return false;
   }
+}
+
+// The image of a diagram, or null, and whether drawing it now put it in the cache.
+interface Drawn {
+  image: string | null;
+  cached: boolean;
+}
+
+interface Drawing {
+  diagram: Diagram;
+  images: Lru<string, string>;
+  // The drawing of each diagram a render is waiting for, so another render that needs it waits for the same.
+  drawing: Map<string, Promise<Drawn>>;
 }
 
 // The image of a diagram, from the images drawn lately or drawn now. A diagram that cannot be drawn is not kept, so
@@ -275,17 +316,31 @@ async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Pro
 async function drawImage(
   code: string,
   scheme: ColorScheme,
-  diagram: Diagram,
-  images: Lru<string, string>,
+  { diagram, images, drawing }: Drawing,
   use: number,
-): Promise<string | null> {
+): Promise<Drawn> {
   const key = `${scheme}:${code}`;
   const cached = images.get(key, use);
-  if (cached !== undefined) return cached;
-  const svg = await diagram(code, scheme);
-  const image = svg === null ? null : diagramImage(svg);
-  if (image !== null) images.set(key, image, use);
-  return image;
+  if (cached !== undefined) return { image: cached, cached: false };
+  let pending = drawing.get(key);
+  if (!pending) {
+    const drawn = (async (): Promise<Drawn> => {
+      const svg = await diagram(code, scheme);
+      const image = svg === null ? null : diagramImage(svg);
+      if (image !== null) images.set(key, image, use);
+      return { image, cached: image !== null };
+    })();
+    const forget = (): void => {
+      if (drawing.get(key) === drawn) drawing.delete(key);
+    };
+    drawn.then(forget, forget);
+    drawing.set(key, drawn);
+    pending = drawn;
+  }
+  const drawn = await pending;
+  // Drawn for another render, it is used by this one too.
+  if (drawn.image !== null) images.get(key, use);
+  return drawn;
 }
 
 const FENCE_INFO = /^ {0,3}(?:`{3,}|~{3,})(.*)/;
