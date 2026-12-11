@@ -290,6 +290,7 @@ function stylesheet(colors: PageColors): string {
   th, td { border: 1px solid ${hairline}; padding: 6px 12px; }
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
+  body > img { display: block; margin: 0 0 1em; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
   .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
