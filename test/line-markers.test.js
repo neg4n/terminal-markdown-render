@@ -1,0 +1,24 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const { renderBody } = require("./renderer");
+
+test("a line marker precedes each top-level block with its source line", async () => {
+  const source = "# Title\n\nFirst paragraph\nstill first.\n\n- one\n- two\n\n```js\nx\n```\n";
+  const body = await renderBody(source);
+  assert.match(body, /^<!--line:1--><h1/);
+  assert.match(body, /<!--line:3--><p>First paragraph/);
+  assert.match(body, /<!--line:6--><ul>/);
+  assert.match(body, /<!--line:9--><pre>/);
+  assert.match(body, /<!--line:12-->$/);
+});
+
+test("the closing marker follows the last line when the file has no final newline", async () => {
+  const body = await renderBody("one\n\ntwo");
+  assert.match(body, /<!--line:3--><p>two<\/p>\n<!--line:4-->$/);
+});
+
+test("blocks nested in a list get no markers of their own", async () => {
+  const body = await renderBody("- one\n\n  nested paragraph\n");
+  assert.deepEqual([...body.matchAll(/<!--line:(\d+)-->/g)].map((match) => match[1]), ["1", "4"]);
+});
