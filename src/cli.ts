@@ -8,12 +8,17 @@ import { callerTty, cannotOpenPanes, detect } from "@zenbu-labs/pixel/terminal";
 import type { Direction } from "@zenbu-labs/pixel/terminal";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
+       terminal-markdown-render --skill
 
 Previews a Markdown file in this terminal pane. With --split, or when stdout is
 not a terminal, the preview opens in a new pane next to this one.
 
+AI agents: run terminal-markdown-render --skill to print the usage guidelines.
+
 Keys: q or ctrl+c quits.
 `;
+
+const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
 
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
 
@@ -26,7 +31,12 @@ interface Options {
 main().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
 
 async function main(): Promise<void> {
-  const options = parseOptions(process.argv.slice(2));
+  const commandLine = parseCommandLine(process.argv.slice(2));
+  if (commandLine.values.skill) {
+    process.stdout.write(fs.readFileSync(SKILL));
+    return;
+  }
+  const options = parseOptions(commandLine);
   if (options.split || !process.stdout.isTTY) {
     await openPane(options);
     return;
@@ -34,8 +44,7 @@ async function main(): Promise<void> {
   process.exit(await preview(options.file));
 }
 
-function parseOptions(argv: string[]): Options {
-  const { values, positionals } = parseCommandLine(argv);
+function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLine>): Options {
   if (values.help) {
     process.stdout.write(USAGE);
     process.exit(0);
@@ -56,6 +65,7 @@ function parseCommandLine(argv: string[]) {
         split: { type: "string" },
         size: { type: "string" },
         help: { type: "boolean", short: "h" },
+        skill: { type: "boolean" },
       },
     });
   } catch (error) {

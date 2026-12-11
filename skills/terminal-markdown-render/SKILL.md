@@ -1,0 +1,43 @@
+---
+name: terminal-markdown-render
+description: Show a Markdown file to the user as rendered HTML in a terminal pane next to the conversation, with live reload. Use it when the user asks to preview, render, open or show a Markdown file, and when you have written a document the user will read in the terminal, such as a plan, a report, a README or notes. Covers how to open the preview from an agent, what updates without you, and which Markdown renders.
+---
+
+# terminal-markdown-render
+
+Renders a Markdown file with a real browser engine and draws the page in a terminal pane. The user reads the rendered page while you keep working in your own pane.
+
+## Open a preview
+
+```sh
+terminal-markdown-render path/to/file.md
+```
+
+When an agent runs the command, the preview opens in a new pane to the right of the agent's pane and the command returns at once with exit code 0. The preview keeps running in that pane until the user quits it with `q` or `ctrl+c`.
+
+- The file must exist, so write it first.
+- `--split right|left|down|up` picks the side. `--size 0.4` sets the new pane's share of the split, from 0.2 to 0.95.
+- If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. The first run downloads a browser runtime of about 260 MB, so tell the user before you start it.
+
+## Edit the file, do not reopen it
+
+The preview reloads when the file changes on disk and keeps its scroll position. After an edit, do nothing. A second run opens a second preview of the same file.
+
+A link to another `.md` file opens that file in the same preview, and the preview then reloads when that file changes. Web links open in the user's browser.
+
+## What renders
+
+- GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks.
+- Fenced code blocks, highlighted when the fence names a language.
+- GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`.
+- Images from a relative path or from the web.
+- Raw HTML. Scripts do not run.
+
+Mermaid diagrams and math do not render. They show as plain code or text, so use a table, a list or an image.
+
+## When it fails
+
+- `unrecognized terminal` or `could not open pane`: the command cannot open a pane in this terminal. Give the user the command to run in a pane of their own.
+- `no such file`: the path is wrong, or the file is not written yet.
+
+The preview needs a terminal with the Kitty graphics protocol, such as Rex, kitty, Ghostty or WezTerm.
