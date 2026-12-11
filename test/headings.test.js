@@ -42,6 +42,29 @@ test("a heading without letters or digits gets no id, and later ones are numbere
   assert.deepEqual(headings, ["<h1>", '<h1 id="-1">', '<h1 id="-2">', '<h1 id="usage">']);
 });
 
+test("raw HTML tags add nothing to a heading's id, label or outline entry, and emoji show as emoji", async () => {
+  const source = '## <a name="install"></a>Install\n\n## <code>foo()</code> API\n\n## :rocket: Features\n';
+  const html = await createRenderer({ highlight: fakeHighlighter().highlight, fileUrl })(source, "test", colors);
+  const headings = [...html.matchAll(/<h2 id="([^"]*)">[\s\S]*?aria-label="Permalink: ([^"]*)"/g)];
+  assert.deepEqual(
+    headings.map((match) => [match[1], match[2]]),
+    [
+      ["install", "Install"],
+      ["foo-api", "foo() API"],
+      ["rocket-features", "🚀 Features"],
+    ],
+  );
+  const entries = [...html.matchAll(/<li class="outline-level-0"><a href="#([^"]*)">([^<]*)<\/a>/g)];
+  assert.deepEqual(
+    entries.map((match) => [match[1], match[2]]),
+    [
+      ["install", "Install"],
+      ["foo-api", "foo() API"],
+      ["rocket-features", "🚀 Features"],
+    ],
+  );
+});
+
 test("each document numbers its headings from scratch", async () => {
   await renderBody("# Usage\n");
   const body = await renderBody("# Usage\n");
