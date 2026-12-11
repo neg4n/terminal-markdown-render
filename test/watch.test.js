@@ -26,6 +26,14 @@ fs.watch = (...args) => {
   return watcher;
 };
 
+// The stats the app makes of each file.
+const stats = new Map();
+const stat = fs.promises.stat;
+fs.promises.stat = (target, ...rest) => {
+  stats.set(target, (stats.get(target) ?? 0) + 1);
+  return stat(target, ...rest);
+};
+
 const directory = path.join(userData, "docs");
 fs.mkdirSync(directory);
 const file = path.join(directory, "README.md");
@@ -63,11 +71,13 @@ test("a save that renames a new file over the shown one reloads", async () => {
   assert.equal(pane.reloads, before + 1);
 });
 
-test("a write to another file in the directory does not reload", async () => {
+test("a write to another file in the directory checks the shown file but does not reload", async () => {
   await wait(300);
   const before = pane.reloads;
+  const checks = stats.get(file) ?? 0;
   fs.writeFileSync(path.join(directory, "other.md"), "# Other\n");
   await wait(300);
+  assert.ok((stats.get(file) ?? 0) > checks, "the event checks the shown file");
   assert.equal(pane.reloads, before);
 });
 
@@ -93,5 +103,20 @@ test("a directory fs.watch cannot watch leaves the poll to see saves", async () 
   await wait(300);
   assert.equal(pane.reloads, before);
   poll(other);
+  assert.equal(await reloaded(before + 1), before + 1);
+});
+
+test("a file opened by a name in another case reloads on a write through its name on disk", async (t) => {
+  watchFails = false;
+  const folder = path.join(userData, "case");
+  fs.mkdirSync(folder);
+  const onDisk = path.join(folder, "README.md");
+  const opened = path.join(folder, "readme.md");
+  fs.writeFileSync(onDisk, "# One\n");
+  if (!fs.existsSync(opened)) return t.skip("the volume tells names apart by case");
+  pane.load(url(opened));
+  await wait(100);
+  const before = pane.reloads;
+  fs.writeFileSync(onDisk, "# Two\n");
   assert.equal(await reloaded(before + 1), before + 1);
 });

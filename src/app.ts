@@ -115,8 +115,8 @@ let shownFile: string | null = null;
 let lastStat = "";
 let checking = false;
 let checkAgain = false;
-// A watcher for each directory that holds watched or shownFile, with the names of those files in it.
-const directories = new Map<string, { watcher: fs.FSWatcher; names: Set<string> }>();
+// A watcher for each directory that holds watched or shownFile.
+const directories = new Map<string, fs.FSWatcher>();
 let lastInput = 0;
 let syncedTo = "";
 // The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
@@ -369,46 +369,40 @@ function onFileChange(): void {
 
 // The poll sees a save up to POLL_MS late, so an event in the directory of the file checks it at once. The
 // directory, not the file: an editor that saves by renaming a new file over the old one replaces the file a
-// watcher on it would follow. Some platforms name no file in an event. Without a watcher, the poll alone sees saves.
+// watcher on it would follow. Any event checks, whatever file it names: platforms differ in the name they report,
+// some report none, and on a volume that ignores case the name on disk can differ from the one the file was opened
+// by. The stat decides whether the file changed. Without a watcher, the poll alone sees saves.
 function watchDirectories(): void {
-  const wanted = new Map<string, Set<string>>();
+  const wanted = new Set<string>();
   for (const target of [watched, shownFile]) {
-    if (!target) continue;
-    const directory = path.dirname(target);
-    const names = wanted.get(directory) ?? new Set<string>();
-    names.add(path.basename(target));
-    wanted.set(directory, names);
+    if (target) wanted.add(path.dirname(target));
   }
-  for (const [directory, { watcher }] of directories) {
+  for (const [directory, watcher] of directories) {
     if (wanted.has(directory)) continue;
     watcher.close();
     directories.delete(directory);
   }
-  for (const [directory, names] of wanted) {
-    const current = directories.get(directory);
-    if (current) current.names = names;
-    else watchDirectory(directory, names);
+  for (const directory of wanted) {
+    if (!directories.has(directory)) watchDirectory(directory);
   }
 }
 
-function watchDirectory(directory: string, names: Set<string>): void {
+function watchDirectory(directory: string): void {
   let watcher: fs.FSWatcher;
   try {
-    watcher = fs.watch(directory, { persistent: false }, (_event, name) => {
-      if (name === null || directories.get(directory)?.names.has(name)) checkFile();
-    });
+    watcher = fs.watch(directory, { persistent: false }, checkFile);
   } catch {
     return;
   }
   watcher.on("error", () => {
     watcher.close();
-    if (directories.get(directory)?.watcher === watcher) directories.delete(directory);
+    if (directories.get(directory) === watcher) directories.delete(directory);
   });
-  directories.set(directory, { watcher, names });
+  directories.set(directory, watcher);
 }
 
 function unwatchDirectories(): void {
-  for (const { watcher } of directories.values()) watcher.close();
+  for (const watcher of directories.values()) watcher.close();
   directories.clear();
 }
 process.on("exit", unwatchDirectories);
