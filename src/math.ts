@@ -4,6 +4,7 @@ import path from "node:path";
 import { renderToString } from "katex";
 import type { MarkedExtension, Token, Tokens } from "marked";
 
+import { createLru } from "./lru";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -17,7 +18,7 @@ export const MATH_TOKENS = new Set(["math", "mathBlock"]);
 // opens only when no whitespace follows it and closes only when no whitespace or backslash comes before it and no
 // digit after it, so `$5 and $10` stays text. Code spans and code blocks are lexed by marked before a `$` in them
 // is reached. While `plain()` is true a formula renders as written, which heading slugs are made from.
-export function mathExtension(plain: () => boolean): InlineExtension {
+export function mathExtension(plain: () => boolean, renderFormula: FormulaRenderer): InlineExtension {
   const formulas = new WeakMap<Tokens.Generic, Formula>();
   const findInline = searcher();
   const findBlock = searcher();
@@ -32,7 +33,7 @@ export function mathExtension(plain: () => boolean): InlineExtension {
     const formula = formulas.get(generic);
     if (!formula) return "";
     if (plain()) return generic.raw;
-    const html = renderMath(formula.tex, formula.display);
+    const html = renderFormula(formula.tex, formula.display);
     return generic.type === "mathBlock" ? `<div class="math-block">${html}</div>\n` : html;
   }
 
@@ -126,8 +127,23 @@ function searcher(): Search {
   };
 }
 
-export function renderMath(tex: string, display: boolean): string {
-  return renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
+export type FormulaRenderer = (tex: string, display: boolean) => string;
+
+// KaTeX's HTML for the formulas rendered lately, up to this many characters of HTML.
+const FORMULA_BUDGET = 4_000_000;
+
+// Renders a formula with KaTeX, which gives the same HTML for the same TeX and display mode, so a formula rendered
+// lately is not rendered again.
+export function formulaRenderer(): FormulaRenderer {
+  const rendered = createLru<string, string>({ budget: FORMULA_BUDGET, measure: (_key, html) => html.length });
+  return (tex, display) => {
+    const key = `${display ? "display" : "inline"}:${tex}`;
+    const cached = rendered.get(key);
+    if (cached !== undefined) return cached;
+    const html = renderToString(tex, { displayMode: display, throwOnError: false, output: "html" });
+    rendered.set(key, html);
+    return html;
+  };
 }
 
 let style: Promise<string> | undefined;

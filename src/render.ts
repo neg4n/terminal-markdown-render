@@ -10,7 +10,7 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { createLru, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
-import { MATH_TOKENS, mathExtension, mathStyle, renderMath } from "./math";
+import { formulaRenderer, MATH_TOKENS, mathExtension, mathStyle } from "./math";
 import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
 import { outline, type OutlineHeading } from "./outline";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
@@ -215,7 +215,8 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   const notes = footnotes(plain);
   const front = frontmatter();
   const emoji = emojiExtension(shortcodes, () => writing === "slug");
-  const math = mathExtension(plain);
+  const renderFormula = formulaRenderer();
+  const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {
     const outer = writing;
     writing = mode;
@@ -278,7 +279,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
-        if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderMath(token.text, true)}</div>\n`;
+        if (languageOf(token) === MATH_LANGUAGE) return `<div class="math-block">${renderFormula(token.text, true)}</div>\n`;
         const image = DIAGRAMS.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
