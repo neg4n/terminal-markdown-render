@@ -99,6 +99,20 @@ function ids(body) {
   return [...body.matchAll(/ id="([^"]*)"/g)].map((match) => match[1]);
 }
 
+test("every footnote reference has an id of its own, and each back link points at its reference", async () => {
+  const body = await renderBody("a[^x] b[^x] c[^x-2] d[^x-2]\n\n[^x]: X\n[^x-2]: Y\n");
+  const references = [...body.matchAll(/<a href="#(fn-[^"]*)" id="([^"]*)" data-footnote-ref/g)];
+  const referenceIds = references.map((match) => match[2]);
+  assert.equal(new Set(referenceIds).size, 4, referenceIds.join(" "));
+  assert.equal(new Set(ids(body)).size, ids(body).length, ids(body).join(" "));
+  // In each note, its back links in order, each to the reference of that note at the same place.
+  for (const [, note, content] of body.matchAll(/<li id="([^"]*)">([\s\S]*?)<\/li>/g)) {
+    const backLinks = [...content.matchAll(/<a href="#([^"]*)" data-footnote-backref/g)].map((match) => match[1]);
+    const ownReferences = references.filter((match) => match[1] === note).map((match) => match[2]);
+    assert.deepEqual(backLinks, ownReferences, note);
+  }
+});
+
 test("a heading does not take an id the footnotes use", async () => {
   const label = await renderBody("[^named]\n\n[^named]: # Footnote label\n");
   assert.deepEqual(ids(label), ["fnref-named", "footnote-label", "fn-named", "footnote-label-1"]);

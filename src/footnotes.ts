@@ -7,8 +7,8 @@ interface Definition {
   // As written in the definition; ids and links are made from it.
   readonly label: string;
   readonly content: Token[];
-  // The references that count, from `section`.
-  references: number;
+  // The ids of the references that count, in order, from `section`.
+  references: string[];
   // Its place among the listed notes, 0 while it is not listed.
   number: number;
 }
@@ -16,8 +16,8 @@ interface Definition {
 interface Reference {
   readonly label: string;
   readonly number: number;
-  // 1 for the first reference to a note, 2 for the second, and so on.
-  readonly occurrence: number;
+  // As the browser reads it.
+  readonly id: string;
 }
 
 // Calls `visit` with each token of `tokens` and every token inside it, in reading order.
@@ -74,7 +74,7 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
           const key = normalize(definition.label);
           const content = level(this.lexer, () => this.lexer.blockTokens(definition.text, []));
           // As in cmark-gfm, the first definition of a label wins.
-          if (!definitions.has(key)) definitions.set(key, { label: definition.label, content, references: 0, number: 0 });
+          if (!definitions.has(key)) definitions.set(key, { label: definition.label, content, references: [], number: 0 });
           return { type: "footnoteDefinition", raw: definition.raw };
         },
         renderer: () => "",
@@ -98,10 +98,8 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
           const reference = references.get(token);
           if (!reference) return false;
           if (plain()) return String(reference.number);
-          const label = escapeHtml(reference.label);
-          const suffix = reference.occurrence > 1 ? `-${reference.occurrence}` : "";
           return (
-            `<sup><a href="#fn-${label}" id="fnref-${label}${suffix}" data-footnote-ref ` +
+            `<sup><a href="#fn-${escapeHtml(reference.label)}" id="${escapeHtml(reference.id)}" data-footnote-ref ` +
             `aria-describedby="footnote-label">${reference.number}</a></sup>`
           );
         },
@@ -123,12 +121,16 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
 
   function section(tokens: Token[], walk: Walk): Tokens.Generic | undefined {
     const cited: Definition[] = [];
+    const used = new Set<string>();
     const cite = (token: Token): void => {
       const definition = targets.get(token);
       if (!definition) return;
       if (definition.number === 0) definition.number = cited.push(definition);
-      definition.references += 1;
-      references.set(token, { label: definition.label, number: definition.number, occurrence: definition.references });
+      // The second reference to `x` is `fnref-x-2`, which the first reference to `x-2` would also be.
+      const occurrence = definition.references.length + 1;
+      const id = uniqueId(used, `fnref-${definition.label}${occurrence > 1 ? `-${occurrence}` : ""}`);
+      definition.references.push(id);
+      references.set(token, { label: definition.label, number: definition.number, id });
     };
     walk(tokens, cite);
     // A listed note can reference further notes, which are listed after it.
@@ -145,25 +147,29 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
 
   function ids(section: Tokens.Generic): string[] {
     const reserved = [SECTION_ID];
-    for (const { label, references } of sections.get(section) ?? []) {
-      reserved.push(`fn-${label}`, `fnref-${label}`);
-      for (let occurrence = 2; occurrence <= references; occurrence++) reserved.push(`fnref-${label}-${occurrence}`);
-    }
+    for (const { label, references } of sections.get(section) ?? []) reserved.push(`fn-${label}`, ...references);
     return reserved;
   }
 
   return { extension, section, ids };
 }
 
+function uniqueId(used: Set<string>, base: string): string {
+  let id = base;
+  for (let count = 1; used.has(id); count++) id = `${base}-${count}`;
+  used.add(id);
+  return id;
+}
+
 // GitHub ends the note's last paragraph with the back links, or puts them after its last block when that is not a
 // paragraph. Each further reference gets its own back link, marked with its occurrence.
 function item(definition: Definition, number: number, html: string): string {
   const label = escapeHtml(definition.label);
-  const backLinks = Array.from({ length: definition.references }, (_, index) => {
+  const backLinks = definition.references.map((id, index) => {
     const suffix = index === 0 ? "" : `-${index + 1}`;
     const mark = index === 0 ? "↩" : `↩<sup>${index + 1}</sup>`;
     return (
-      `<a href="#fnref-${label}${suffix}" data-footnote-backref ` +
+      `<a href="#${escapeHtml(id)}" data-footnote-backref ` +
       `aria-label="Back to reference ${number}${suffix}">${mark}</a>`
     );
   }).join(" ");
