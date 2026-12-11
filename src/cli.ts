@@ -9,6 +9,7 @@ import type { Direction } from "@zenbu-labs/pixel/terminal";
 
 import { CLI_PID_ENV } from "./alive";
 import { fileProblem, placement } from "./args";
+import { forwardSignals } from "./signals";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
        terminal-markdown-render --skill
@@ -25,8 +26,10 @@ const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "
 
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
 
-// pixel passes these on to Electron, and the CLI then exits with pixel.
+// pixel passes these on to Electron, and the CLI then exits with pixel. pixel gets SIGKILL when it is still
+// running KILL_AFTER_MS later, or at a second signal.
 const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
+const KILL_AFTER_MS = 3000;
 
 interface Options {
   file: string;
@@ -132,7 +135,7 @@ function preview(file: string): Promise<number> {
     stdio: "inherit",
     env: { ...process.env, [CLI_PID_ENV]: String(process.pid) },
   });
-  for (const signal of FORWARDED_SIGNALS) process.on(signal, () => child.kill(signal));
+  forwardSignals({ child, signals: FORWARDED_SIGNALS, source: process, graceMs: KILL_AFTER_MS });
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code ?? 1));
