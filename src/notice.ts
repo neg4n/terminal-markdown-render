@@ -33,17 +33,27 @@ export const MAX_MARKDOWN_BYTES = 32 * 1024 * 1024;
 // Why a file cannot be served, or null when it can. Only a regular file of at most `maxBytes` is read: a device,
 // such as a link to /dev/zero, or a pipe would be read without end or never answer.
 export async function servingProblem(file: string, maxBytes: number): Promise<Notice | null> {
+  const checked = await servingStats(file, maxBytes);
+  return checked.kind === "problem" ? checked.notice : null;
+}
+
+// The stats of a file that can be served, or why it cannot; see servingProblem.
+export async function servingStats(
+  file: string,
+  maxBytes: number,
+): Promise<{ kind: "stats"; stats: fs.Stats } | { kind: "problem"; notice: Notice }> {
   let stats: fs.Stats;
   try {
     stats = await fs.promises.stat(file);
   } catch (error) {
-    return readFailure(error);
+    return { kind: "problem", notice: readFailure(error) };
   }
-  if (!stats.isFile()) return NOT_REGULAR;
+  if (!stats.isFile()) return { kind: "problem", notice: NOT_REGULAR };
   if (stats.size > maxBytes) {
-    return { status: 413, reason: `The file is too large to preview: over ${maxBytes / (1024 * 1024)} MiB.` };
+    const reason = `The file is too large to preview: over ${maxBytes / (1024 * 1024)} MiB.`;
+    return { kind: "problem", notice: { status: 413, reason } };
   }
-  return null;
+  return { kind: "stats", stats };
 }
 
 export function readFailure(error: unknown): Notice {

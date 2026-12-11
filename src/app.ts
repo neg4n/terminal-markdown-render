@@ -10,7 +10,15 @@ import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { copyHref, parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
-import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, renderFailure, servingProblem } from "./notice";
+import {
+  MAX_MARKDOWN_BYTES,
+  NOT_FOUND,
+  noticePage,
+  readFailure,
+  renderFailure,
+  servingProblem,
+  servingStats,
+} from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { applyPatch, GENERATION, generationMeta, scrollToLine, TOP_LINE } from "./page-script";
@@ -79,6 +87,10 @@ interface Rendered {
   // See RenderedParts.
   highlighting: Promise<boolean> | null;
 }
+// A page served, with the stat key its file had before the page read it.
+interface Answer extends Omit<Rendered, "html"> {
+  stat: string;
+}
 interface Rendering {
   source: string;
   colorsKey: string;
@@ -86,9 +98,12 @@ interface Rendering {
   page: Promise<Rendered>;
 }
 
-// What reading and rendering a Markdown file gave: its page, a notice that says why it has none, or nothing because
-// a render of other content for the file stopped this one.
-type Reading = { kind: "page"; page: Rendered } | { kind: "notice"; notice: Notice } | { kind: "stopped" };
+// What reading and rendering a Markdown file gave: its page with the stat key the file had before it was read, a
+// notice that says why it has none, or nothing because a render of other content for the file stopped this one.
+type Reading =
+  | { kind: "page"; page: Rendered; stat: string }
+  | { kind: "notice"; notice: Notice }
+  | { kind: "stopped" };
 
 // A page served or patched, with the generation the app gave it.
 interface Shown {
@@ -103,7 +118,7 @@ const rendering = new Map<string, Rendering>();
 // The parts of the pages lately served for each file, by the generation stamped in each, until a page finishes
 // loading and takes the one it was built from. A document that shows itself as an image is served again for the
 // image, so the latest answer need not be the page's.
-const served = new Map<string, Map<number, Omit<Rendered, "html">>>();
+const served = new Map<string, Map<number, Answer>>();
 const SERVED_PER_FILE = 4;
 // The page on screen, when it is a page of the watched file that a save can patch.
 let screen: Shown | null = null;
@@ -116,7 +131,8 @@ let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
 let shownFile: string | null = null;
-// The stat of watched as last seen, by the poll or after an event in its directory. A change reloads.
+// The stat of watched as last seen, by the poll, after an event in its directory, or as the answer the page on screen
+// was built from read it. A change updates the page.
 let lastStat = "";
 let checking = false;
 let checkAgain = false;
@@ -590,13 +606,19 @@ function takeServed(url: string): void {
   void callPage(GENERATION).then((generation) => {
     if (typeof generation !== "number" || navigation !== navigations) return;
     const answer = answers.get(generation);
-    if (answer) onScreen({ file: target, parts: answer.parts, generation }, answer.highlighting);
+    if (!answer) return;
+    onScreen({ file: target, parts: answer.parts, generation }, answer.highlighting);
+    // The file was watched only from the load on, so a write since the answer read it is checked for now. The stat
+    // is the one from before the read, so a write during the read counts too.
+    if (target !== watched) return;
+    lastStat = answer.stat;
+    checkFile();
   });
 }
 
-function remember(target: string, generation: number, { parts, highlighting }: Rendered): void {
-  const answers = served.get(target) ?? new Map<number, Omit<Rendered, "html">>();
-  answers.set(generation, { parts, highlighting });
+function remember(target: string, generation: number, answer: Answer): void {
+  const answers = served.get(target) ?? new Map<number, Answer>();
+  answers.set(generation, answer);
   for (const oldest of answers.keys()) {
     if (answers.size <= SERVED_PER_FILE) break;
     answers.delete(oldest);
@@ -616,7 +638,8 @@ async function serve(target: string): Promise<Response> {
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
-      remember(target, generation, reading.page);
+      const { parts, highlighting } = reading.page;
+      remember(target, generation, { parts, highlighting, stat: reading.stat });
       return htmlResponse(stamped(reading.page.html, generation), 200);
     }
     case "notice":
@@ -628,8 +651,8 @@ async function serve(target: string): Promise<Response> {
 }
 
 async function readPage(target: string): Promise<Reading> {
-  const problem = await servingProblem(target, MAX_MARKDOWN_BYTES);
-  if (problem) return { kind: "notice", notice: problem };
+  const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
+  if (checked.kind === "problem") return { kind: "notice", notice: checked.notice };
   let source: string;
   try {
     source = decodeSource(await fs.promises.readFile(target));
@@ -638,7 +661,7 @@ async function readPage(target: string): Promise<Reading> {
   }
   const job = renderingOf(target, source, pageColors(root.info.colors));
   try {
-    return { kind: "page", page: await job.page };
+    return { kind: "page", page: await job.page, stat: keyOf(checked.stats) };
   } catch (error) {
     if (job.controller.signal.aborted) return { kind: "stopped" };
     return { kind: "notice", notice: renderFailure(error) };
