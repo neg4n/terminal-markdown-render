@@ -34,7 +34,7 @@ function fakeHighlighter() {
 // Renders a document and returns the contents of <main>: the document without the page's controls.
 async function renderBody(source, highlight = fakeHighlighter().highlight) {
   const html = await createRenderer({ highlight })(source, "test", colors);
-  const main = /<body><main>([\s\S]*)<\/main>/.exec(html);
+  const main = /<main>([\s\S]*)<\/main>/.exec(html);
   if (!main) throw new Error(`no <main> in the rendered page: ${html}`);
   return main[1];
 }

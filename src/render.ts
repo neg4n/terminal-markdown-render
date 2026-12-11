@@ -11,7 +11,7 @@ import { escapeHtml } from "./html";
 import { createLru, type Lru } from "./lru";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { formulaRenderer, MATH_TOKENS, mathExtension, mathStyle } from "./math";
-import { CHECK_ICON, COPY_ICON, LINK_ICON } from "./octicons";
+import { iconSprite, iconUse, type Icon } from "./icons";
 import { outline, type OutlineHeading } from "./outline";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
@@ -77,13 +77,13 @@ export function createRenderer({ highlight, diagram }: RendererOptions): Render 
       markdownFor(shortcodes, filterHtml),
     );
     const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
-    const { html, headings, math } = await toHtml(await markdown, { highlight, painted, draw }, source, signal);
+    const { html, headings, icons, math } = await toHtml(await markdown, { highlight, painted, draw }, source, signal);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
     return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body><main>${html}</main>${outline(headings)}</body></html>`;
+<body>${iconSprite(icons)}<main>${html}</main>${outline(headings)}</body></html>`;
   };
 }
 
@@ -231,6 +231,8 @@ interface Parsed {
   html: string;
   // The headings that got an id, in document order.
   headings: OutlineHeading[];
+  // The icons the page refers to.
+  icons: Set<Icon>;
 }
 
 function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
@@ -239,6 +241,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
   const codeBlocksByParser = new WeakMap<object, number>();
   // The headings of the document being parsed. Parsing is synchronous, so one document is parsed at a time.
   let headings: OutlineHeading[] = [];
+  let icons = new Set<Icon>();
   // What is being written: the page, a heading's slug text, or plain text such as a heading's label or an image's
   // alt text. GitHub makes the slug of `## Hi :tada:` from the shortcode; plain text shows the emoji. Both show a
   // formula and a reference as written.
@@ -306,8 +309,9 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
         const text = textOf(this.parser, tokens, "text").trim();
         headings.push({ depth, id, text });
+        icons.add("link");
         // GitHub labels the permalink with the heading's text.
-        const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${LINK_ICON}</a>`;
+        const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${iconUse("link")}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
@@ -317,14 +321,16 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
         const pre = Renderer.prototype.code.call(this, token).replace(/\n$/, "");
+        icons.add("copy").add("check");
         return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
       },
     },
   });
   function parse(tokens: Token[]): Parsed {
     headings = [];
+    icons = new Set();
     const html = markdown.parser(tokens);
-    return { html, headings };
+    return { html, headings, icons };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
@@ -332,7 +338,7 @@ function markdownFor(shortcodes: Shortcodes, filterHtml: HtmlFilter): Markdown {
 // The page cannot run scripts, so the button is a link the app intercepts. It holds both icons; the stylesheet shows
 // the check while the app has the link marked as copied.
 function copyButton(block: number): string {
-  const icons = `<span class="copy-icon">${COPY_ICON}</span><span class="copied-icon">${CHECK_ICON}</span>`;
+  const icons = `<span class="copy-icon">${iconUse("copy")}</span><span class="copied-icon">${iconUse("check")}</span>`;
   return `<a class="copy" href="${copyHref(block)}" role="button" aria-label="Copy">${icons}</a>`;
 }
 

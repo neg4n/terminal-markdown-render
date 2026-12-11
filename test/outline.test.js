@@ -40,9 +40,12 @@ test("a document with fewer than two headings that have ids has no outline", asy
   }
 });
 
-test("the document and its line markers are inside main, the controls after it", async () => {
+test("the document and its line markers are inside main, the icon definitions before it, the controls after it", async () => {
   const html = await page("# One\n\n# Two\n");
-  assert.match(html, /<body><main><!--line:1--><h1 id="one">[\s\S]*<!--line:4-->\n?<\/main><button class="outline-toggle"/);
+  assert.match(
+    html,
+    /<body><svg [^>]*><symbol [\s\S]*?<\/svg><main><!--line:1--><h1 id="one">[\s\S]*<!--line:4-->\n?<\/main><button class="outline-toggle"/,
+  );
 });
 
 test("the outline sits at the top right and scrolls when long", async () => {

@@ -6,7 +6,7 @@ const { colors, fakeHighlighter } = require("./renderer");
 
 async function render(source, options, scheme = "dark") {
   const html = await createRenderer(options)(source, "test", { ...colors, scheme });
-  return /<body><main>([\s\S]*)<\/main>/.exec(html)[1];
+  return /<main>([\s\S]*)<\/main>/.exec(html)[1];
 }
 
 const flowchart = "```mermaid\ngraph TD\n  A --> B\n```\n";
