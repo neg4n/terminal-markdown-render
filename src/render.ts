@@ -70,7 +70,9 @@ function markdownFor(highlight: Highlight): Marked {
         slugsByParser.set(this.parser, slugs);
         const text = unescapeHtml(this.parser.parseInline(tokens, this.parser.textRenderer));
         const id = uniqueSlug(slugs, slugify(text));
-        return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+        // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
+        const attribute = id === "" ? "" : ` id="${id}"`;
+        return `<h${depth}${attribute}>${this.parser.parseInline(tokens)}</h${depth}>\n`;
       },
     },
   });
