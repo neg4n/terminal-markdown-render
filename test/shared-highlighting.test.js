@@ -6,8 +6,8 @@ const { createHighlighter } = require("../dist/highlight.js");
 const { createRenderer } = require("../dist/render.js");
 const { colors } = require("./renderer");
 
-const block = (letter) => "```js\n" + letter.repeat(90_000) + "\n```\n\n";
-// Five codes of 90,000 characters each go to the hidden window in three calls.
+const block = (letter) => "```js\n" + letter.repeat(45_000) + "\n```\n\n";
+// Five codes of 45,000 characters each go to the hidden window in three calls.
 const fiveBlocks = ["a", "b", "c", "d", "e"].map(block).join("");
 
 const paintedBlocks = (page) => page.match(/<code class="language-js"><span class="t-keyword">/g)?.length ?? 0;

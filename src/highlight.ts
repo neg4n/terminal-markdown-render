@@ -13,8 +13,9 @@ interface Lexer {
 
 // A code over this length is not sent and gets no spans.
 const MAX_CODE_LENGTH = 100_000;
-// The codes of a document go to the hidden page in calls of at most this many characters.
-const MAX_CALL_LENGTH = 200_000;
+// The codes of a document go to the hidden page in calls of at most this many characters, so a call has no more to
+// lex within the timeout than a single code of the longest length sent.
+const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
 
 // A lexer that fails is replaced and the call tried once more; a second failure turns highlighting off until the
 // app restarts. A call that fails or takes too long gives each of its codes no spans.
@@ -52,7 +53,8 @@ export function createHighlighter(): Highlight {
   };
   // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
   return async (codes, signal) => {
-    const sent = codes.filter((code) => code.length <= MAX_CODE_LENGTH);
+    // Each code is sent once, so a call that fails cannot replace the spans an earlier call gave a repeated code.
+    const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH);
     const spans = new Map<string, readonly Span[]>();
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
       if (signal?.aborted) break;
