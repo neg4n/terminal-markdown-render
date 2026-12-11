@@ -8,6 +8,7 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
 import { type HtmlFilter, loadHtmlFilter } from "./sanitize";
+import type { ColorScheme } from "./scheme";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
 export interface PageColors {
@@ -22,6 +23,7 @@ export interface PageColors {
   yellow: string;
   magenta: string;
   cyan: string;
+  scheme: ColorScheme;
 }
 
 export interface Span {
@@ -272,8 +274,10 @@ function unescapeHtml(text: string): string {
 }
 
 function stylesheet(colors: PageColors): string {
-  const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan } = colors;
+  const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan, scheme } = colors;
+  const otherScheme = scheme === "dark" ? "light" : "dark";
   return `
+  :root { color-scheme: ${scheme}; }
   html, body { margin: 0; background: ${bg}; color: ${fg}; }
   body { font: 15px/1.6 ${BODY_FONT}; padding: 28px 36px 64px; max-width: 860px; }
   h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.5em; font-weight: 600; }
@@ -302,6 +306,7 @@ function stylesheet(colors: PageColors): string {
   th { font-weight: 600; } tr:nth-child(2n) td { background: ${field}; }
   img { max-width: 100%; height: auto; }
   body > img { display: block; margin: 0 0 1em; }
+  img[src$="#gh-${otherScheme}-mode-only"] { display: none; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
   .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

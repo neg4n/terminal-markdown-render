@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
 import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
-import { net, protocol, shell } from "@zenbu-labs/pixel/electron";
+import { nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { createHighlighter } from "./highlight";
@@ -13,6 +13,7 @@ import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { createRenderer } from "./render";
 import type { PageColors } from "./render";
+import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
 
@@ -112,9 +113,11 @@ const root = createRoot({
     }
   },
   onColors() {
+    followTerminalScheme();
     void reload();
   },
 });
+followTerminalScheme();
 
 // A SIGKILL of the CLI or of pixel's launcher reaches nobody, so the app checks that both are still running.
 const cliPid = parsePid(process.env[CLI_PID_ENV]);
@@ -335,9 +338,16 @@ function isMarkdown(target: string): boolean {
   return target === mainFile || hasMarkdownExtension(target);
 }
 
+// prefers-color-scheme in the page follows the terminal instead of the operating system, so a <picture> picks the
+// source for the terminal's theme.
+function followTerminalScheme(): void {
+  nativeTheme.themeSource = colorScheme(makeTheme(root.info.colors).bg);
+}
+
 function pageColors(terminal: TerminalColors): PageColors {
   const theme = makeTheme(terminal);
   return {
+    scheme: colorScheme(theme.bg),
     bg: css(theme.bg),
     fg: css(theme.fg),
     muted: css(theme.muted),

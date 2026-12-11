@@ -12,6 +12,7 @@ const colors = {
   yellow: "#ffff00",
   magenta: "#ff00ff",
   cyan: "#00ffff",
+  scheme: "dark",
 };
 
 // Marks the first word of each code block as a keyword and records every code block it was given.
