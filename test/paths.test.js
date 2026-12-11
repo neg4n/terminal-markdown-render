@@ -75,3 +75,8 @@ test("decodePath gives null for a malformed escape instead of throwing", () => {
   assert.equal(decodePath("/notes/bad%zz.md"), null);
   assert.equal(decodePath("/notes/%C3.md"), null);
 });
+
+test("decodePath gives null for an escaped NUL", () => {
+  assert.equal(decodePath("/tmp/a%00.md"), null);
+  assert.equal(decodePath("/tmp/%00/a.md"), null);
+});

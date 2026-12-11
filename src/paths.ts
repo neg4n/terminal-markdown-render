@@ -7,13 +7,16 @@ export function hasMarkdownExtension(target: string): boolean {
   return MARKDOWN_EXTENSION.test(target);
 }
 
-// Decodes the path of an md: URL. A malformed percent escape, as in 100%.md, names no file, so it gives null.
+// Decodes the path of an md: URL. A malformed percent escape, as in 100%.md, or an escaped NUL, which no file name
+// holds, names no file, so it gives null.
 export function decodePath(pathname: string): string | null {
+  let decoded: string;
   try {
-    return decodeURIComponent(pathname);
+    decoded = decodeURIComponent(pathname);
   } catch {
     return null;
   }
+  return decoded.includes("\0") ? null : decoded;
 }
 
 // On GitHub a root-relative link such as /LICENSE points at the repository root. A path that exists as given

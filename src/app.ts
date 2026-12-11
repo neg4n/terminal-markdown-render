@@ -284,7 +284,11 @@ function follow(url: string): void {
   clientLine = null;
   restoreLine = null;
   pendingLine = null;
-  fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
+  try {
+    fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
+  } catch {
+    // fs.watchFile throws for a path it cannot take. The document still shows; it does not reload on change.
+  }
   root.setTitle(path.basename(shown));
   sync.send({ file: shownFile });
 }
