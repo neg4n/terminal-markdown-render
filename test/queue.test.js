@@ -57,6 +57,26 @@ test("a call that never answers within its time limit rejects, and the next call
   assert.equal(timeouts, 1);
 });
 
+test("a call whose timeout handler throws still rejects, and the next call still runs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const destroy = () => {
+    throw new Error("the window is already destroyed");
+  };
+  const call = lexQueue((code) =>
+    timeLimit(() => (code === "hang" ? new Promise(() => {}) : Promise.resolve(SPANS)), TIME_LIMIT, destroy, "lexing"),
+  );
+  const outcomes = [];
+  call("hang").catch((error) => outcomes.push(error));
+  call("abc").then((spans) => outcomes.push(spans));
+  await new Promise(setImmediate);
+  // The mocked clock runs the timer inside tick, so the handler's error comes out here.
+  assert.throws(() => t.mock.timers.tick(TIME_LIMIT), /already destroyed/);
+  await new Promise(setImmediate);
+  assert.equal(outcomes.length, 2);
+  assert.ok(outcomes[0] instanceof TimedOut);
+  assert.deepEqual(outcomes[1], SPANS);
+});
+
 test("an answer after the time limit is dropped", async () => {
   const slow = async () => {
     await sleep(TIME_LIMIT * 3);

@@ -75,7 +75,8 @@ export async function retryOnce<Output>(
 }
 
 // Runs `work`, and rejects with TimedOut when it takes longer than timeoutMs, after calling `onTimeout`, so the
-// worker that is stuck can be thrown away. An answer that comes after that is dropped.
+// worker that is stuck can be thrown away; it rejects also when `onTimeout` throws. An answer that comes after that
+// is dropped.
 export function timeLimit<Output>(
   work: () => Promise<Output>,
   timeoutMs: number,
@@ -84,8 +85,11 @@ export function timeLimit<Output>(
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      onTimeout();
-      reject(new TimedOut(`${what} took over ${timeoutMs / 1000} seconds`));
+      try {
+        onTimeout();
+      } finally {
+        reject(new TimedOut(`${what} took over ${timeoutMs / 1000} seconds`));
+      }
     }, timeoutMs);
     Promise.resolve().then(work).then(
       (output) => {
