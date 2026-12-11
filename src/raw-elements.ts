@@ -29,15 +29,9 @@ export class RawElements {
   #scopes: string[][] | undefined;
   readonly #open = new Map<string, number>();
   #depth = 0;
-  #held = false;
 
   get balanced(): boolean {
     return this.#balanced;
-  }
-
-  // Whether, at a `boundary`, the scope in progress had an element open: one that holds what is written after it.
-  get held(): boolean {
-    return this.#held;
   }
 
   // Starts a new document.
@@ -47,12 +41,12 @@ export class RawElements {
     this.#scopes = undefined;
     this.#open.clear();
     this.#depth = 0;
-    this.#held = false;
   }
 
-  // Called between two top-level blocks.
-  boundary(): void {
-    if ((this.#scopes?.at(-1)?.length ?? 0) > 0) this.#held = true;
+  // Whether the scope in progress has an element open, one that holds what is written after it: asked between two
+  // top-level blocks.
+  holds(): boolean {
+    return (this.#scopes?.at(-1)?.length ?? 0) > 0;
   }
 
   // Each call of marked's parser that writes the page is a scope: enter before it, exit after.

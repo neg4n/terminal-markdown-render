@@ -229,7 +229,7 @@ async function toHtml(
   const drawn = diagramWait === undefined ? await drawing.then(() => true) : await settlesWithin(drawing, diagramWait);
   signal?.throwIfAborted();
   const later = { highlighting, diagrams: drawn ? null : drawing };
-  const { prelude, blocks, notes, endLine, balanced, held, ...parsed } = parse(
+  const { prelude, blocks, notes, endLine, balanced, ...parsed } = parse(
     tokens,
     section,
     end,
@@ -237,7 +237,7 @@ async function toHtml(
     painters.use,
   );
   if (balanced) {
-    const patchable = !held && prelude === "";
+    const patchable = prelude === "";
     return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, ...later };
   }
   // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
@@ -527,8 +527,6 @@ interface Parsed {
   endLine: number;
   // Whether the browser reads `blocks` and `notes` as written; see RawElements.
   balanced: boolean;
-  // Whether a raw element is open between two blocks, so that it holds the blocks after it.
-  held: boolean;
   // The headings that got an id, in document order.
   headings: OutlineHeading[];
   // The icons the page refers to.
@@ -652,12 +650,21 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
     const { prelude, groups } = splitAtMarkers(document);
-    const [first = "", ...written] = parser.parseBlocks([prelude, ...groups.map(({ tokens }) => tokens)]);
-    const blocks = groups.map(({ line }, index) => ({ line, html: written[index] ?? "" }));
+    const [first, ...written] = parser.parseBlocks([prelude, ...groups.map(({ tokens }) => tokens)]);
+    // A raw element open after a block holds the blocks up to the one that closes it, which make one block with the
+    // markers of the others inside.
+    const blocks: PageBlock[] = [];
+    let holding = false;
+    groups.forEach(({ line }, index) => {
+      const { html, holds } = written[index] ?? { html: "", holds: false };
+      const holder = holding ? blocks.at(-1) : undefined;
+      if (holder) holder.html += markerHtml(line) + html;
+      else blocks.push({ line, html });
+      holding = holds;
+    });
     const notes = section ? parser.parse([section]) : "";
     const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    const { balanced, held } = elements;
-    return { prelude: first, blocks, notes, endLine, balanced, held, headings, icons };
+    return { prelude: first?.html ?? "", blocks, notes, endLine, balanced: elements.balanced, headings, icons };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
@@ -679,13 +686,14 @@ class ScopedParser extends Parser {
     return html;
   }
 
-  // What `parse` would write for the groups' tokens one after another, in one scope, as one string per group.
-  parseBlocks(groups: readonly Token[][]): string[] {
-    const written: string[] = [];
+  // What `parse` would write for the groups' tokens one after another, in one scope, as one string per group, each
+  // with whether a raw element is open after it.
+  parseBlocks(groups: readonly Token[][]): { html: string; holds: boolean }[] {
+    const written: { html: string; holds: boolean }[] = [];
     this.#elements.enter();
     for (const group of groups) {
-      written.push(super.parse(group));
-      this.#elements.boundary();
+      const html = super.parse(group);
+      written.push({ html, holds: this.#elements.holds() });
     }
     this.#elements.exit();
     return written;

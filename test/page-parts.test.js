@@ -3,9 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { joinParts } = require("../dist/page-parts.js");
+const { parse, parseFragment, serialize } = require("parse5");
+
+const { blocksHtml, joinParts, markerHtml } = require("../dist/page-parts.js");
 const { createPageRenderer, createRenderer } = require("../dist/render.js");
 const { comparable, diagram, highlight, SOURCE } = require("./mixed");
+const { random, spanningDocument } = require("./page-edits");
 const { colors, fakeHighlighter } = require("./renderer");
 
 const EXPECTED = fs.readFileSync(path.join(__dirname, "fixtures", "mixed.html"), "utf8");
@@ -16,6 +19,7 @@ const partsOf = (source) => createPageRenderer({ highlight: fakeHighlighter().hi
 test("the parts of the mixed document join to the page captured before", async () => {
   const parts = await createPageRenderer({ highlight, diagram })(SOURCE, "mixed.md", colors);
   assert.equal(comparable(joinParts(parts)), EXPECTED);
+  assert.equal(parts.patchable, true);
 });
 
 test("the parts of the README join to the page the renderer gives", async () => {
@@ -45,8 +49,29 @@ test("a page whose raw HTML stays within its blocks is patchable", async () => {
   assert.equal((await partsOf("Text\n\n<details><summary>S</summary>Body</details>\n\nMore\n")).patchable, true);
 });
 
-test("a raw element that holds the blocks after it makes the page not patchable", async () => {
-  assert.equal((await partsOf("<details>\n\nInside\n\n</details>\n\nAfter\n")).patchable, false);
+test("the blocks a raw element spans are one block, from the one that opens it to the one that closes it", async () => {
+  const parts = await partsOf("Before\n\n<details>\n\nInside\n\n</details>\n\nAfter\n");
+  assert.equal(parts.patchable, true);
+  assert.deepEqual(
+    parts.blocks.map(({ line }) => line),
+    [1, 3, 9],
+  );
+  assert.equal(parts.blocks[1].html, `<details>${markerHtml(5)}<p>Inside</p>\n${markerHtml(7)}</details>`);
+});
+
+// The nodes html makes as children of <main>, serialized.
+const main = parse("<main></main>").childNodes[0].childNodes[1].childNodes[0];
+const inMain = (html) => serialize(parseFragment(main, html));
+
+test("each block of a document with spanning raw elements reads on its own as it reads in the page", async () => {
+  const next = random(7);
+  for (let round = 0; round < 60; round++) {
+    const source = spanningDocument(next);
+    const parts = await partsOf(source);
+    assert.equal(parts.patchable, true, source);
+    const entries = [...parts.blocks.map((block) => blocksHtml([block])), parts.tail.html + markerHtml(parts.tail.line)];
+    assert.equal(entries.map(inMain).join(""), inMain(entries.join("")), source);
+  }
 });
 
 test("raw HTML that is not simply balanced makes the page not patchable, and its parts still join", async () => {

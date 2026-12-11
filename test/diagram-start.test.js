@@ -7,8 +7,8 @@ const { hidden, holdCalls, pane, userData } = require("./fake-electron");
 const { startApp, until, wait } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
-// The raw element holds the blocks after it, so the page cannot be patched.
-fs.writeFileSync(file, "<details>\n\n# Title\n\n```js\nfirst\n```\n\n```mermaid\ngraph A\n```\n\n</details>\n");
+// Its raw HTML is not simply balanced, so the page cannot be patched.
+fs.writeFileSync(file, "<div>\n\n*a*</b>\n\n# Title\n\n```js\nfirst\n```\n\n```mermaid\ngraph A\n```\n");
 const releases = holdCalls();
 const app = startApp(file);
 

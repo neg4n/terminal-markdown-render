@@ -67,12 +67,14 @@ test("a save patches the page in place, and so does the next one", async () => {
   assert.doesNotMatch(text(), /First paragraph/);
 });
 
-test("a save to a document whose raw HTML holds blocks reloads", async () => {
+test("a save to a document whose raw HTML spans blocks patches, and one whose raw HTML is not balanced reloads", async () => {
+  await save(PLAIN);
   await show();
   const held = `${PLAIN}\n<details>\n\nInside\n\n</details>\n`;
-  assert.deepEqual(await save(held), { reloads: 1, patches: 0 });
-  await show();
-  assert.deepEqual(await save(held.replace("Inside", "Within")), { reloads: 1, patches: 0 });
+  assert.deepEqual(await save(held), { reloads: 0, patches: 1 });
+  assert.deepEqual(await save(held.replace("Inside", "Within")), { reloads: 0, patches: 1 });
+  assert.match(text(), /Within/);
+  assert.deepEqual(await save(`${PLAIN}\n<div>\n\n*a*</b>\n`), { reloads: 1, patches: 0 });
 });
 
 test("a save that adds the first formula or the first code block reloads", async () => {

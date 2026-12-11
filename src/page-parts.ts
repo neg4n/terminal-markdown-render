@@ -1,10 +1,12 @@
 // A rendered page split where a save can change it on its own: the shell around the document, the document's
 // top-level blocks, its footnotes, and the entries of its outline. Joining the parts gives the page.
 
+// A top-level block, or the top-level blocks a raw element spans from the one that opens it to the one that closes it.
 export interface PageBlock {
   // The block's 1-based source line, which its <!--line:N--> marker carries.
   line: number;
-  // What follows the block's marker up to the next marker.
+  // What follows the block's marker up to the next marker outside it: the markers of the blocks it spans are part of
+  // its HTML.
   html: string;
 }
 
@@ -18,7 +20,7 @@ export interface PageParts {
   // The entries of the outline's list, or null when the page has no outline.
   outline: string | null;
   // Whether each block's HTML reads the same on its own as in the page, so that blocks can be replaced one by one:
-  // the document's raw HTML is simply balanced and no raw element holds the blocks after it.
+  // the document's raw HTML is simply balanced.
   patchable: boolean;
 }
 

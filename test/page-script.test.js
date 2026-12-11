@@ -10,13 +10,10 @@ const { applyPatch, INSTALL, MARKS, scrollToLine, setGeneration, TOP_LINE } = re
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
 const { diagram, highlight, SOURCE } = require("./mixed");
-const { edit, random } = require("./page-edits");
+const { edit, random, spanningDocument } = require("./page-edits");
 const { colors } = require("./renderer");
 
 const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
-// The mixed fixture with its <details> written within one block: one that holds the blocks after it makes the page
-// one that reloads.
-const MIXED = SOURCE.replace(/<details>[\s\S]*?<\/details>\n/, "<details><summary>More</summary>Hidden</details>\n");
 
 // A page as the pane shows it, with the app's scripts evaluated in it.
 function pageOf(html) {
@@ -45,7 +42,10 @@ function assertSameNodes(actual, expected) {
   actual.forEach((node, index) => assert.ok(node === expected[index], "a node of an unchanged block was replaced"));
 }
 
-async function patchesTurnPagesIntoFreshPages(source, render, seed) {
+// A paragraph that starts with a tag, which may open or close a raw element that spans paragraphs.
+const rawTags = (chunk) => chunk.startsWith("<");
+
+async function patchesTurnPagesIntoFreshPages(source, render, seed, fixed) {
   let parts = await render(source, "doc.md", colors);
   assert.equal(parts.patchable, true);
   let dom = pageOf(joinParts(parts));
@@ -54,7 +54,7 @@ async function patchesTurnPagesIntoFreshPages(source, render, seed) {
   const next = random(seed);
   let patched = 0;
   for (let round = 0; round < 40; round++) {
-    source = edit(source, next).source;
+    source = edit(source, next, fixed).source;
     const fresh = await render(source, "doc.md", colors);
     const plan = planUpdate(parts, fresh);
     const expected = pageOf(joinParts(fresh));
@@ -89,7 +89,32 @@ test("patches turn the README into the page for each of a run of edits, keeping 
 
 test("patches turn the mixed document into the page for each of a run of edits", async () => {
   const render = createPageRenderer({ highlight, diagram });
-  assert.ok((await patchesTurnPagesIntoFreshPages(MIXED, render, 2)) >= 25);
+  assert.ok((await patchesTurnPagesIntoFreshPages(SOURCE, render, 2, rawTags)) >= 25);
+});
+
+test("patches turn documents with spanning raw elements into the page for each of a run of edits", async () => {
+  const render = createPageRenderer({ highlight });
+  const next = random(3);
+  let patched = 0;
+  for (let document = 0; document < 6; document++) {
+    patched += await patchesTurnPagesIntoFreshPages(spanningDocument(next), render, 10 + document, rawTags);
+  }
+  assert.ok(patched >= 150);
+});
+
+test("an edit above a spanning raw element that moves its lines replaces it, giving the fresh page", async () => {
+  const render = createPageRenderer({ highlight });
+  const source = "Intro\n\n<details>\n<summary>S</summary>\n\nInside\n\n</details>\n\nEnd\n";
+  const shown = await render(source, "doc.md", colors);
+  const fresh = await render(source.replace("Intro", "Intro\n\nMore"), "doc.md", colors);
+  const dom = pageOf(joinParts(shown));
+  dom.window.eval(setGeneration(1));
+  const plan = planUpdate(shown, fresh);
+  assert.equal(plan.kind, "patch");
+  assert.deepEqual([plan.patch.from, plan.patch.remove], [1, 1]);
+  assert.equal(dom.window.eval(applyPatch(plan.patch, 1, 2)), true);
+  assert.equal(mainOf(dom).innerHTML, mainOf(pageOf(joinParts(fresh))).innerHTML);
+  assert.match(mainOf(dom).innerHTML, /<!--line:8--><p>Inside<\/p>/);
 });
 
 test("a patch keeps an open details of an unchanged block open, as the same element", async () => {

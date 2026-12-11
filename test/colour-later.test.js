@@ -78,8 +78,8 @@ test("highlighting that gives no spans leads to no update", async () => {
 });
 
 test("a page that cannot be patched stays plain when its highlighting comes late, rather than reload", async () => {
-  // The raw element holds the blocks after it, so the page cannot be patched.
-  fs.writeFileSync(file, `<details>\n\n${withCode("held")}\n</details>\n`);
+  // Its raw HTML is not simply balanced, so the page cannot be patched.
+  fs.writeFileSync(file, `<div>\n\n*a*</b>\n\n${withCode("held")}`);
   const releases = holdCalls();
   const before = app.counts();
   await app.show();
