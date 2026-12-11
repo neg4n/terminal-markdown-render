@@ -60,6 +60,8 @@ const MERMAID_LANGUAGE = "mermaid";
 
 // The painted HTML of the code blocks highlighted lately, keyed by their code, up to this many characters of code.
 const PAINTED_BUDGET = 8_000_000;
+// The images of the diagrams drawn lately, keyed by scheme and source, up to this many characters of markup.
+const IMAGE_BUDGET = 8_000_000;
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -67,11 +69,12 @@ const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 export function createRenderer({ highlight, diagram }: RendererOptions): Render {
   let markdown: Promise<Markdown> | undefined;
   const painted = createLru<string, string>({ budget: PAINTED_BUDGET, measure: (code) => code.length });
+  const images = createLru<string, string>({ budget: IMAGE_BUDGET, measure: (_key, image) => image.length });
   return async (source, title, colors) => {
     markdown ??= Promise.all([loadShortcodes(), loadHtmlFilter()]).then(([shortcodes, filterHtml]) =>
       markdownFor(shortcodes, filterHtml),
     );
-    const draw = diagram && ((code: string) => diagram(code, colors.scheme));
+    const draw = diagram && ((code: string) => drawImage(code, colors.scheme, diagram, images));
     const { html, headings, math } = await toHtml(await markdown, { highlight, painted, draw }, source);
     // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
     const style = stylesheet(colors) + (math ? await mathStyle() : "");
@@ -121,6 +124,7 @@ interface BlockPainters {
   highlight: Highlight;
   // The highlighter gets no language, so the same code paints the same in every block.
   painted: Lru<string, string>;
+  // The image of a diagram, or null.
   draw: ((code: string) => Promise<string | null>) | undefined;
 }
 
@@ -132,12 +136,28 @@ const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<void> {
   if (!draw) return;
   try {
-    const svg = await draw(token.text);
-    const image = svg === null ? null : diagramImage(svg);
+    const image = await draw(token.text);
     if (image !== null) DIAGRAMS.set(token, image);
   } catch {
     // The block stays plain code, so one failing diagram does not fail the page.
   }
+}
+
+// The image of a diagram, from the images drawn lately or drawn now. A diagram that cannot be drawn is not kept, so
+// it is drawn again next time.
+async function drawImage(
+  code: string,
+  scheme: ColorScheme,
+  diagram: Diagram,
+  images: Lru<string, string>,
+): Promise<string | null> {
+  const key = `${scheme}:${code}`;
+  const cached = images.get(key);
+  if (cached !== undefined) return cached;
+  const svg = await diagram(code, scheme);
+  const image = svg === null ? null : diagramImage(svg);
+  if (image !== null) images.set(key, image);
+  return image;
 }
 
 function languageOf(token: Tokens.Code): string | undefined {
@@ -145,7 +165,11 @@ function languageOf(token: Tokens.Code): string | undefined {
 }
 
 // Paints diff blocks and blocks highlighted before, and sends the code of the others to the highlighter in one call.
-async function highlightBlocks(tokens: Tokens.Code[], highlight: Highlight, painted: Lru<string, string>): Promise<void> {
+async function highlightBlocks(
+  tokens: Tokens.Code[],
+  highlight: Highlight,
+  painted: Lru<string, string>,
+): Promise<void> {
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
     const language = languageOf(token);
