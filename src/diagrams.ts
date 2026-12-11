@@ -4,7 +4,8 @@ import { pathToFileURL } from "node:url";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
-import { queueCalls, retryOnce, TimedOut, timeLimit } from "./queue";
+import { createTextSet } from "./lru";
+import { queueCalls, retryOnce, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
 import type { Diagram } from "./render";
 import type { ColorScheme } from "./scheme";
 
@@ -18,31 +19,50 @@ interface DiagramCall {
   scheme: ColorScheme;
 }
 
+// Loading the page and the Mermaid bundle, once per window.
+const START_UP_MS = 15_000;
+const DRAW_MS = 10_000;
+
+class StartUpTimedOut extends Error {
+  override name = "StartUpTimedOut";
+}
+
 // Mermaid needs a DOM, so diagrams are drawn in a hidden window, one at a time. A diagram that cannot be drawn,
-// is over 50,000 characters or takes over 10 seconds gives null, and the block shows as code. A window that fails
-// is replaced and the diagram tried once more; a second failure turns diagrams off until the app restarts.
+// is over 50,000 characters or takes over 10 seconds gives null, and the block shows as code; one that took too
+// long is not drawn again, and the next diagram gets a fresh window. A window that fails is replaced and the diagram
+// tried once more; a second failure, or a window that takes too long to start, turns diagrams off until the app
+// restarts.
 export function createDiagrams(): Diagram {
   let drawer: Drawer | null = null;
   let failed = false;
   let drawn = 0;
+  const tooSlow = createTextSet(TOO_SLOW_BUDGET);
   // A window that failed or stopped answering is thrown away; the next call loads a fresh one.
   const discard = (): void => {
     if (drawer && !drawer.window.isDestroyed()) drawer.window.destroy();
     drawer = null;
   };
+  // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
+  const log = (line: string): void => {
+    fs.writeSync(2, `terminal-markdown-render: ${line}\n`);
+  };
   const drawOnce = async ({ code, scheme }: DiagramCall): Promise<string | null> => {
-    drawer ??= openDrawer();
+    const { ready } = (drawer ??= openDrawer());
+    const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the diagram window").catch(
+      (error: unknown) => {
+        throw error instanceof TimedOut ? new StartUpTimedOut(error.message) : error;
+      },
+    );
     drawn += 1;
-    const page = await drawer.ready;
-    const svg: unknown = await page.executeJavaScript(renderScript(code, scheme, `tmr-diagram-${drawn}`));
+    const script = renderScript(code, scheme, `tmr-diagram-${drawn}`);
+    const svg: unknown = await timeLimit(() => page.executeJavaScript(script), DRAW_MS, discard, "drawing a diagram");
     return typeof svg === "string" ? svg : null;
   };
-  // A drawing that takes too long is not tried again: the next diagram gets the fresh window.
-  const attempt = (call: DiagramCall): Promise<string | null> =>
-    timeLimit(() => drawOnce(call), 10_000, discard, "drawing a diagram");
+  // Neither a drawing nor a start-up that takes too long is tried again.
+  const retries = (error: unknown): boolean => !(error instanceof TimedOut || error instanceof StartUpTimedOut);
   const draw = queueCalls<DiagramCall, string | null>({
     run: (call) =>
-      failed ? Promise.resolve(null) : retryOnce(() => attempt(call), discard, (error) => !(error instanceof TimedOut)),
+      failed || tooSlow.has(call.code) ? Promise.resolve(null) : retryOnce(() => drawOnce(call), discard, retries),
     lengthOf: ({ code }) => code.length,
     maxLength: 50_000,
     fallback: null,
@@ -51,9 +71,12 @@ export function createDiagrams(): Diagram {
     try {
       return await draw({ code, scheme });
     } catch (error) {
-      if (error instanceof TimedOut) return null;
-      // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
-      if (!failed) fs.writeSync(2, `terminal-markdown-render: Mermaid diagrams are off: ${String(error)}\n`);
+      if (error instanceof TimedOut) {
+        log(`a Mermaid diagram timed out: ${error.message}`);
+        tooSlow.add(code);
+        return null;
+      }
+      if (!failed) log(`Mermaid diagrams are off: ${error instanceof StartUpTimedOut ? error.message : String(error)}`);
       failed = true;
       discard();
       return null;

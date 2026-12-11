@@ -5,24 +5,32 @@ const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 
-// The hidden windows the highlighter opens. A window's executeJavaScript evaluates the script highlight.ts builds,
-// with `lex` from `hidden.lex`. When `hidden.gate` is set, a call waits for the promise it returns. When
-// `hidden.startUp` is set, loading the gpu-lexer bundle, with its first lex, waits for the promise it returns.
+// The hidden windows the highlighter and the diagrams open. A window's executeJavaScript evaluates the script
+// highlight.ts builds, with `lex` from `hidden.lex`, and answers the script diagrams.ts builds with what
+// `hidden.draw` gives for the diagram's code. When `hidden.gate` is set, a call waits for the promise it returns.
+// When `hidden.startUp` is set, loading the gpu-lexer bundle, with its first lex, or the Mermaid bundle waits for
+// the promise it returns.
 const hidden = {
   windows: [],
   // The scripts of the calls each window was given, in order.
   scripts: [],
   lex: async (code) => [{ type: "keyword", start: 0, end: Math.min(1, code.length) }],
+  draw: async (code) => `<svg>${code}</svg>`,
   gate: null,
   startUp: null,
 };
+
+const MERMAID_CODE = /mermaid\.render\("[^"]*", ("(?:[^"\\]|\\.)*")\)/;
 
 class BrowserWindow {
   constructor() {
     this.destroyed = false;
     this.pending = new Set();
     hidden.windows.push(this);
-    this.webContents = { executeJavaScript: (script) => this.run(script) };
+    this.webContents = {
+      executeJavaScript: (script) => this.run(script),
+      session: { webRequest: { onBeforeRequest() {} } },
+    };
   }
   async loadFile() {}
   isDestroyed() {
@@ -34,12 +42,16 @@ class BrowserWindow {
     this.pending.clear();
   }
   run(script) {
-    // The gpu-lexer bundle.
-    if (script.startsWith("import(")) return this.pend(() => hidden.startUp?.());
+    // The gpu-lexer bundle, or the check that the Mermaid bundle loaded.
+    if (script.startsWith("import(") || script.startsWith("typeof mermaid")) {
+      return this.pend(() => Promise.resolve(hidden.startUp?.()).then(() => true));
+    }
     hidden.scripts.push(script);
-    return this.pend(() =>
-      Promise.resolve(hidden.gate?.(script)).then(() => new Function("lex", `return ${script}`)(hidden.lex)),
-    );
+    const diagram = MERMAID_CODE.exec(script);
+    const answer = diagram
+      ? () => hidden.draw(JSON.parse(diagram[1]))
+      : () => new Function("lex", `return ${script}`)(hidden.lex);
+    return this.pend(() => Promise.resolve(hidden.gate?.(script)).then(answer));
   }
   // Runs work, rejecting when the window is destroyed first.
   pend(work) {
