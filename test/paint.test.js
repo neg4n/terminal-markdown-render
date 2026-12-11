@@ -106,3 +106,57 @@ test("painted code always reads back as the code, with whole characters in each 
     for (const [, type] of html.matchAll(/<span class="([^"]*)">/g)) assert.match(type, /^t-[a-z]+$/, context);
   }
 });
+
+// The text of each <pre> in a rendered body, as the browser shows it and the copy button copies it.
+function preTexts(body) {
+  return [...body.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map(([, html]) => textOf(html));
+}
+
+const unhighlighted = async (codes) => codes.map(() => []);
+
+test("a span over the final newline of a block that ends in a blank line adds no line", async () => {
+  const source = "```js\na\n\n```\n";
+  const whole = async (codes) => codes.map((code) => [S("keyword", 0, code.length)]);
+  assert.deepEqual(preTexts(await renderBody(source, whole)), preTexts(await renderBody(source, unhighlighted)));
+});
+
+test("highlighted code has the text of the same code without highlighting, for any spans", async () => {
+  const pieces = ["a", "b", " ", "\n", "\n", "\r\n", "😀", "<", "&", "\t"];
+  const next = random(612);
+  for (let round = 0; round < 400; round += 1) {
+    let code = "";
+    for (let length = Math.floor(next() * 12); length > 0; length -= 1) code += pieces[Math.floor(next() * pieces.length)];
+    code += ["", "\n", "\n\n", "\r\n", "\n\n\n"][Math.floor(next() * 5)];
+    const source = "```js\n" + code + "\n```\n";
+    const spans = randomSpans(next, code.length + 2);
+    const painted = preTexts(await renderBody(source, async (codes) => codes.map(() => spans)));
+    assert.deepEqual(painted, preTexts(await renderBody(source, unhighlighted)), JSON.stringify({ code, spans }));
+  }
+});
+
+test("a highlighter result that is not a list of spans leaves the block plain and the page renders", async () => {
+  const source = "```js\nlet a = 1;\n```\n";
+  const plain = await renderBody(source, unhighlighted);
+  const throwing = {
+    get type() {
+      throw new Error("boom");
+    },
+    start: 0,
+    end: 1,
+  };
+  const results = {
+    "no list": null,
+    "a number": 5,
+    "an object": { 0: [] },
+    "no spans for the code": [null],
+    "a number for the code": [7],
+    "a string for the code": ["keyword"],
+    "a missing span": [[null]],
+    "a span that is not an object": [[3]],
+    "a symbol type": [[{ type: Symbol("x"), start: 0, end: 1 }]],
+    "a getter that throws": [[throwing]],
+  };
+  for (const [name, result] of Object.entries(results)) {
+    assert.equal(await renderBody(source, async () => result), plain, name);
+  }
+});

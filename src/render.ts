@@ -231,7 +231,7 @@ async function highlightBlocks(
       fresh.forEach((code, index) => {
         const result: Promise<Highlighting> = call.then((lists) => {
           if (inFlight.get(code) === result) inFlight.delete(code);
-          return settleHighlighting(code, lists === null ? undefined : lists[index], signal, painted);
+          return settleHighlighting(code, spansAt(lists, index), signal, painted);
         });
         inFlight.set(code, result);
         waits.set(code, result);
@@ -248,6 +248,30 @@ async function highlightBlocks(
   for (const token of missed) {
     const painting = html.get(token.text);
     if (painting !== undefined) setPainted(token, painting);
+  }
+}
+
+// The spans the highlighter gave the code at `index`, or undefined when its result is not a list with a list of
+// spans there, each with a string type and number bounds. The highlighter's answer comes from another process, and
+// reading a hostile one can throw, which counts the same: the block stays plain.
+function spansAt(lists: unknown, index: number): Span[] | undefined {
+  try {
+    if (!Array.isArray(lists)) return undefined;
+    const list: unknown = lists[index];
+    if (!Array.isArray(list)) return undefined;
+    const items: readonly unknown[] = list;
+    const spans: Span[] = [];
+    for (const item of items) {
+      if (typeof item !== "object" || item === null || !("type" in item && "start" in item && "end" in item)) {
+        return undefined;
+      }
+      const { type, start, end } = item;
+      if (typeof type !== "string" || typeof start !== "number" || typeof end !== "number") return undefined;
+      spans.push({ type, start, end });
+    }
+    return spans;
+  } catch {
+    return undefined;
   }
 }
 
@@ -498,22 +522,27 @@ function isCode(token: Token): token is Tokens.Code {
 // Wraps each span's text in a class for its type. Spans run in order: a span that starts before the end of the
 // previous one starts where that one ended. A span is skipped when its type is not a plain word, when its bounds are
 // not integers, or when it is empty or reaches past the code after that, so every character of the code is written
-// exactly once.
+// exactly once. A final newline stays outside the spans: marked drops one newline at the end of a block's text and
+// ends the block with its own, and a newline inside a span would not be dropped.
 function paint(code: string, spans: readonly Span[]): string {
   const html: string[] = [];
+  const ending = code.endsWith("\n") ? "\n" : "";
+  const body = code.slice(0, code.length - ending.length);
   let cursor = 0;
   for (const { type, start, end } of spans) {
     if (!SPAN_TYPE.test(type) || !Number.isInteger(start) || !Number.isInteger(end)) continue;
     const from = Math.max(characterStart(code, start), cursor);
-    const to = characterStart(code, end);
-    if (to <= from || to > code.length) continue;
-    if (from > cursor) html.push(escapeHtml(code.slice(cursor, from)));
-    const text = escapeHtml(code.slice(from, to));
+    const reach = characterStart(code, end);
+    if (reach > code.length) continue;
+    const to = Math.min(reach, body.length);
+    if (to <= from) continue;
+    if (from > cursor) html.push(escapeHtml(body.slice(cursor, from)));
+    const text = escapeHtml(body.slice(from, to));
     if (type === "plain") html.push(text);
     else html.push(`<span class="t-${type}">`, text, "</span>");
     cursor = to;
   }
-  html.push(escapeHtml(code.slice(cursor)));
+  html.push(escapeHtml(body.slice(cursor)), ending);
   return html.join("");
 }
 
