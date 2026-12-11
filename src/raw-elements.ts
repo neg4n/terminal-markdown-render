@@ -18,15 +18,21 @@ const SIBLINGS = new Set(["dd", "dt", "li", "option", "p", "rp", "rt", "tbody", 
 //
 // It also counts how deep the elements nest, closing an element on the end tag of its name in any scope, and
 // refuses a document that goes past MAX_RAW_DEPTH.
+//
+// Most documents have no raw HTML, so until the first tag a scope is only counted: every open scope has no element
+// open then, and the lists of open elements are made at that tag.
 export class RawElements {
-  // The elements each open scope has open, while every scope so far is simply balanced; null after.
-  #scopes: string[][] | null = [];
+  #balanced = true;
+  // How many scopes are open.
+  #entered = 0;
+  // The elements each open scope has open, from the document's first tag on.
+  #scopes: string[][] | undefined;
   readonly #open = new Map<string, number>();
   #depth = 0;
   #held = false;
 
   get balanced(): boolean {
-    return this.#scopes !== null;
+    return this.#balanced;
   }
 
   // Whether, at a `boundary`, the scope in progress had an element open: one that holds what is written after it.
@@ -36,7 +42,9 @@ export class RawElements {
 
   // Starts a new document.
   reset(): void {
-    this.#scopes = [];
+    this.#balanced = true;
+    this.#entered = 0;
+    this.#scopes = undefined;
     this.#open.clear();
     this.#depth = 0;
     this.#held = false;
@@ -47,18 +55,16 @@ export class RawElements {
     if ((this.#scopes?.at(-1)?.length ?? 0) > 0) this.#held = true;
   }
 
-  scope(write: () => string): string {
-    const scopes = this.#scopes;
-    if (scopes === null) return write();
-    const open: string[] = [];
-    scopes.push(open);
-    try {
-      const html = write();
-      if (open.length > 0) this.#scopes = null;
-      return html;
-    } finally {
-      scopes.pop();
-    }
+  // Each call of marked's parser that writes the page is a scope: enter before it, exit after.
+  enter(): void {
+    this.#entered += 1;
+    this.#scopes?.push([]);
+  }
+
+  exit(): void {
+    this.#entered -= 1;
+    const open = this.#scopes?.pop();
+    if (open !== undefined && open.length > 0) this.#balanced = false;
   }
 
   start(name: string): void {
@@ -69,7 +75,7 @@ export class RawElements {
       if (this.#depth > MAX_RAW_DEPTH) throw new NestingTooDeep();
       this.#open.set(name, count + 1);
     }
-    this.#scopes?.at(-1)?.push(name);
+    this.#current()?.push(name);
   }
 
   end(name: string): void {
@@ -78,9 +84,16 @@ export class RawElements {
       this.#open.set(name, count - 1);
       this.#depth -= 1;
     }
-    const open = this.#scopes?.at(-1);
+    const open = this.#current();
     if (open === undefined) return;
     if (open.at(-1) === name) open.pop();
-    else this.#scopes = null;
+    else this.#balanced = false;
+  }
+
+  // The elements the innermost scope has open, or undefined when no scope is open or the document is not balanced.
+  #current(): string[] | undefined {
+    if (!this.#balanced) return undefined;
+    this.#scopes ??= Array.from({ length: this.#entered }, () => []);
+    return this.#scopes.at(-1);
   }
 }

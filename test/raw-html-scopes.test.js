@@ -169,6 +169,18 @@ test("well-formed raw HTML is written as before", async () => {
   for (const [source, expected] of cases) assert.equal(await renderBody(source), expected, source);
 });
 
+test("a document's first raw tag inside nested blocks is checked against the scope it is in", async () => {
+  const before = "Plain *text* first.\n\n";
+  const closed = await renderWatched(`${before}> - an item with <b>bold</b> in it\n\nAfter\n`);
+  assert.equal(closed.settled, false);
+  assert.match(closed.page, /<li>an item with <b>bold<\/b> in it<\/li>/);
+  assert.equal((await renderWatched(`${before}> - an item with <b>bold in it\n\nAfter\n`)).settled, true);
+  assert.equal((await renderWatched(`${before}> - an item with </b> in it\n\nAfter\n`)).settled, true);
+  assert.equal((await renderWatched(`${before}> - an item\n\n<div>\n\nheld\n\n</div>\n`)).settled, false);
+  // The scopes around the first tag's scope keep counting after it closes.
+  assert.equal((await renderWatched(`${before}> - an item with <b>bold</b>\n\n<div>\n\nheld\n`)).settled, true);
+});
+
 test("raw HTML that leaves end tags out reads as the browser reads it as written", async () => {
   for (const source of ["<ul><li>a<li>b</ul>\n", "<p>a<p>b\n\nend\n", "a <b><i>x</b>y</i>\n", "a </p> b </br>\n"]) {
     assert.equal(tree(await render(source, "t", colors)), tree(await renderAsWritten(source)), source);

@@ -72,29 +72,53 @@ export function nestingLimit(maxSource = MAX_NESTED_SOURCE): NestingLimit {
       return token;
     });
   }
+  // marked tries every block tokenizer at the start of every block, so a source whose first mark rules out a quote
+  // and a list goes straight to marked's tokenizer.
   const extension: MarkedExtension = {
     extensions: [
       {
-        // Matches nothing. marked tries the block extensions first at each place blockTokens reads from.
+        // Matches nothing. marked tries the block extensions first at each place blockTokens reads from. Only a
+        // source that can start a quote or a list is a level that `nested` compares with `trying`.
         name: "nestingSource",
         level: "block",
         tokenizer(src) {
-          nestingOf(this.lexer).trying = src;
+          const mark = firstMark(src);
+          if (mark === QUOTE || isListMark(mark)) nestingOf(this.lexer).trying = src;
           return undefined;
         },
       },
     ],
     tokenizer: {
       blockquote(src) {
+        if (firstMark(src) !== QUOTE) return Tokenizer.prototype.blockquote.call(this, src);
         // The blockquote rule matches exactly where this does, and matching it reads the whole quote.
         const starts = this.rules.other.blockquoteStart.test(src);
         return nested(this.lexer, src, starts, () => Tokenizer.prototype.blockquote.call(this, src));
       },
       list(src) {
+        if (!isListMark(firstMark(src))) return Tokenizer.prototype.list.call(this, src);
         const starts = this.rules.block.list.test(src);
         return nested(this.lexer, src, starts, () => Tokenizer.prototype.list.call(this, src));
       },
     },
   };
   return { extension, level };
+}
+
+const SPACE = 0x20;
+const QUOTE = 0x3e;
+const LIST_MARKS = new Set([0x2a, 0x2b, 0x2d]);
+const DIGIT_0 = 0x30;
+const DIGIT_9 = 0x39;
+
+// The code of the first character after up to three spaces, where a quote's `>` or a list's marker has to be, or
+// NaN at the end of the source.
+function firstMark(src: string): number {
+  let at = 0;
+  while (at < 3 && src.charCodeAt(at) === SPACE) at += 1;
+  return src.charCodeAt(at);
+}
+
+function isListMark(code: number): boolean {
+  return LIST_MARKS.has(code) || (code >= DIGIT_0 && code <= DIGIT_9);
 }

@@ -73,6 +73,14 @@ test("a document nested 101 levels deep is refused", async () => {
   }
 });
 
+test("lists with every kind of marker, indented up to three spaces, count as levels", async () => {
+  const render = renderer();
+  for (const marker of ["*", "+", "1.", "123)", "   -", "   >"]) {
+    const source = `${`${marker} `.repeat(101)}a\n`;
+    await assert.rejects(render(source, "t", colors), NestingTooDeep, marker);
+  }
+});
+
 // Without the limit a quote like this 1,375 lines long ends the process out of memory, and footnote definitions
 // nested 20,000 deep overflow the stack.
 test("much deeper nesting is refused quickly", async () => {

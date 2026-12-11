@@ -555,7 +555,7 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
 }
 
 // marked's parser, with each call that writes the page a scope of the raw HTML elements. Writing plain text, such as
-// alt text, writes no tags.
+// alt text, writes no tags. A call that throws fails the render, and the next document resets the elements.
 class ScopedParser extends Parser {
   readonly #elements: RawElements;
 
@@ -565,25 +565,30 @@ class ScopedParser extends Parser {
   }
 
   override parse(tokens: Token[]): string {
-    return this.#elements.scope(() => super.parse(tokens));
+    this.#elements.enter();
+    const html = super.parse(tokens);
+    this.#elements.exit();
+    return html;
   }
 
   // What `parse` would write for the groups' tokens one after another, in one scope, as one string per group.
   parseBlocks(groups: readonly Token[][]): string[] {
     const written: string[] = [];
-    this.#elements.scope(() => {
-      for (const group of groups) {
-        written.push(super.parse(group));
-        this.#elements.boundary();
-      }
-      return "";
-    });
+    this.#elements.enter();
+    for (const group of groups) {
+      written.push(super.parse(group));
+      this.#elements.boundary();
+    }
+    this.#elements.exit();
     return written;
   }
 
   override parseInline(tokens: Token[], renderer?: Renderer | TextRenderer): string {
     if (renderer !== undefined && renderer !== this.renderer) return super.parseInline(tokens, renderer);
-    return this.#elements.scope(() => super.parseInline(tokens));
+    this.#elements.enter();
+    const html = super.parseInline(tokens);
+    this.#elements.exit();
+    return html;
   }
 }
 
