@@ -31,6 +31,39 @@ export function filterHtml(html: string): string {
 // htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
 const htmlFilter = lazy<HtmlFilter>(async () => {
   const { Tokenizer, QuoteType } = await import("htmlparser2");
+  // The value a browser reads from an attribute: its character references decoded as in a quoted attribute value.
+  const decodeAttribute = (value: string): string => {
+    const source = `<a x="${value.replace(/"/g, "&quot;")}">`;
+    let decoded = "";
+    const ignore = (): void => {};
+    const tokenizer = new Tokenizer(
+      { decodeEntities: true },
+      {
+        onattribdata(start, end) {
+          decoded += source.slice(start, end);
+        },
+        onattribentity(codepoint) {
+          decoded += String.fromCodePoint(codepoint);
+        },
+        onattribend: ignore,
+        onattribname: ignore,
+        oncdata: ignore,
+        onclosetag: ignore,
+        oncomment: ignore,
+        ondeclaration: ignore,
+        onend: ignore,
+        onopentagend: ignore,
+        onopentagname: ignore,
+        onprocessinginstruction: ignore,
+        onselfclosingtag: ignore,
+        ontext: ignore,
+        ontextentity: ignore,
+      },
+    );
+    tokenizer.write(source);
+    tokenizer.end();
+    return decoded;
+  };
   return (html) => {
     let out = "";
     // Where the source not yet written out starts.
@@ -40,7 +73,7 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
     let attribute: { name: string; value: string } | undefined;
     const name = (start: number, end: number): string => html.slice(start, end).toLowerCase();
     const openTagEnd = (end: number): void => {
-      if (tag && ALLOWED_ELEMENTS.has(tag.name)) out += openTagHtml(tag);
+      if (tag && ALLOWED_ELEMENTS.has(tag.name)) out += openTagHtml(tag, decodeAttribute);
       tag = undefined;
       consumed = end + 1;
     };
@@ -101,21 +134,22 @@ const htmlFilter = lazy<HtmlFilter>(async () => {
 });
 
 // The first of each attribute counts, as in a browser. The names are lower case.
-function openTagHtml({ name, attributes }: OpenTag): string {
+function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => string): string {
   const seen = new Set<string>();
   let html = `<${name}`;
   for (const attribute of attributes) {
     if (seen.has(attribute.name)) continue;
     seen.add(attribute.name);
-    if (isAllowed(name, attribute)) html += attributeHtml(attribute);
+    if (isAllowed(name, attribute, decode)) html += attributeHtml(attribute);
   }
   return `${html}>`;
 }
 
-function isAllowed(element: string, { name, value }: Attribute): boolean {
+// An id or name is compared as the browser decodes it, so a character reference cannot spell a page's own id.
+function isAllowed(element: string, { name, value }: Attribute, decode: (value: string) => string): boolean {
   if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
   if (value === undefined) return true;
-  if ((name === "id" || name === "name") && value.startsWith(PAGE_ID_PREFIX)) return false;
+  if ((name === "id" || name === "name") && decode(value).startsWith(PAGE_ID_PREFIX)) return false;
   if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);
   if (name === "srcset") return !value.split(",").some((candidate) => isDroppedUrl(candidate.trim()));
   return true;

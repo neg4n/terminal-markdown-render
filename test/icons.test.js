@@ -46,9 +46,30 @@ test("a page defines only the icons it uses", async () => {
   assert.match(plain, /<body><main>/);
 });
 
-test("raw HTML cannot take an icon's id", async () => {
-  const html = await page('# Title\n\n<div id="tmr.icon-link">x</div>\n');
-  assert.equal(html.match(/id="tmr\.icon-link"/g).length, 1);
+test("raw HTML cannot take the id or name of an icon or the outline, however it spells it", async () => {
+  const spellings = [
+    "tmr.icon-link",
+    "&#116;mr.icon-link",
+    "&#116mr.icon-link",
+    "&#x74;mr.outline",
+    "&#X74mr.outline",
+    "tmr&#46;icon-copy",
+    "tmr&period;outline",
+    "&#x0074;&#x006d;&#x0072;&#x002e;icon-check",
+  ];
+  for (const spelling of spellings) {
+    for (const attribute of ["id", "name"]) {
+      const html = await page(`<div ${attribute}="${spelling}" title="kept">x</div>\n`);
+      assert.match(html, /<div title="kept">x<\/div>/, `${attribute}="${spelling}"`);
+    }
+  }
+});
+
+test("raw HTML keeps an id that only looks like a reserved one", async () => {
+  for (const id of ["&#116;mr-icon-link", "tmr", "xtmr.outline", "&amp;tmr.outline"]) {
+    const html = await page(`<div id="${id}">x</div>\n`);
+    assert.match(html, new RegExp(`<div id="${id}">x</div>`), id);
+  }
 });
 
 test("the icons take the colour of their button", async () => {
