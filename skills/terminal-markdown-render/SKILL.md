@@ -28,7 +28,7 @@ A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` o
 ## What renders
 
 - GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks.
-- Fenced code blocks, highlighted when the fence names a language.
+- Fenced code blocks, highlighted when the fence names a language. A block over 100,000 characters shows uncolored.
 - GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`.
 - Images from a relative path or from the web.
 - Raw HTML. Scripts do not run.

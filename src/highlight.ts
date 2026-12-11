@@ -3,17 +3,33 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
+import { queueLexer } from "./lex-queue";
 import type { Highlight, Span } from "./render";
 
+interface Lexer {
+  window: BrowserWindow;
+  ready: Promise<Electron.WebContents>;
+}
+
 export function createHighlighter(): Highlight {
-  let lexer: Promise<Electron.WebContents> | null = null;
+  let lexer: Lexer | null = null;
   let failed = false;
+  const highlight = queueLexer({
+    async lex(code) {
+      if (failed) return [];
+      lexer ??= openLexer();
+      const spans: unknown = await (await lexer.ready).executeJavaScript(`lex(${JSON.stringify(code)})`);
+      return toSpans(spans, code);
+    },
+    // A lexer that stopped answering is thrown away; the next call loads a fresh one.
+    onTimeout() {
+      if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
+      lexer = null;
+    },
+  });
   return async (code) => {
-    if (failed) return [];
     try {
-      lexer ??= loadLexer();
-      const spans: unknown = await (await lexer).executeJavaScript(`lex(${JSON.stringify(code)})`);
-      return toSpans(spans);
+      return await highlight(code);
     } catch (error) {
       // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
       if (!failed) fs.writeSync(2, `terminal-markdown-render: code highlighting is off: ${String(error)}\n`);
@@ -23,8 +39,12 @@ export function createHighlighter(): Highlight {
   };
 }
 
-async function loadLexer(): Promise<Electron.WebContents> {
+function openLexer(): Lexer {
   const window = new BrowserWindow({ show: false, webPreferences: { partition: "highlighter" } });
+  return { window, ready: loadLexer(window) };
+}
+
+async function loadLexer(window: BrowserWindow): Promise<Electron.WebContents> {
   try {
     // gpu-lexer needs WebGPU, which only exists in a secure context; a file:// page is one, data: and about:blank are not.
     await window.loadFile(blankPage());
@@ -34,7 +54,7 @@ async function loadLexer(): Promise<Electron.WebContents> {
     );
     return window.webContents;
   } catch (error) {
-    window.destroy();
+    if (!window.isDestroyed()) window.destroy();
     throw error;
   }
 }
@@ -45,17 +65,22 @@ function blankPage(): string {
   return file;
 }
 
-function toSpans(value: unknown): Span[] {
+function toSpans(value: unknown, code: string): Span[] {
   if (!Array.isArray(value)) throw new Error("gpu-lexer did not return a span list");
-  return value.map(toSpan);
+  return value.map((span) => toSpan(span, code));
 }
 
-function toSpan(value: unknown): Span {
+function toSpan(value: unknown, code: string): Span {
   if (typeof value === "object" && value !== null && "type" in value && "start" in value && "end" in value) {
     const { type, start, end } = value;
-    if (typeof type === "string" && /^[a-z]+$/.test(type) && typeof start === "number" && typeof end === "number") {
+    const known = typeof type === "string" && /^[a-z]+$/.test(type);
+    if (known && typeof start === "number" && typeof end === "number" && isOffsetRange(start, end, code.length)) {
       return { type, start, end };
     }
   }
   throw new Error(`gpu-lexer returned an unexpected span: ${JSON.stringify(value)}`);
+}
+
+function isOffsetRange(start: number, end: number, length: number): boolean {
+  return Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start <= end && end <= length;
 }
