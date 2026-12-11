@@ -146,7 +146,7 @@ async function toHtml(
     await drawDiagram(block, draw);
   }
   signal?.throwIfAborted();
-  return { ...parse(tokens, tail), math };
+  return { ...parse(tokens, tail, section ? footnotes.ids(section) : []), math };
 }
 
 interface BlockPainters {
@@ -316,8 +316,8 @@ interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  // The document's tokens, then the tokens shown after it.
-  parse(document: Token[], tail: Token[]): Parsed;
+  // The document's tokens, then the tokens shown after it. Headings get no id in `reserved`.
+  parse(document: Token[], tail: Token[], reserved: readonly string[]): Parsed;
 }
 
 interface Parsed {
@@ -426,10 +426,11 @@ function markdownFor(formulaBudget: number): Markdown {
       },
     },
   });
-  function parse(document: Token[], tail: Token[]): Parsed {
+  function parse(document: Token[], tail: Token[], reserved: readonly string[]): Parsed {
     headings = [];
     icons = new Set();
     const parser = new ScopedParser(markdown.defaults, elements);
+    slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
     const html = parser.parse(document) + parser.parse(tail);
     return { html, headings, icons };
   }

@@ -27,7 +27,11 @@ export interface Footnotes {
   // Numbers the references of the document lexed into `tokens` and gives the section that lists the referenced
   // notes, or undefined if none is.
   section(tokens: Token[], walk: Walk): Tokens.Generic | undefined;
+  // The ids the section and the references to its notes take, as the browser reads them.
+  ids(section: Tokens.Generic): string[];
 }
+
+const SECTION_ID = "footnote-label";
 
 // A label is at most 200 characters, so a line of `[^` that never closes is not read to its end at every `[`.
 const DEFINITION = /^ {0,3}\[\^([^\]\s]{1,200})\]:[ \t]*/;
@@ -107,7 +111,7 @@ export function footnotes(plain: () => boolean): Footnotes {
           if (!cited) return false;
           const items = cited.map((definition, index) => item(definition, index + 1, this.parser.parse(definition.content)));
           return (
-            `<section data-footnotes class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>\n` +
+            `<section data-footnotes class="footnotes"><h2 id="${SECTION_ID}" class="sr-only">Footnotes</h2>\n` +
             `<ol>\n${items.join("")}</ol>\n</section>\n`
           );
         },
@@ -137,7 +141,16 @@ export function footnotes(plain: () => boolean): Footnotes {
     return token;
   }
 
-  return { extension, section };
+  function ids(section: Tokens.Generic): string[] {
+    const reserved = [SECTION_ID];
+    for (const { label, references } of sections.get(section) ?? []) {
+      reserved.push(`fn-${label}`, `fnref-${label}`);
+      for (let occurrence = 2; occurrence <= references; occurrence++) reserved.push(`fnref-${label}-${occurrence}`);
+    }
+    return reserved;
+  }
+
+  return { extension, section, ids };
 }
 
 // GitHub ends the note's last paragraph with the back links, or puts them after its last block when that is not a

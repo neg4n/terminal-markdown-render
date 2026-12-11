@@ -94,3 +94,20 @@ test("unreferenced notes are dropped and references without a note stay text", a
   assert.match(body, /<p>Missing\[\^nope\] here.<\/p>/);
   assert.doesNotMatch(body, /Never referenced|<section/);
 });
+
+function ids(body) {
+  return [...body.matchAll(/ id="([^"]*)"/g)].map((match) => match[1]);
+}
+
+test("a heading does not take an id the footnotes use", async () => {
+  const label = await renderBody("[^named]\n\n[^named]: # Footnote label\n");
+  assert.deepEqual(ids(label), ["fnref-named", "footnote-label", "fn-named", "footnote-label-1"]);
+  const note = await renderBody("# fn-a\n\n# fnref-a-2\n\ntext [^a] and [^a]\n\n[^a]: note\n");
+  assert.deepEqual(ids(note), ["fn-a-1", "fnref-a-2-1", "fnref-a", "fnref-a-2", "footnote-label", "fn-a"]);
+});
+
+test("a heading keeps an id that the document's footnotes do not use", async () => {
+  assert.deepEqual(ids(await renderBody("# Footnote label\n\n# fn-a\n")), ["footnote-label", "fn-a"]);
+  const unused = await renderBody("# fn-b\n\n# fn-a\n\n# fnref-a-2\n\ntext [^a]\n\n[^a]: note\n\n[^b]: unused\n");
+  assert.deepEqual(ids(unused), ["fn-b", "fn-a-1", "fnref-a-2", "fnref-a", "footnote-label", "fn-a"]);
+});
