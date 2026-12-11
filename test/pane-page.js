@@ -53,6 +53,16 @@ function startApp(file, { watch = false } = {}) {
     text: () => app.dom?.window.document.querySelector("main")?.textContent ?? "",
     patches: () => pane.scripts.filter((script) => script.includes(".patch({")).length,
     counts: () => ({ reloads: pane.reloads, patches: app.patches() }),
+    // Writes target and lets the poll see it, then waits for the page to be patched or reloaded; gives how many of
+    // each followed.
+    save: async (content, target = file) => {
+      const before = app.counts();
+      fs.writeFileSync(target, content);
+      app.poll(target);
+      await until(() => pane.reloads > before.reloads || app.patches() > before.patches);
+      await wait(20);
+      return { reloads: pane.reloads - before.reloads, patches: app.patches() - before.patches };
+    },
   };
   pane.answer = (script) => {
     const custom = app.answer?.(script);

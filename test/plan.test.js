@@ -1,10 +1,15 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
+const { JSDOM } = require("jsdom");
+
+const { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL } = require("../dist/page-parts.js");
+const { applyPatch, setGeneration } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { random } = require("./page-edits");
 
-const SHELL = "<main>\u0000blocks\u0000\u0000tail\u0000</main>";
+// A page laid out as render.ts lays it out: the document in <main>, the outline's entries in a list after it.
+const SHELL = `<!doctype html><html><head></head><body><main>${BLOCKS}${TAIL}</main><nav id="tmr.outline"><ul>${OUTLINE}</ul></nav></body></html>`;
 const HTML = ["<p>a</p>\n", "<p>b</p>\n", "<h2>c</h2>\n", "<pre>d</pre>\n", ""];
 
 function parts(blocks, { tail = "", outline = null, shell = SHELL, patchable = true } = {}) {
@@ -13,23 +18,11 @@ function parts(blocks, { tail = "", outline = null, shell = SHELL, patchable = t
   return { shell, blocks: numbered, tail: { line: line + 1, html: tail }, outline, patchable };
 }
 
-// The page as a list of blocks with a tail and outline entries, changed as the page's patch function changes it.
-function apply(page, patch) {
-  assert.deepEqual(patch.before, [...page.blocks.map(({ line }) => line), page.tail.line]);
-  assert.equal(patch.notes, page.tail.html !== "");
-  assert.ok(patch.from >= 0 && patch.remove >= 0 && patch.from + patch.remove <= page.blocks.length);
-  const inserted = patch.html
-    .split(/<!--line:\d+-->/)
-    .slice(1)
-    .map((html) => ({ line: 0, html }));
-  const blocks = [...page.blocks.slice(0, patch.from), ...inserted, ...page.blocks.slice(patch.from + patch.remove)];
-  assert.equal(blocks.length + 1, patch.lines.length);
-  return {
-    blocks: blocks.map(({ html }, index) => ({ line: patch.lines[index], html })),
-    tail: { line: patch.lines.at(-1), html: patch.tail ?? page.tail.html },
-    outline: patch.outline ?? page.outline,
-  };
-}
+// What <main> and the outline's list hold on the page with these parts, as the browser writes them.
+const shownAs = ({ blocks, tail, outline }) => ({
+  main: blocksHtml(blocks) + tail.html + markerHtml(tail.line),
+  outline,
+});
 
 // A random edit of a list of blocks: insert, delete, change, move or duplicate a block, at any place, ends included.
 function edited(blocks, next) {
@@ -53,17 +46,25 @@ function edited(blocks, next) {
 
 test("a patch turns the page on screen into the new page, for random edits", () => {
   const next = random(7);
+  const tails = ["", '<section data-footnotes="">1</section>\n', '<section data-footnotes="">2</section>\n'];
+  const outlines = ["<li>a</li>", "<li>b</li>"];
+  // One page in jsdom, which each round sets to the page on screen and patches with the page function.
+  const { window } = new JSDOM(joinParts(parts([], { outline: outlines[0] })), { runScripts: "outside-only" });
+  const main = window.document.querySelector("main");
+  const list = window.document.querySelector("ul");
   for (let round = 0; round < 2000; round++) {
     const before = Array.from({ length: Math.floor(next() * 8) }, () => HTML[Math.floor(next() * HTML.length)]);
     const after = edited(before, next);
-    const tails = ["", "<section data-footnotes>1</section>\n", "<section data-footnotes>2</section>\n"];
-    const outlines = ["<li>a</li>", "<li>b</li>"];
     const shown = parts(before, { tail: tails[round % 3], outline: outlines[round % 2] });
     const fresh = parts(after, { tail: tails[(round >> 1) % 3], outline: outlines[(round >> 2) % 2] });
     const plan = planUpdate(shown, fresh);
     assert.equal(plan.kind, "patch");
-    const page = apply({ blocks: shown.blocks, tail: shown.tail, outline: shown.outline }, plan.patch);
-    assert.deepEqual(page, { blocks: fresh.blocks, tail: fresh.tail, outline: fresh.outline });
+    const page = shownAs(shown);
+    main.innerHTML = page.main;
+    list.innerHTML = page.outline;
+    window.eval(setGeneration(round));
+    assert.equal(window.eval(applyPatch(plan.patch, round, round + 1)), true);
+    assert.deepEqual({ main: main.innerHTML, outline: list.innerHTML }, shownAs(fresh));
   }
 });
 

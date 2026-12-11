@@ -120,3 +120,24 @@ test("a file opened by a name in another case reloads on a write through its nam
   fs.writeFileSync(onDisk, "# Two\n");
   assert.equal(await reloaded(before + 1), before + 1);
 });
+
+test("a folder the shown file left is no longer watched", async () => {
+  watchFails = false;
+  const left = path.join(userData, "left", "README.md");
+  const moved = path.join(userData, "moved", "README.md");
+  for (const target of [left, moved]) {
+    fs.mkdirSync(path.dirname(target));
+    fs.writeFileSync(target, "# Here\n");
+  }
+  pane.load(url(left));
+  await wait(100);
+  pane.load(url(moved));
+  await wait(100);
+  const checks = stats.get(moved) ?? 0;
+  fs.writeFileSync(path.join(path.dirname(left), "other.md"), "# Other\n");
+  await wait(200);
+  assert.equal(stats.get(moved) ?? 0, checks, "a write in the old folder checks nothing");
+  fs.writeFileSync(path.join(path.dirname(moved), "other.md"), "# Other\n");
+  await wait(200);
+  assert.ok((stats.get(moved) ?? 0) > checks, "a write in the new folder checks the shown file");
+});

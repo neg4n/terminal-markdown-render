@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { createLru, createTextSet } = require("../dist/lru.js");
+const { createLru, createTextSet, Renders } = require("../dist/lru.js");
 
 // A cache whose entries measure as long as their values.
 function lengthLru(budget) {
@@ -69,4 +69,17 @@ test("a text set keeps the texts most recently used within its budget of charact
   assert.ok(set.has("aaaa"));
   set.add("cccc");
   assert.deepEqual([set.has("aaaa"), set.has("bbbb"), set.has("cccc")], [true, false, true]);
+});
+
+test("a render that fails keeps nothing, and leaves kept what the last finished render used", () => {
+  const renders = new Renders();
+  const lru = createLru({ budget: 0, measure: (_key, value) => value.length, renders });
+  const finished = renders.begin();
+  lru.set("a", "used", finished);
+  renders.end(finished, true);
+  const failed = renders.begin();
+  lru.set("b", "tried", failed);
+  renders.end(failed, false);
+  assert.equal(lru.get("a"), "used");
+  assert.equal(lru.get("b"), undefined);
 });

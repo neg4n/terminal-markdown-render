@@ -122,6 +122,31 @@ test("a patch for another generation or other markers changes nothing and return
   assert.equal(dom.window.eval(applyPatch(patch, 5, 7)), false);
 });
 
+test("a patch that disagrees with the page about its footnotes is refused and leaves the page alone", async () => {
+  const render = createPageRenderer({ highlight });
+  const plain = await render("One\n\nTwo\n", "doc.md", colors);
+  const noted = await render("One\n\nTwo[^1]\n\n[^1]: A note.\n", "doc.md", colors);
+  for (const shown of [plain, noted]) {
+    const dom = pageOf(joinParts(shown));
+    dom.window.eval(setGeneration(1));
+    const html = mainOf(dom).innerHTML;
+    const { patch } = planUpdate(shown, shown);
+    assert.equal(dom.window.eval(applyPatch({ ...patch, notes: !patch.notes }, 1, 2)), false);
+    assert.equal(mainOf(dom).innerHTML, html);
+    assert.equal(dom.window.eval(applyPatch(patch, 1, 2)), true);
+  }
+});
+
+test("a patch whose blocks give other markers than it numbers is refused", async () => {
+  const render = createPageRenderer({ highlight });
+  const shown = await render("One\n\nTwo\n", "doc.md", colors);
+  const dom = pageOf(joinParts(shown));
+  dom.window.eval(setGeneration(1));
+  const { patch } = planUpdate(shown, await render("One\n\nTwo more\n", "doc.md", colors));
+  assert.equal(dom.window.eval(applyPatch({ ...patch, lines: [...patch.lines, 9] }), 1, 2), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, html: `${patch.html}<!--line:3-->` }, 1, 2)), false);
+});
+
 const DETAILS_PAGE =
   "<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>" +
   "<!--line:4--><p>hidden</p></details><!--line:6--><p>after</p><!--line:9--></main></body>";

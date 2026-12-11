@@ -72,7 +72,9 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
 const registered = { handler: null };
 
 // The pane the app loads its page into. `scripts` holds what the app evaluated in the page, and `answer` gives
-// what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it.
+// what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it; `go` for a
+// navigation to url that Electron reports only as a change of URL, such as going back in the history; `navigate`
+// for one the page starts, which Electron reports to will-navigate first.
 const pane = {
   url: "",
   reloads: 0,
@@ -83,6 +85,13 @@ const pane = {
   load(url) {
     pane.url = url;
     for (const listener of pane.listeners.get("did-finish-load") ?? []) listener();
+  },
+  go(url) {
+    pane.url = url;
+    for (const listener of pane.listeners.get("change") ?? []) listener({ url });
+  },
+  navigate(url) {
+    for (const listener of pane.listeners.get("will-navigate") ?? []) listener({ url, preventDefault() {} });
   },
 };
 
@@ -112,7 +121,9 @@ const fakes = {
               }
             },
           },
-          onChange() {},
+          onChange(listener) {
+            pane.listeners.set("change", [...(pane.listeners.get("change") ?? []), listener]);
+          },
           reload() {
             pane.reloads += 1;
           },
