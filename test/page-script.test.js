@@ -222,10 +222,38 @@ test("the scroll sync's markers skip what checkVisibility says is not shown, tho
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
     [1, 10],
-    [3, 20],
+    [3, 20, true],
     [6, 30],
     [9, 500],
   ]);
+});
+
+test("the scroll sync puts a closed details at the top for the lines it hides, and reads its line there", () => {
+  const hidden = Array.from({ length: 10 }, (_, i) => `<!--line:${4 + i}--><p>hidden</p>`).join("");
+  const { window } = pageOf(
+    `<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>${hidden}` +
+      "</details><!--line:20--><p>after</p><!--line:30--></main></body>",
+  );
+  window.Element.prototype.checkVisibility = function () {
+    return !this.closest("details:not([open]) > :not(summary)");
+  };
+  let tops = new Map([["a", 10], ["DETAILS", 100], ["hidden", 110], ["after", 300]]);
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
+  };
+  let scrolled = 0;
+  Object.defineProperty(window, "scrollY", { get: () => scrolled });
+  Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
+  const ys = [];
+  window.scrollTo = ({ top }) => ys.push(top);
+  for (const line of [3, 4, 8, 13, 19, 20, 25]) window.eval(scrollToLine(line));
+  // The lines inside the closed details give its top; the tall block after it still interpolates.
+  assert.deepEqual(ys, [100, 100, 100, 100, 100, 300, 400]);
+
+  // The closed details, 24 px high, 20 px above the top, with the block after it right below.
+  scrolled = 120;
+  tops = new Map([["a", -110], ["DETAILS", -20], ["hidden", -10], ["after", 4]]);
+  assert.equal(window.eval(TOP_LINE), 3);
 });
 
 test("a page without a main, such as a notice, has no markers, and the scroll scripts do not throw", () => {
@@ -253,7 +281,7 @@ test("the scroll sync's markers skip the content of a closed details and lines t
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
     [1, 10],
-    [3, 20],
+    [3, 20, true],
     [6, 20],
     [7, 30],
     [9, 500],

@@ -15,7 +15,9 @@ import type { Patch } from "./plan";
 // when the element after it is shown. Chromium keeps a layout box, with the rects of the open layout, for the
 // content of a closed <details> and hides it with content-visibility, so checkVisibility tells; where it is
 // missing, an element without client rects counts as not shown. A marker with no element after it stands for the
-// document end. topLine and scrollToLine both read this, so one stays the exact inverse of the other.
+// document end. A kept marker followed by markers skipped as not shown gets a third entry, true: its block, such as
+// a closed <details>, hides them, so a line among them maps to its top, not to a point between it and the next.
+// topLine and scrollToLine both read this, so one stays the exact inverse of the other.
 //
 // topLine() gives the source line at the top of the viewport. Inside a block it interpolates by how far the block
 // has scrolled past the top.
@@ -52,7 +54,10 @@ export const INSTALL = `void (${PAGE} ??= (() => {
       for (let parent = node.parentElement; !next && parent && parent !== main; parent = parent.parentElement) {
         next = parent.nextElementSibling;
       }
-      if (next && !isShown(next)) continue;
+      if (next && !isShown(next)) {
+        if (marks.length > 0) marks[marks.length - 1][2] = true;
+        continue;
+      }
       const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
       last = Number(match[1]);
       marks.push([last, top]);
@@ -70,9 +75,9 @@ export const INSTALL = `void (${PAGE} ??= (() => {
     const all = marks();
     const at = all.findLastIndex(([, top]) => top <= 0);
     if (at < 0) return 1;
-    const [line, top] = all[at];
+    const [line, top, hides] = all[at];
     const next = all[at + 1];
-    if (!next) return line;
+    if (!next || hides) return line;
     return Math.floor(line + ((next[0] - line) * -top) / (next[1] - top));
   }
 
@@ -81,9 +86,9 @@ export const INSTALL = `void (${PAGE} ??= (() => {
     const at = all.findLastIndex(([mark]) => mark <= line);
     let y = 0;
     if (line > 1 && at >= 0) {
-      const [mark, top] = all[at];
+      const [mark, top, hides] = all[at];
       const next = all[at + 1];
-      const within = next ? ((line - mark) * (next[1] - top)) / (next[0] - mark) : 0;
+      const within = next && !hides ? ((line - mark) * (next[1] - top)) / (next[0] - mark) : 0;
       y = Math.ceil(scrollY + top + within);
     }
     scrollTo({ top: y, behavior: "instant" });
