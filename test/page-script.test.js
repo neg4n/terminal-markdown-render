@@ -72,9 +72,9 @@ async function patchesTurnPagesIntoFreshPages(source, render, seed, fixed) {
       assert.equal(mainOf(dom).innerHTML, mainOf(expected).innerHTML);
       assert.equal(outlineOf(dom), outlineOf(expected));
       const after = blockNodes(dom);
-      const { from, remove } = plan.patch;
-      const kept = parts.blocks.length - from - remove;
-      for (let index = 0; index < from; index++) assertSameNodes(after[index], before[index]);
+      const { firstBlock, removedBlocks } = plan.patch;
+      const kept = parts.blocks.length - firstBlock - removedBlocks;
+      for (let index = 0; index < firstBlock; index++) assertSameNodes(after[index], before[index]);
       for (let index = 1; index <= kept; index++) {
         assertSameNodes(after[fresh.blocks.length - index], before[parts.blocks.length - index]);
       }
@@ -118,7 +118,7 @@ test("an edit above a spanning raw element that moves its lines replaces it, giv
   dom.window.eval(setGeneration(1));
   const plan = planUpdate(shown, fresh);
   assert.equal(plan.kind, "patch");
-  assert.deepEqual([plan.patch.from, plan.patch.remove], [1, 1]);
+  assert.deepEqual([plan.patch.firstBlock, plan.patch.removedBlocks], [1, 1]);
   assert.equal(dom.window.eval(applyPatch(plan.patch, 1, 2)), true);
   assert.equal(mainOf(dom).innerHTML, mainOf(pageOf(joinParts(fresh))).innerHTML);
   assert.match(mainOf(dom).innerHTML, /<!--line:8--><p>Inside<\/p>/);
@@ -148,8 +148,8 @@ test("a patch for another generation or other markers changes nothing and return
   const html = mainOf(dom).innerHTML;
   const { patch } = planUpdate(shown, fresh);
   assert.equal(dom.window.eval(applyPatch(patch, 4, 6)), false);
-  assert.equal(dom.window.eval(applyPatch({ ...patch, before: [1, 3, 4, 5] }, 5, 6)), false);
-  assert.equal(dom.window.eval(applyPatch({ ...patch, before: [1, 2, 4] }, 5, 6)), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, shownLines: [1, 3, 4, 5] }, 5, 6)), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, shownLines: [1, 2, 4] }, 5, 6)), false);
   assert.equal(mainOf(dom).innerHTML, html);
   assert.equal(dom.window.eval(applyPatch(patch, 5, 6)), true);
   assert.equal(dom.window.eval(applyPatch(patch, 5, 7)), false);
@@ -164,7 +164,7 @@ test("a patch that disagrees with the page about its footnotes is refused and le
     dom.window.eval(setGeneration(1));
     const html = mainOf(dom).innerHTML;
     const { patch } = planUpdate(shown, shown);
-    assert.equal(dom.window.eval(applyPatch({ ...patch, notes: !patch.notes }, 1, 2)), false);
+    assert.equal(dom.window.eval(applyPatch({ ...patch, shownHasNotes: !patch.shownHasNotes }, 1, 2)), false);
     assert.equal(mainOf(dom).innerHTML, html);
     assert.equal(dom.window.eval(applyPatch(patch, 1, 2)), true);
   }
@@ -176,8 +176,8 @@ test("a patch whose blocks give other markers than it numbers is refused", async
   const dom = pageOf(joinParts(shown));
   dom.window.eval(setGeneration(1));
   const { patch } = planUpdate(shown, await render("One\n\nTwo more\n", "doc.md", colors));
-  assert.equal(dom.window.eval(applyPatch({ ...patch, lines: [...patch.lines, 9] }), 1, 2), false);
-  assert.equal(dom.window.eval(applyPatch({ ...patch, html: `${patch.html}<!--line:3-->` }, 1, 2)), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, nextLines: [...patch.nextLines, 9] }), 1, 2), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, blocksHtml: `${patch.blocksHtml}<!--line:3-->` }, 1, 2)), false);
 });
 
 test("raw images named after what the page script reads on document leave its functions working", async () => {

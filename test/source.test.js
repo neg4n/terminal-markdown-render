@@ -36,7 +36,11 @@ test("an unpaired surrogate in UTF-16 reads as U+FFFD, so a page load and a patc
   assert.equal(text, "a�b 🎉\n");
   const html = `<p>${text}</p>`;
   const loaded = await new Response(html).text();
-  const script = applyPatch({ before: [], notes: false, from: 0, remove: 0, html, lines: [], tail: null, outline: null }, 1, 2);
-  const patched = JSON.parse(script.slice(script.indexOf(".patch(") + ".patch(".length, -1)).html;
+  const script = applyPatch(
+    { shownLines: [], shownHasNotes: false, firstBlock: 0, removedBlocks: 0, blocksHtml: html, nextLines: [], notesHtml: null, outlineHtml: null },
+    1,
+    2,
+  );
+  const patched = JSON.parse(script.slice(script.indexOf(".patch(") + ".patch(".length, -1)).blocksHtml;
   assert.equal(patched, loaded);
 });

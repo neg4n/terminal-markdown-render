@@ -10,7 +10,7 @@ export interface Mark {
 
 export interface PatchCall extends Patch {
   generation: number;
-  next: number;
+  nextGeneration: number;
 }
 
 interface PageApi {
@@ -148,34 +148,34 @@ function pageApi(ids: PageIds): PageApi {
       const main = document.querySelector("main");
       if (!main) return false;
       const markers = topMarkers(main);
-      const { before } = change;
-      if (markers.length !== before.length) return false;
-      if (markers.some((marker, index) => marker.data !== ids.lineMarker + before[index])) return false;
+      const { shownLines, firstBlock, removedBlocks, outlineHtml } = change;
+      if (markers.length !== shownLines.length) return false;
+      if (markers.some((marker, index) => marker.data !== ids.lineMarker + shownLines[index])) return false;
       const count = markers.length - 1;
-      if (change.from < 0 || change.remove < 0 || change.from + change.remove > count) return false;
+      if (firstBlock < 0 || removedBlocks < 0 || firstBlock + removedBlocks > count) return false;
       const end = markers[count];
       if (end === undefined) return false;
       const notes = notesOf(markers[count - 1] ?? null, end);
-      if ((notes !== null) !== change.notes) return false;
-      const entries = change.outline === null ? null : document.getElementById(ids.outline)?.querySelector("ul");
-      if (change.outline !== null && !entries) return false;
+      if ((notes !== null) !== change.shownHasNotes) return false;
+      const entries = outlineHtml === null ? null : document.getElementById(ids.outline)?.querySelector("ul");
+      if (outlineHtml !== null && !entries) return false;
       const blocksEnd = notes ?? end;
-      const start = change.from < count ? markers[change.from] : blocksEnd;
-      const stop = change.from + change.remove < count ? markers[change.from + change.remove] : blocksEnd;
+      const start = firstBlock < count ? markers[firstBlock] : blocksEnd;
+      const stop = firstBlock + removedBlocks < count ? markers[firstBlock + removedBlocks] : blocksEnd;
       if (start === undefined || stop === undefined) return false;
       removeUntil(start, stop);
-      main.insertBefore(fragment(main, change.html), stop);
-      if (change.tail !== null) {
+      main.insertBefore(fragment(main, change.blocksHtml), stop);
+      if (change.notesHtml !== null) {
         removeUntil(notes ?? end, end);
-        main.insertBefore(fragment(main, change.tail), end);
+        main.insertBefore(fragment(main, change.notesHtml), end);
       }
-      if (entries && change.outline !== null) entries.innerHTML = change.outline;
+      if (entries && outlineHtml !== null) entries.innerHTML = outlineHtml;
       const after = topMarkers(main);
-      if (after.length !== change.lines.length) return false;
+      if (after.length !== change.nextLines.length) return false;
       after.forEach((marker, index) => {
-        marker.data = ids.lineMarker + change.lines[index];
+        marker.data = ids.lineMarker + change.nextLines[index];
       });
-      api.generation = change.next;
+      api.generation = change.nextGeneration;
       return true;
     } catch {
       return false;
@@ -205,8 +205,8 @@ export function setGeneration(generation: number): string {
   return `${PAGE}.generation = ${generation}`;
 }
 
-export function applyPatch(patch: Patch, generation: number, next: number): string {
-  const call: PatchCall = { ...patch, generation, next };
+export function applyPatch(patch: Patch, generation: number, nextGeneration: number): string {
+  const call: PatchCall = { ...patch, generation, nextGeneration };
   return `${PAGE}.patch(${JSON.stringify(call)})`;
 }
 

@@ -70,18 +70,21 @@ test("a patch turns the page on screen into the new page, for random edits", () 
 test("a patch replaces only the blocks between the longest equal start and end", () => {
   const plan = planUpdate(parts(["a", "b", "c", "d"]), parts(["a", "x", "d"]));
   assert.equal(plan.kind, "patch");
-  assert.equal(plan.patch.from, 1);
-  assert.equal(plan.patch.remove, 2);
-  assert.match(plan.patch.html, /^<!--line:\d+-->x$/);
+  assert.equal(plan.patch.firstBlock, 1);
+  assert.equal(plan.patch.removedBlocks, 2);
+  assert.match(plan.patch.blocksHtml, /^<!--line:\d+-->x$/);
 });
 
 test("an unchanged page gives a patch that changes nothing but the lines it sets again", () => {
   const shown = parts(["<p>a</p>\n", "<p>a</p>\n"], { tail: "<section data-footnotes></section>\n", outline: "<li></li>" });
   const plan = planUpdate(shown, shown);
   assert.equal(plan.kind, "patch");
-  const { from, remove, html, lines, tail, outline } = plan.patch;
-  assert.deepEqual({ from, remove, html, tail, outline }, { from: 2, remove: 0, html: "", tail: null, outline: null });
-  assert.deepEqual(lines, [...shown.blocks.map(({ line }) => line), shown.tail.line]);
+  const { firstBlock, removedBlocks, blocksHtml, nextLines, notesHtml, outlineHtml } = plan.patch;
+  assert.deepEqual(
+    { firstBlock, removedBlocks, blocksHtml, notesHtml, outlineHtml },
+    { firstBlock: 2, removedBlocks: 0, blocksHtml: "", notesHtml: null, outlineHtml: null },
+  );
+  assert.deepEqual(nextLines, [...shown.blocks.map(({ line }) => line), shown.tail.line]);
 });
 
 test("a page with another shell, an outline that comes or goes, or blocks that do not stand alone reloads", () => {

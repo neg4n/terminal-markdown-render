@@ -34,8 +34,8 @@ module.exports = function currentApi(root) {
     if (scroll) return { call: "scrollToLine", line: Number(scroll[1]) };
     const patch = between(text, `${page}.patch(`, ")");
     if (patch !== "") {
-      const { generation, next, ...fields } = JSON.parse(patch);
-      return { call: "patch", patch: fields, generation, next };
+      const { generation, nextGeneration, ...fields } = JSON.parse(patch);
+      return { call: "patch", patch: baselinePatch(fields), generation, next: nextGeneration };
     }
     return { call: "other", text };
   };
@@ -54,7 +54,10 @@ module.exports = function currentApi(root) {
     },
     planUpdate(shown, next) {
       const plan = planUpdate(shown.parts, next.parts);
-      return { plan, record: plan.kind === "reload" ? { kind: "reload" } : plan };
+      return {
+        plan,
+        record: plan.kind === "reload" ? { kind: "reload" } : { kind: "patch", patch: baselinePatch(plan.patch) },
+      };
     },
     page: {
       stamped: (html, generation) => html.replace("<head>", () => `<head>${script.generationMeta(generation)}`),
@@ -78,6 +81,20 @@ module.exports = function currentApi(root) {
     },
   };
 };
+
+// The baseline's names for the fields of a patch.
+function baselinePatch(patch) {
+  return {
+    before: patch.shownLines,
+    notes: patch.shownHasNotes,
+    from: patch.firstBlock,
+    remove: patch.removedBlocks,
+    html: patch.blocksHtml,
+    lines: patch.nextLines,
+    tail: patch.notesHtml,
+    outline: patch.outlineHtml,
+  };
+}
 
 function between(text, start, end) {
   return text.startsWith(start) && text.endsWith(end) ? text.slice(start.length, -end.length) : "";
