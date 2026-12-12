@@ -39,7 +39,7 @@ test("a code over 100,000 characters is never sent and gets no spans; the others
   const a = "a".repeat(10);
   const long = "x".repeat(100_001);
   const longest = "b".repeat(100_000);
-  assert.deepEqual(await highlight([a, long, longest, a]), [keyword, [], spansOf("b"), keyword]);
+  assert.deepEqual(await highlight([a, long, longest, a]), [keyword, null, spansOf("b"), keyword]);
   assert.deepEqual(calls().flat().sort(), ["a10", "b100000"]);
 });
 
@@ -51,7 +51,7 @@ test("a call that fails does not take the spans a code got from an earlier call"
   const highlight = createHighlighter();
   const a = "a".repeat(60_000);
   const b = "b".repeat(50_000);
-  assert.deepEqual(await highlight([a, b, a]), [keyword, [], keyword]);
+  assert.deepEqual(await highlight([a, b, a]), [keyword, null, keyword]);
   assert.equal(calls().flat().filter((code) => code === "a60000").length, 1);
 });
 
@@ -90,7 +90,7 @@ test("a lexer that never answers gives the page after one call and its retry, an
   const firstWindow = hidden.windows.length;
   const firstScript = hidden.scriptsRun.length;
   const { value, seconds } = await timed(createHighlighter()(fourCalls));
-  assert.deepEqual(value, [[], [], [], []]);
+  assert.deepEqual(value, [null, null, null, null]);
   assert.equal(seconds, 2 * 10);
   assert.equal(hidden.scriptsRun.length - firstScript, 2);
   assert.deepEqual(
@@ -122,12 +122,12 @@ test("a code whose call timed out is not sent again, and the other codes are sti
   for (let save = 0; save < 3; save++) {
     const sent = hidden.scriptsRun.length;
     const { value, seconds } = await timed(highlight(["hang"]));
-    assert.deepEqual(value, [[]]);
+    assert.deepEqual(value, [null]);
     assert.equal(hidden.scriptsRun.length - sent, save === 0 ? 2 : 0);
     assert.equal(seconds, save === 0 ? 20 : 0);
   }
   const { value, seconds } = await timed(highlight(["hang", "a"]));
-  assert.deepEqual(value, [[], keyword]);
+  assert.deepEqual(value, [null, keyword]);
   assert.equal(seconds, 0);
   assert.deepEqual(lines, [TIMED_OUT]);
 });
@@ -148,7 +148,7 @@ test("a call that times out sends none of the calls after it in the same render"
   const hang = `hang${"x".repeat(60_000)}`;
   const sent = hidden.scriptsRun.length;
   const { value } = await timed(highlight([hang, "a".repeat(60_000)]));
-  assert.deepEqual(value, [[], []]);
+  assert.deepEqual(value, [null, null]);
   assert.equal(hidden.scriptsRun.length - sent, 2);
   assert.deepEqual((await timed(highlight(["a".repeat(60_000)]))).value, [keyword]);
 });
@@ -160,8 +160,8 @@ test("a lexer that does not start within 15 seconds turns highlighting off at on
   hidden.startUpAfter(NEVER);
   const firstWindow = hidden.windows.length;
   const highlight = createHighlighter();
-  assert.deepEqual(await timed(highlight(["a"])), { value: [[]], seconds: 15 });
-  assert.deepEqual(await timed(highlight(["b"])), { value: [[]], seconds: 0 });
+  assert.deepEqual(await timed(highlight(["a"])), { value: [null], seconds: 15 });
+  assert.deepEqual(await timed(highlight(["b"])), { value: [null], seconds: 0 });
   assert.equal(hidden.windows.length - firstWindow, 1);
   assert.deepEqual(lines, [OFF]);
 });

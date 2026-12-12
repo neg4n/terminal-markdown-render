@@ -44,7 +44,7 @@ export function createHighlighter(): Highlighter {
       if (answer.kind !== "answered") break;
       batch.forEach((code, index) => spans.set(code, answer.output[index] ?? []));
     }
-    return codes.map((code) => spans.get(code) ?? []);
+    return codes.map((code) => spans.get(code) ?? null);
   };
   return Object.assign(highlight, { start: lexer.start });
 }

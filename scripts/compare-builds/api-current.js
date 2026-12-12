@@ -75,8 +75,20 @@ module.exports = function currentApi(root) {
       return value;
     },
     windows() {
-      const { createHighlighter } = dist("highlight.js");
+      const highlighter = dist("highlight.js").createHighlighter;
       const { createDiagrams } = dist("diagrams.js");
+      // The baseline answers [] for a code it did not lex; this build answers null. The trace only calls then() on an
+      // answer, and this then() maps it in the same microtask, so the trace's order is not moved by a tick.
+      const createHighlighter = () => {
+        const highlight = highlighter();
+        const lexed = (codes, signal) => {
+          const answer = highlight(codes, signal);
+          return {
+            then: (onAnswer, onError) => answer.then((lists) => onAnswer(lists.map((spans) => spans ?? [])), onError),
+          };
+        };
+        return Object.assign(lexed, { start: highlight.start });
+      };
       return { createHighlighter, createDiagrams, canonicalScript: (text) => text };
     },
   };

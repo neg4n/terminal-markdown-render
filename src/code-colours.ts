@@ -10,12 +10,9 @@ export interface Span {
 
 export type HighlightInput = string;
 
-type Lexed = readonly Span[];
+export type Lexed = readonly Span[] | null;
 
-export type Highlight = (
-  codes: readonly HighlightInput[],
-  signal?: AbortSignal,
-) => Promise<readonly (readonly Span[])[]>;
+export type Highlight = (codes: readonly HighlightInput[], signal?: AbortSignal) => Promise<readonly Lexed[]>;
 
 type Colouring = { kind: "painted"; html: string; cached: boolean } | { kind: "failed" } | { kind: "unsent" };
 
@@ -85,9 +82,10 @@ export class CodeColours {
 
   #settle(code: HighlightInput, lexed: Lexed | "invalid", signal: AbortSignal | undefined, use: number): Colouring {
     if (lexed === "invalid") return { kind: "failed" };
-    if (lexed.length === 0 && signal?.aborted) return { kind: "unsent" };
-    const html = paint(code, lexed);
-    const cached = lexed.length > 0;
+    const spans = lexed ?? [];
+    if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
+    const html = paint(code, spans);
+    const cached = spans.length > 0;
     if (cached) this.#cache.set(code, html, use);
     return { kind: "painted", html, cached };
   }
@@ -104,6 +102,7 @@ function readLexed(answered: unknown, index: number): Lexed | "invalid" {
 function lexedAt(answered: unknown, index: number): Lexed | "invalid" {
   if (!Array.isArray(answered)) return "invalid";
   const entry: unknown = answered[index];
+  if (entry === null) return null;
   if (!Array.isArray(entry)) return "invalid";
   const items: readonly unknown[] = entry;
   const spans: Span[] = [];
