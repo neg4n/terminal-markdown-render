@@ -1,44 +1,9 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const { mock, test } = require("node:test");
+const { test } = require("node:test");
 
-const { hidden, settle } = require("./fake-electron");
+const { hidden } = require("./fake-electron");
+const { NEVER, slowWindow, timed, wait } = require("./slow-window");
 const { createDiagrams } = require("../dist/diagrams.js");
-
-const NEVER = () => new Promise(() => {});
-
-function slowWindow(t, { startUp = 0, draw = async (code) => `<svg>${code}</svg>` } = {}) {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  hidden.startUpAfter(startUp ? () => wait(startUp) : null);
-  hidden.drawWith(draw);
-  const writeSync = fs.writeSync;
-  const lines = [];
-  mock.method(fs, "writeSync", (fd, text, ...rest) => (fd === 2 ? lines.push(text) : writeSync(fd, text, ...rest)));
-  t.after(() => {
-    hidden.reset();
-    mock.timers.reset();
-    mock.restoreAll();
-  });
-  return lines;
-}
-
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function timed(promise) {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true),
-  );
-  for (let seconds = 0; seconds <= 600; seconds++) {
-    await settle();
-    if (settled) return { value: await promise, seconds };
-    mock.timers.tick(1000);
-  }
-  throw new Error("still waiting after 600 seconds");
-}
 
 const drawScripts = () => hidden.scriptsRun.filter((script) => script.includes("mermaid.render("));
 

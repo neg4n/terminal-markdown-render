@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const { mock, test } = require("node:test");
+const { test } = require("node:test");
 
-const { hidden, settle } = require("./fake-electron");
+const { hidden } = require("./fake-electron");
+const { NEVER, slowWindow, timed } = require("./slow-window");
 const { createHighlighter } = require("../dist/highlight.js");
 
 const spansOf = (code) => [{ type: code[0] === "a" ? "keyword" : "string", start: 0, end: 1 }];
@@ -69,39 +69,6 @@ test("a call that fails once is tried again in a fresh window", async () => {
   assert.equal(windows[0].isDestroyed(), true);
   assert.equal(windows[1].isDestroyed(), false);
 });
-
-const NEVER = () => new Promise(() => {});
-
-function slowWindow(t, { startUp = 0, call }) {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  hidden.startUpAfter(startUp ? () => wait(startUp) : null);
-  hidden.answerAfter(call === NEVER ? NEVER : call ? () => wait(call) : null);
-  const writeSync = fs.writeSync;
-  const lines = [];
-  mock.method(fs, "writeSync", (fd, text, ...rest) => (fd === 2 ? lines.push(text) : writeSync(fd, text, ...rest)));
-  t.after(() => {
-    hidden.startUpAfter(null);
-    hidden.answerAfter(null);
-    mock.timers.reset();
-    mock.restoreAll();
-  });
-  return lines;
-}
-
-async function timed(promise) {
-  let settled = false;
-  promise.then(
-    () => (settled = true),
-    () => (settled = true),
-  );
-  for (let seconds = 0; seconds <= 600; seconds++) {
-    await settle();
-    if (settled) return { value: await promise, seconds };
-    mock.timers.tick(1000);
-  }
-  throw new Error("still waiting after 600 seconds");
-}
 
 const fourCalls = ["a", "b", "c", "d"].map((letter) => letter.repeat(60_000));
 const TIMED_OUT = "terminal-markdown-render: code highlighting timed out: lexing took over 10 seconds\n";

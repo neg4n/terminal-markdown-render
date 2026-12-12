@@ -31,9 +31,6 @@ const hidden = {
   answerAfter(wait) {
     behaviour.answerAfter = wait;
   },
-  reset() {
-    Object.assign(behaviour, { lex: defaultLex, draw: defaultDraw, answerAfter: null, startUpAfter: null });
-  },
 };
 
 const MERMAID_CODE = /mermaid\.render\("[^"]*", ("(?:[^"\\]|\\.)*")\)/;
