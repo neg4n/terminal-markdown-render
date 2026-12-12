@@ -74,7 +74,7 @@ test("lists with every kind of marker, indented up to three spaces, count as lev
   }
 });
 
-test("much deeper nesting is refused quickly", async () => {
+test("nesting that would run out of memory or stack without the limit is refused quickly", async () => {
   const render = renderer();
   for (const source of [growingQuote(1500), listChain(400), fenceInListChain(400), mixed(5000), nestedNotes(200_000)]) {
     const started = performance.now();
