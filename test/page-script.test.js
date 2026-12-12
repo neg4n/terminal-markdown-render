@@ -176,7 +176,7 @@ test("a patch whose blocks give other markers than it numbers is refused", async
   const dom = pageOf(joinParts(shown));
   dom.window.eval(setGeneration(1));
   const { patch } = planUpdate(shown, await render("One\n\nTwo more\n", "doc.md", colors));
-  assert.equal(dom.window.eval(applyPatch({ ...patch, nextLines: [...patch.nextLines, 9] }), 1, 2), false);
+  assert.equal(dom.window.eval(applyPatch({ ...patch, nextLines: [...patch.nextLines, 9] }, 1, 2)), false);
   assert.equal(dom.window.eval(applyPatch({ ...patch, blocksHtml: `${patch.blocksHtml}<!--line:3-->` }, 1, 2)), false);
 });
 
