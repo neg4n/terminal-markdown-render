@@ -15,10 +15,10 @@ const app = startApp(file);
 const isDrawing = (script) => script.includes("mermaid.render(");
 function holdDrawings() {
   const releases = [];
-  hidden.gate = (script) => (isDrawing(script) ? new Promise((release) => releases.push(release)) : undefined);
+  hidden.answerAfter((script) => (isDrawing(script) ? new Promise((release) => releases.push(release)) : undefined));
   return releases;
 }
-const drawings = () => hidden.scripts.filter(isDrawing).length;
+const drawings = () => hidden.scriptsRun.filter(isDrawing).length;
 
 const page = () => app.dom.window.document;
 const diagramCode = () => page().querySelector("main code.language-mermaid")?.textContent ?? null;
@@ -38,7 +38,7 @@ test("a slow drawer gives a first page with the diagram's source as code, then o
   assert.equal(releases.length, 1, "the drawing is still asked for");
   await wait(50);
   assert.deepEqual(app.counts(), before);
-  hidden.gate = null;
+  hidden.answerAfter(null);
   releases[0]();
   assert.ok(await until(() => diagramImage() !== null), "the diagram is drawn into the page");
   await wait(50);
@@ -57,7 +57,7 @@ test("a save that edits a diagram waits for the drawing and never shows the code
   await wait(100);
   assert.deepEqual(app.counts(), before, "nothing changes on screen while it is drawn");
   assert.equal(diagramImage(), "<svg>graph A</svg>");
-  hidden.gate = null;
+  hidden.answerAfter(null);
   releases[0]();
   assert.ok(await until(() => diagramImage() === "<svg>graph B</svg>"), "the new drawing replaces the old");
   await wait(50);
@@ -66,35 +66,34 @@ test("a save that edits a diagram waits for the drawing and never shows the code
 });
 
 test("a drawing that fails leads to no follow-up", async () => {
-  const draw = hidden.draw;
-  hidden.draw = async () => null;
+  const restoreDraw = hidden.drawWith(async () => null);
   try {
     fs.writeFileSync(file, doc("graph C"));
     const releases = holdDrawings();
     const before = app.counts();
     await app.show();
     assert.equal(diagramCode(), "graph C\n");
-    hidden.gate = null;
+    hidden.answerAfter(null);
     for (const release of releases) release();
     await wait(100);
     assert.deepEqual(app.counts(), before);
     assert.equal(diagramCode(), "graph C\n");
   } finally {
-    hidden.draw = draw;
+    restoreDraw();
   }
 });
 
 test("a document whose code and diagram are both slow ends with both applied in one patch", async () => {
   fs.writeFileSync(file, doc("graph D", "second"));
   const releases = [];
-  hidden.gate = () => new Promise((release) => releases.push(release));
+  hidden.answerAfter(() => new Promise((release) => releases.push(release)));
   const before = app.counts();
   const drawn = drawings();
   await app.show();
   assert.equal(code(), "second\n");
   assert.equal(diagramCode(), "graph D\n");
   assert.equal(releases.length, 2, "the highlighting and the drawing are both asked for");
-  hidden.gate = null;
+  hidden.answerAfter(null);
   for (const release of releases) release();
   assert.ok(await until(() => diagramImage() !== null && code().includes("t-keyword")), "both are applied");
   await wait(100);
@@ -118,7 +117,7 @@ test("a page a save reloads waits for the edited diagram rather than show it as 
   assert.ok(await until(() => releases.length === 1), "the edited diagram is being drawn");
   await wait(100);
   assert.equal(answered, null, "the page waits for the drawing");
-  hidden.gate = null;
+  hidden.answerAfter(null);
   releases[0]();
   const { html } = await answer;
   assert.doesNotMatch(html, /language-mermaid/);

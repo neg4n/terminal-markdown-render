@@ -14,10 +14,12 @@ const page = () => app.dom.window.document;
 
 test("a document whose only fence is a diagram gets the drawing by a patch", async () => {
   const releases = [];
-  hidden.gate = (script) => (script.includes("mermaid.render(") ? new Promise((release) => releases.push(release)) : undefined);
+  hidden.answerAfter((script) =>
+    script.includes("mermaid.render(") ? new Promise((release) => releases.push(release)) : undefined,
+  );
   await app.show();
   assert.notEqual(page().querySelector("main code.language-mermaid"), null);
-  hidden.gate = null;
+  hidden.answerAfter(null);
   for (const release of releases) release();
   assert.ok(await until(() => app.patches() > 0 || pane.reloads > 0), "the page changes");
   await wait(50);

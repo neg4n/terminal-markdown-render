@@ -9,15 +9,13 @@ const NEVER = () => new Promise(() => {});
 
 function slowWindow(t, { startUp = 0, draw = async (code) => `<svg>${code}</svg>` } = {}) {
   mock.timers.enable({ apis: ["setTimeout"] });
-  hidden.startUp = startUp ? () => wait(startUp) : null;
-  hidden.draw = draw;
+  hidden.startUpAfter(startUp ? () => wait(startUp) : null);
+  hidden.drawWith(draw);
   const writeSync = fs.writeSync;
   const lines = [];
   mock.method(fs, "writeSync", (fd, text, ...rest) => (fd === 2 ? lines.push(text) : writeSync(fd, text, ...rest)));
   t.after(() => {
-    hidden.startUp = null;
-    hidden.gate = null;
-    hidden.draw = async (code) => `<svg>${code}</svg>`;
+    hidden.reset();
     mock.timers.reset();
     mock.restoreAll();
   });
@@ -42,7 +40,7 @@ async function timed(promise) {
   throw new Error("still waiting after 600 seconds");
 }
 
-const drawScripts = () => hidden.scripts.filter((script) => script.includes("mermaid.render("));
+const drawScripts = () => hidden.scriptsRun.filter((script) => script.includes("mermaid.render("));
 
 test("a window that takes 12 seconds to start draws its first diagram", async (t) => {
   const lines = slowWindow(t, { startUp: 12_000, draw: async (code) => (await wait(3000), `<svg>${code}</svg>`) });
@@ -87,7 +85,7 @@ test("a draw that times out is not tried again, and the next diagram draws in a 
 
 test("a window that does not start within 15 seconds turns diagrams off", async (t) => {
   const lines = slowWindow(t);
-  hidden.startUp = NEVER;
+  hidden.startUpAfter(NEVER);
   const firstWindow = hidden.windows.length;
   const diagram = createDiagrams();
   assert.deepEqual(await timed(diagram("A", "dark")), { value: null, seconds: 15 });
@@ -101,11 +99,11 @@ test("a window that does not start within 15 seconds turns diagrams off", async 
 test("draws never run at the same time", async (t) => {
   slowWindow(t, { draw: async (code) => (code === "hang" ? NEVER() : `<svg>${code}</svg>`) });
   let most = 0;
-  hidden.gate = () => {
+  hidden.answerAfter(() => {
     const running = hidden.windows.filter((window) => !window.isDestroyed()).map((window) => window.pending.size);
     most = Math.max(most, running.reduce((total, size) => total + size, 0));
     return wait(1000);
-  };
+  });
   const diagram = createDiagrams();
   const { value } = await timed(Promise.all(["A", "hang", "B", "C"].map((code) => diagram(code, "dark"))));
   assert.deepEqual(value, ["<svg>A</svg>", null, "<svg>B</svg>", "<svg>C</svg>"]);

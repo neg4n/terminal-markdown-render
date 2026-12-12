@@ -20,7 +20,7 @@ async function showHeld(target) {
   const shown = app.show(target);
   await wait(60);
   for (const listener of pane.listeners.get("input-event") ?? []) listener({}, { type: "mouseMove" });
-  hidden.gate = null;
+  hidden.answerAfter(null);
   await answerAll(releases);
   await shown;
 }
@@ -43,11 +43,10 @@ test("a page reached through a link waits for its colours when it cannot be patc
 test("a save of a page that cannot be patched reloads once, to a page with its new code coloured", async () => {
   pane.navigate(urlOf(file));
   await app.show(file);
-  const lex = hidden.lex;
-  hidden.lex = async (text) => {
+  const restoreLex = hidden.lexWith(async (text) => {
     await wait(200);
-    return lex(text);
-  };
+    return hidden.defaultLex(text);
+  });
   try {
     fs.writeFileSync(file, unbalanced("edited"));
     app.poll();
@@ -57,6 +56,6 @@ test("a save of a page that cannot be patched reloads once, to a page with its n
     await wait(100);
     assert.deepEqual(app.counts(), { reloads: 1, patches: 0 });
   } finally {
-    hidden.lex = lex;
+    restoreLex();
   }
 });

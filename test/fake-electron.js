@@ -3,13 +3,37 @@ const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 
+const defaultLex = async (code) => [{ type: "keyword", start: 0, end: Math.min(1, code.length) }];
+const defaultDraw = async (code) => `<svg>${code}</svg>`;
+const behaviour = { lex: defaultLex, draw: defaultDraw, answerAfter: null, startUpAfter: null };
+
 const hidden = {
   windows: [],
-  scripts: [],
-  lex: async (code) => [{ type: "keyword", start: 0, end: Math.min(1, code.length) }],
-  draw: async (code) => `<svg>${code}</svg>`,
-  gate: null,
-  startUp: null,
+  scriptsRun: [],
+  defaultLex,
+  lexWith(lex) {
+    const previous = behaviour.lex;
+    behaviour.lex = lex;
+    return () => {
+      behaviour.lex = previous;
+    };
+  },
+  drawWith(draw) {
+    const previous = behaviour.draw;
+    behaviour.draw = draw;
+    return () => {
+      behaviour.draw = previous;
+    };
+  },
+  startUpAfter(wait) {
+    behaviour.startUpAfter = wait;
+  },
+  answerAfter(wait) {
+    behaviour.answerAfter = wait;
+  },
+  reset() {
+    Object.assign(behaviour, { lex: defaultLex, draw: defaultDraw, answerAfter: null, startUpAfter: null });
+  },
 };
 
 const MERMAID_CODE = /mermaid\.render\("[^"]*", ("(?:[^"\\]|\\.)*")\)/;
@@ -36,14 +60,14 @@ class BrowserWindow {
   }
   run(script) {
     if (script.startsWith("import(") || script.startsWith("typeof mermaid")) {
-      return this.pend(() => Promise.resolve(hidden.startUp?.()).then(() => true));
+      return this.pend(() => Promise.resolve(behaviour.startUpAfter?.()).then(() => true));
     }
-    hidden.scripts.push(script);
+    hidden.scriptsRun.push(script);
     const diagram = MERMAID_CODE.exec(script);
     const answer = diagram
-      ? () => hidden.draw(JSON.parse(diagram[1]))
-      : () => new Function("lex", `return ${script}`)(hidden.lex);
-    return this.pend(() => Promise.resolve(hidden.gate?.(script)).then(answer));
+      ? () => behaviour.draw(JSON.parse(diagram[1]))
+      : () => new Function("lex", `return ${script}`)(behaviour.lex);
+    return this.pend(() => Promise.resolve(behaviour.answerAfter?.(script)).then(answer));
   }
   pend(work) {
     return new Promise((resolve, reject) => {
@@ -172,7 +196,7 @@ function withoutSyncServer() {
 
 function holdCalls() {
   const releases = [];
-  hidden.gate = () => new Promise((release) => releases.push(release));
+  hidden.answerAfter(() => new Promise((release) => releases.push(release)));
   return releases;
 }
 

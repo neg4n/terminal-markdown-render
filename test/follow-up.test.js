@@ -41,7 +41,7 @@ async function seenDuring(read, during) {
 
 test("diagrams drawn one after another appear one after another", async () => {
   const draws = [];
-  hidden.gate = (script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined);
+  hidden.answerAfter((script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined));
   await open("three.md", "# Three\n\n```mermaid\ngraph A\n```\n\n```mermaid\ngraph B\n```\n\n```mermaid\ngraph C\n```\n");
   assert.equal(images(), 0);
   for (let drawn = 1; drawn <= 3; drawn++) {
@@ -49,19 +49,19 @@ test("diagrams drawn one after another appear one after another", async () => {
     draws[drawn - 1]();
     assert.ok(await until(() => images() === drawn), `diagram ${drawn} appears once it is drawn`);
   }
-  hidden.gate = null;
+  hidden.answerAfter(null);
   assert.equal(pane.reloads, 0);
 });
 
 test("a diagram that never finishes does not hold back the one drawn before it", async () => {
   const draws = [];
-  hidden.gate = (script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined);
+  hidden.answerAfter((script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined));
   await open("hang.md", "# Hang\n\n```mermaid\ngraph D\n```\n\n```mermaid\ngraph E\n```\n");
   assert.ok(await until(() => draws.length === 1));
   draws[0]();
   assert.ok(await until(() => images() === 1), "the first diagram appears while the second is being drawn");
   assert.equal(draws.length, 2);
-  hidden.gate = null;
+  hidden.answerAfter(null);
   draws[1]();
   assert.ok(await until(() => images() === 2));
 });
@@ -69,18 +69,18 @@ test("a diagram that never finishes does not hold back the one drawn before it",
 test("a save that edits a diagram while the page waits for its colours never shows the diagram as code", async () => {
   const doc = (graph) => `# Title\n\nSome text.\n\n\`\`\`js\nfirst\n\`\`\`\n\n\`\`\`mermaid\n${graph}\n\`\`\`\n`;
   const lexes = [];
-  hidden.gate = (script) => (isDrawing(script) ? undefined : new Promise((release) => lexes.push(release)));
+  hidden.answerAfter((script) => (isDrawing(script) ? undefined : new Promise((release) => lexes.push(release))));
   const target = await open("flicker.md", doc("graph F"));
   assert.equal(diagram(), "<svg>graph F</svg>");
   const draws = [];
   const seen = await seenDuring(diagram, async () => {
-    hidden.gate = (script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined);
+    hidden.answerAfter((script) => (isDrawing(script) ? new Promise((release) => draws.push(release)) : undefined));
     fs.writeFileSync(target, doc("graph G"));
     for (const release of lexes) release();
     await wait(2);
     app.poll(target);
     await wait(150);
-    hidden.gate = null;
+    hidden.answerAfter(null);
     for (const release of draws) release();
     assert.ok(await until(() => diagram() === "<svg>graph G</svg>"));
   });
@@ -95,12 +95,12 @@ test("a save's update does not take the render of an image request, which stops 
   assert.equal(diagram(), "<svg>graph H</svg>");
   const held = [];
   const seen = await seenDuring(diagram, async () => {
-    hidden.gate = () => new Promise((release) => held.push(release));
+    hidden.answerAfter(() => new Promise((release) => held.push(release)));
     fs.writeFileSync(target, doc("I"));
     app.poll(target);
     void app.request(target);
     await wait(300);
-    hidden.gate = null;
+    hidden.answerAfter(null);
     for (const release of held) release();
     assert.ok(await until(() => diagram() === "<svg>graph I</svg>"));
   });
@@ -114,7 +114,7 @@ test("a save written in two parts while the page waits for its colours never sho
     `# Title\n\nSave ${save}.\n\n\`\`\`js\n${code}\n\`\`\`\n\n` +
     Array.from({ length: PARAGRAPHS }, (_, line) => `Line ${line} of the text.\n\n`).join("");
   const held = [];
-  hidden.gate = () => new Promise((release) => held.push(release));
+  hidden.answerAfter(() => new Promise((release) => held.push(release)));
   const target = await open("parts.md", text(0, "before"));
   const paragraphs = () => page().querySelectorAll("main > p").length;
   const seen = await seenDuring(paragraphs, async () => {
@@ -130,7 +130,7 @@ test("a save written in two parts while the page waits for its colours never sho
     fs.closeSync(descriptor);
     app.poll(target);
     await wait(300);
-    hidden.gate = null;
+    hidden.answerAfter(null);
     for (const release of held) release();
     assert.ok(await until(() => app.text().includes("Save 1.")));
   });

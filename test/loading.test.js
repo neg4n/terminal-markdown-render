@@ -64,7 +64,7 @@ test("going back while a follow-up of the page left is pending reloads nothing",
   const before = app.counts();
   commit((await app.request(file)).html);
   pane.go(urlOf(file));
-  hidden.gate = null;
+  hidden.answerAfter(null);
   await answerAll(releases);
   await wait(50);
   assert.deepEqual(app.counts(), before);

@@ -80,7 +80,7 @@ test("a page that loads while a save renders is planned against again, and patch
   app.poll();
   assert.ok(await until(() => releases.length > 0), "the render waits for the highlighter");
   await app.load(fresh.html);
-  hidden.gate = null;
+  hidden.answerAfter(null);
   releases[0]();
   assert.ok(await until(() => app.patches() > patches));
   await until(() => false, 50);

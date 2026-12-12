@@ -14,13 +14,13 @@ const app = startApp(file);
 
 const lexed = [];
 let releaseFirst = null;
-hidden.lex = async (code) => {
+hidden.lexWith(async (code) => {
   const tag = /const (\w+) /.exec(code)[1];
   if (releaseFirst === null) await new Promise((resolve) => (releaseFirst = resolve));
   else await wait(10);
   lexed.push(tag);
   return [{ type: "keyword", start: 0, end: 5 }];
-};
+});
 const coloured = () =>
   [...app.dom.window.document.querySelectorAll("main pre code")].filter((code) => code.innerHTML.includes("<span"));
 

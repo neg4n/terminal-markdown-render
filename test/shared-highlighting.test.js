@@ -13,10 +13,10 @@ const paintedBlocks = (page) => page.match(/<code class="language-js"><span clas
 
 test("a render that replaces an aborted one lexes no code twice and paints every block", async () => {
   const lexed = [];
-  hidden.lex = async (code) => {
+  hidden.lexWith(async (code) => {
     lexed.push(code[0]);
     return [{ type: "keyword", start: 0, end: 1 }];
-  };
+  });
   const releases = holdCalls();
   const render = createRenderer({ highlight: createHighlighter() });
   const first = new AbortController();
