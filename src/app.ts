@@ -8,7 +8,7 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
-import { anyRequest, Coalesced, newest } from "./coalesce";
+import { Coalesced, newest } from "./coalesce";
 import { parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
@@ -19,7 +19,6 @@ import {
   readFailure,
   renderFailure,
   servingProblem,
-  servingStats,
 } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
@@ -32,18 +31,14 @@ import type { Late, PageColors, RenderedParts } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
+import { FileWatch, readSource } from "./watched-file";
 
 const SCHEME = "md";
-const POLL_MS = 100;
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
-const SETTLE_STEP_MS = 5;
-const EMPTY_MS = 40;
-const SETTLE_MS = 150;
-const READS = 3;
 const HIGHLIGHT_WAIT_MS = 30;
 const DIAGRAM_WAIT_MS = 30;
 const FIRST_PAGE_WAITS = { highlightMs: HIGHLIGHT_WAIT_MS, diagramMs: DIAGRAM_WAIT_MS };
@@ -115,11 +110,6 @@ let generations = 0;
 let navigations = 0;
 let reloadedAfterSave: string | null = null;
 let updateAtLoad = false;
-let watched: string | null = null;
-// watched as a realpath, the name editors know the file by
-let shownFile: string | null = null;
-let lastStat = "";
-const directories = new Map<string, fs.FSWatcher>();
 let lastInput = 0;
 let syncedTo = "";
 // The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
@@ -150,10 +140,11 @@ whenAnyExits(cliPid === null ? [process.ppid] : [process.ppid, cliPid], () => ro
 
 const sync = startSync({
   onConnect(reply) {
-    if (shownFile) reply({ file: shownFile });
+    const shown = fileWatch.real;
+    if (shown) reply({ file: shown });
   },
   onPosition({ file: target, line }) {
-    if (target === shownFile) followClient(line);
+    if (target === fileWatch.real) followClient(line);
   },
 });
 
@@ -168,6 +159,7 @@ const view = root.loadURL(documentUrl(mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
 const page = new PageCalls(view);
+const fileWatch = new FileWatch(requestUpdate);
 view.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
   else {
@@ -240,7 +232,7 @@ function settleSync(): void {
 
 // Sends the line at the top of the page to every editor when it changed; returns whether it sent.
 async function syncClients(): Promise<boolean> {
-  const shown = shownFile;
+  const shown = fileWatch.real;
   if (!shown || !sync.hasClients()) return false;
   const line = await page.topLine();
   if (line === null) return false;
@@ -264,10 +256,10 @@ function scrollPreview(line: number): void {
 }
 
 async function scrollTo(line: number): Promise<void> {
-  const shown = shownFile;
+  const shown = fileWatch.real;
   if (!shown) return;
   const top = await page.scrollToLine(line);
-  if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
+  if (top !== null && shown === fileWatch.real) syncedTo = `${top}:${shown}`;
 }
 
 function stale(shown: Shown): boolean {
@@ -277,150 +269,32 @@ function stale(shown: Shown): boolean {
 function follow(url: string): void {
   const shown = localMarkdown(url);
   if (!shown) return;
-  if (shown === watched) {
-    retarget();
-    return;
-  }
-  if (watched) fs.unwatchFile(watched, onFileChange);
-  watched = shown;
-  shownFile = realpath(shown);
-  lastStat = statKeySync(shown);
-  watchDirectories();
+  const followed = fileWatch.follow(shown);
+  if (followed.kind === "retargeted") retargeted(followed.real);
+  if (followed.kind !== "opened") return;
   // A document opens at its top, so a click or key press that scrolls nothing sends nothing.
-  syncedTo = `1:${shownFile}`;
+  syncedTo = `1:${followed.real}`;
   clientLine = null;
   restoreLine = null;
   scrolls.forget();
-  fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
-  sync.send({ file: shownFile });
+  sync.send({ file: followed.real });
 }
 
 function retarget(): void {
-  if (!watched) return;
-  const real = realpath(watched);
-  if (real === shownFile) return;
-  shownFile = real;
-  watchDirectories();
+  const followed = fileWatch.retarget();
+  if (followed.kind === "retargeted") retargeted(followed.real);
+}
+
+function retargeted(real: string): void {
   clientLine = null;
   sync.send({ file: real });
-}
-
-function realpath(target: string): string {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return target;
-  }
-}
-
-function onFileChange(): void {
-  checkFile();
-}
-
-// The directory, not the file: an editor that saves by renaming a new file over the old one replaces the file a
-// watcher on it would follow. Any event checks, whatever file it names: platforms differ in the name they report,
-// some report none, and on a volume that ignores case the name on disk can differ from the one the file was opened
-// by.
-function watchDirectories(): void {
-  const wanted = new Set<string>();
-  for (const target of [watched, shownFile]) {
-    if (target) wanted.add(path.dirname(target));
-  }
-  for (const [directory, watcher] of directories) {
-    if (wanted.has(directory)) continue;
-    watcher.close();
-    directories.delete(directory);
-  }
-  for (const directory of wanted) {
-    if (!directories.has(directory)) watchDirectory(directory);
-  }
-}
-
-function watchDirectory(directory: string): void {
-  let watcher: fs.FSWatcher;
-  try {
-    watcher = fs.watch(directory, { persistent: false }, checkFile);
-  } catch {
-    return;
-  }
-  watcher.on("error", () => {
-    watcher.close();
-    if (directories.get(directory) === watcher) directories.delete(directory);
-  });
-  directories.set(directory, watcher);
-}
-
-function unwatchDirectories(): void {
-  for (const watcher of directories.values()) watcher.close();
-  directories.clear();
-}
-process.on("exit", unwatchDirectories);
-
-const checks = new Coalesced<void>(checkOnce, anyRequest);
-
-function checkFile(): void {
-  checks.request();
-}
-
-async function checkOnce(): Promise<void> {
-  const target = watched;
-  if (!target) return;
-  const stat = await statOf(target);
-  if (target !== watched || stat.key === lastStat) return;
-  const settled = await settledStat(target, stat);
-  if (target !== watched || settled === lastStat) return;
-  lastStat = settled;
-  requestUpdate();
-}
-
-async function settledStat(target: string, first: FileStat): Promise<string> {
-  let stat = first;
-  let truncated = first.empty;
-  let same = 0;
-  for (let waited = 0; waited < SETTLE_MS; waited += SETTLE_STEP_MS) {
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_STEP_MS));
-    const next = await statOf(target);
-    same = next.key === stat.key ? same + SETTLE_STEP_MS : 0;
-    stat = next;
-    truncated ||= stat.empty;
-    if (same >= (truncated ? EMPTY_MS : SETTLE_STEP_MS)) break;
-  }
-  return stat.key;
-}
-
-interface FileStat {
-  key: string;
-  empty: boolean;
-}
-
-async function statOf(target: string): Promise<FileStat> {
-  try {
-    const stats = await fs.promises.stat(target);
-    return { key: keyOf(stats), empty: stats.size === 0 };
-  } catch {
-    return { key: UNREADABLE, empty: false };
-  }
-}
-
-function statKeySync(target: string): string {
-  try {
-    return keyOf(fs.statSync(target));
-  } catch {
-    return UNREADABLE;
-  }
-}
-
-const UNREADABLE = "unreadable";
-
-function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }: fs.Stats): string {
-  return [dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs].join(":");
 }
 
 async function reload(afterSave = false): Promise<void> {
   leaveScreen();
   navigations += 1;
-  reloadedAfterSave = afterSave ? watched : null;
+  reloadedAfterSave = afterSave ? fileWatch.path : null;
   if (clientLine === null) restoreLine = (await page.topLine()) ?? restoreLine;
   page.reload();
 }
@@ -451,7 +325,7 @@ async function update(): Promise<void> {
     return;
   }
   const shown = screen;
-  if (!shown || shown.file !== watched) return reload(true);
+  if (!shown || shown.file !== fileWatch.path) return reload(true);
   shown.controller.abort();
   const reading = await readPage(shown.file, true);
   if (stale(shown)) {
@@ -531,9 +405,7 @@ function takeServed(url: string): void {
       return;
     }
     if (answer.page) onScreen(target, generation, answer.page);
-    if (target !== watched) return;
-    lastStat = answer.stat;
-    checkFile();
+    if (target === fileWatch.path) fileWatch.recheckSince(answer.stat);
   });
 }
 
@@ -586,23 +458,6 @@ async function readPage(target: string, waitsForDiagrams: boolean): Promise<Read
   } catch (error) {
     if (job.controller.signal.aborted) return { kind: "stopped" };
     return { kind: "notice", notice: renderFailure(error), stat: read.stat };
-  }
-}
-
-async function readSource(
-  target: string,
-): Promise<{ kind: "source"; source: string; stat: string } | { kind: "notice"; notice: Notice; stat: string }> {
-  for (let reads = 1; ; reads += 1) {
-    const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
-    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice, stat: (await statOf(target)).key };
-    const stat = keyOf(checked.stats);
-    let source: string;
-    try {
-      source = decodeSource(await fs.promises.readFile(target));
-    } catch (error) {
-      return { kind: "notice", notice: readFailure(error), stat };
-    }
-    if (reads === READS || (await statOf(target)).key === stat) return { kind: "source", source, stat };
   }
 }
 
@@ -666,7 +521,7 @@ function localMarkdown(url: string): string | null {
 
 function localFile(pathname: string): string | null {
   const decoded = decodePath(pathname);
-  return decoded === null ? null : resolveLocal(decoded, watched ?? mainFile);
+  return decoded === null ? null : resolveLocal(decoded, fileWatch.path ?? mainFile);
 }
 
 function isMarkdown(target: string): boolean {
