@@ -3,9 +3,9 @@ import path from "node:path";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
+import type { Highlight, Span } from "./code-colours";
 import { createTextSet } from "./lru";
 import { queueCalls, retryOnce, splitByLength, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
-import type { Highlight, Span } from "./render";
 
 interface Lexer {
   window: BrowserWindow;

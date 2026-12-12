@@ -4,9 +4,9 @@ import { pathToFileURL } from "node:url";
 
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
+import type { Diagram } from "./drawings";
 import { createTextSet } from "./lru";
 import { queueCalls, retryOnce, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
-import type { Diagram } from "./render";
 import type { ColorScheme } from "./scheme";
 
 interface Drawer {

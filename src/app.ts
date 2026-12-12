@@ -7,6 +7,7 @@ import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
+import { likelyNeeds } from "./code-fences";
 import { copyHref, parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
@@ -24,7 +25,7 @@ import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
 import { changesNothing, planUpdate } from "./plan";
-import { createPageRenderer, likelyNeeds } from "./render";
+import { createPageRenderer } from "./render";
 import type { PageColors, RenderedParts } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
