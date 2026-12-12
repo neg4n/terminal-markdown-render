@@ -1,11 +1,26 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { Marked } = require("marked");
+const { Lexer, Marked } = require("marked");
 
+const { MARKED_TEXT_STOPS } = require("../dist/text-runs.js");
 const { random } = require("./random");
 const { renderBody } = require("./renderer");
 
 const plain = new Marked({ gfm: true });
+
+test("marked's text rule ends a run before each of MARKED_TEXT_STOPS and no other character", () => {
+  const text = Lexer.rules.inline.gfm.text;
+  const stops = [];
+  for (let code = 0; code <= 0xffff; code++) {
+    const character = String.fromCharCode(code);
+    const ended = ["a", "a ", "a  "].some((before) => {
+      const run = text.exec(`${before}${character}zz zz`);
+      return run === null || run[0].length <= before.length;
+    });
+    if (ended) stops.push(character);
+  }
+  assert.deepEqual(stops.sort(), [...MARKED_TEXT_STOPS].sort());
+});
 
 function gap(length) {
   return length === 0 ? "" : `${"a".repeat(length - 1)} `;
