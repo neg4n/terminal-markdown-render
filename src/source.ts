@@ -1,12 +1,8 @@
 export function decodeSource(bytes: Buffer): string {
   if (startsWith(bytes, [0xef, 0xbb, 0xbf])) return bytes.toString("utf8", 3);
-  if (startsWith(bytes, [0xff, 0xfe])) return wellFormed(bytes.toString("utf16le", 2));
-  if (startsWith(bytes, [0xfe, 0xff])) return wellFormed(swapPairs(bytes.subarray(2)).toString("utf16le"));
+  if (startsWith(bytes, [0xff, 0xfe])) return bytes.toString("utf16le", 2).toWellFormed();
+  if (startsWith(bytes, [0xfe, 0xff])) return swapPairs(bytes.subarray(2)).toString("utf16le").toWellFormed();
   return bytes.toString("utf8");
-}
-
-function wellFormed(text: string): string {
-  return text.replace(/\p{Cs}/gu, "\ufffd");
 }
 
 function startsWith(bytes: Buffer, mark: readonly number[]): boolean {
