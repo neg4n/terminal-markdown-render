@@ -15,7 +15,7 @@ import { loadShortcodesFor } from "./emoji";
 import { escapeHtml } from "./html";
 import { ICON_SPRITE } from "./icons";
 import { createRenderCache, Renders, textLength } from "./lru";
-import { createMarkdown, markLines, type Markdown, type Parsed } from "./markdown";
+import { createMarkdown, type Markdown, type Written } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
@@ -24,6 +24,7 @@ import { paintDiff } from "./paint";
 import { loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
 import { settle } from "./settle";
+import { sourceBlocks } from "./source-blocks";
 import { stylesheet } from "./stylesheet";
 
 export interface PageColors {
@@ -132,34 +133,30 @@ type Content =
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
-  { markdown, frontmatter, footnotes, parse }: Markdown,
+  markdown: Markdown,
   painters: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
   { highlightMs, diagramMs }: Waits,
-): Promise<{ content: Content; headings: Parsed["headings"]; math: boolean; later: RenderedParts["later"] }> {
+): Promise<{ content: Content; headings: Written["headings"]; math: boolean; later: RenderedParts["later"] }> {
   const text = source.replace(/\r\n?/g, "\n");
   await loadShortcodesFor(text);
-  const { token: front, body } = await frontmatter.split(text);
-  const lexed = markdown.lexer(body);
-  if (front) lexed.unshift(front);
-  const citations = footnotes.citations(lexed);
-  const tokens = markLines(lexed);
-  const end = tokens.splice(-1);
-  const extensionWalk = markdown.defaults.walkTokens;
+  const { token: front, body } = await markdown.frontmatter.split(text);
+  const tokens = markdown.lex(body);
+  if (front) tokens.unshift(front);
+  const citations = markdown.footnotes.citations(tokens);
   const codes: Tokens.Code[] = [];
   let math = false;
   let html = false;
   const visit = (token: Token): void => {
     citations?.cite(token);
-    extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
     else if (isCode(token)) codes.push(token);
     else if (token.type === "html") html = true;
   };
-  markdown.walkTokens(tokens, visit);
+  markdown.walk(tokens, visit);
   const section = citations?.section((content) => {
-    markdown.walkTokens(content, visit);
+    markdown.walk(content, visit);
   });
   if (html || codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
   const codeBlocks: Tokens.Code[] = [];
@@ -181,7 +178,8 @@ async function toHtml(
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
   const page = new PageWriting({ use: painters.use, code: { painted, images }, citations });
-  const { blocks, notes, endLine, balanced, headings } = parse(tokens, section, end, page);
+  const { blocks: sources, endLine } = sourceBlocks(tokens);
+  const { blocks, notes, balanced, headings } = markdown.write(sources, section, page);
   if (balanced) {
     return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };
   }

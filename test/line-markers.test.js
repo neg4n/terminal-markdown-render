@@ -1,8 +1,104 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { test } = require("node:test");
 const { parseFragment } = require("parse5");
 
+const { DOCUMENTS } = require("./lazy-modules-child");
+const { edit, spanningDocument } = require("./page-edits");
+const { random } = require("./random");
 const { renderBody } = require("./renderer");
+
+function markerLines(body) {
+  return [...body.matchAll(/<!--line:(\d+)-->/g)].map((match) => Number(match[1]));
+}
+
+function lineCount(source) {
+  const text = source.replace(/\r\n?/g, "\n");
+  if (text === "") return 0;
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+const EXTENSION_BLOCKS = [
+  ["a frontmatter table", "---\ntitle: x\nlist: [1, 2]\n---\n\nAfter\n", [1, 6, 7]],
+  ["frontmatter that is not a map", "---\n[unclosed\n---\n\nAfter\n", [1, 5, 6]],
+  ["empty frontmatter", "---\n---\n\nAfter\n", [4, 5]],
+  ["a display formula", "$$\nx^2\n\ny\n$$\n\nAfter\n", [1, 7, 8]],
+  ["an unclosed display formula", "$$\nx^2\n\nAfter\n", [1, 4, 5]],
+  ["footnote definitions", "Cites[^a] it.\n\n[^a]: A note\nlazy line\n\n    indented\n\n[^b]: B\n\nAfter\n", [1, 3, 8, 10, 11]],
+  ["an alert", "> [!NOTE]\n> An alert\n>\n> - item\n\nAfter\n", [1, 6, 7]],
+  ["nested quotes", "> one\n> > two\n> > > three\n\nAfter\n", [1, 5, 6]],
+  ["nested lists", "- a\n  - b\n    1. c\n\n  more\n\nAfter\n", [1, 7, 8]],
+];
+
+for (const [name, source, lines] of EXTENSION_BLOCKS) {
+  test(`the block after ${name} is marked at its source line`, async () => {
+    assert.deepEqual(markerLines(await renderBody(source)), lines);
+  });
+}
+
+const FORMS = [
+  () => "---\ntitle: x\nlist: [1, 2]\n---",
+  () => "$$\nx^2\n\ny$$\n$$",
+  () => "Cites[^n] it.",
+  () => "[^n]: A note\nlazy line\n\n    indented more\n\n[^m]: Another",
+  () => "> [!NOTE]\n> An alert\n> - item",
+  () => "> one\n> > two\n> > > three",
+  () => "- a\n  - b\n    1. c\n\n  more",
+  () => "<div>\n\n*raw*\n\n</div>",
+  () => "| a | b |\n|---|---|\n| $x$ | :smile: |",
+  () => "```js\nlet x;\n\n\n```",
+  () => "~~~\nunclosed",
+  () => "Setext\n===",
+  () => "    indented code\n\n    more",
+  () => "Text with $inline$ and $$display$$ math.",
+  () => "# Heading :tada:",
+  () => "   \n\t",
+  () => "<!-- comment\nover lines -->",
+  () => "$$\nunclosed math",
+];
+const SEPARATORS = ["\n", "\n\n", "\n \n", "\n\n\n", "\r\n\r\n", "\r\r"];
+
+function generatedDocument(next) {
+  const pick = (list) => list[Math.floor(next() * list.length)];
+  const parts = [];
+  const count = 1 + Math.floor(next() * 8);
+  for (let index = 0; index < count; index++) parts.push(pick(FORMS)(), pick(SEPARATORS));
+  if (next() < 0.5) parts.pop();
+  return parts.join("");
+}
+
+function propertyDocuments() {
+  const fixtures = path.join(__dirname, "fixtures");
+  const documents = fs
+    .readdirSync(fixtures)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => fs.readFileSync(path.join(fixtures, name), "utf8"));
+  for (const name of ["README.md", "CHANGELOG.md"]) {
+    documents.push(fs.readFileSync(path.join(__dirname, "..", name), "utf8"));
+  }
+  documents.push(...Object.values(DOCUMENTS));
+  for (let seed = 1; seed <= 20; seed++) {
+    const next = random(seed);
+    let source = spanningDocument(next);
+    documents.push(source);
+    for (let step = 0; step < 3; step++) documents.push((source = edit(source, next).source));
+  }
+  for (let seed = 1; seed <= 200; seed++) documents.push(generatedDocument(random(seed)));
+  return documents;
+}
+
+test("every block is marked at a line of its own and the end marker at the line count plus one", async () => {
+  for (const source of propertyDocuments()) {
+    const lines = markerLines(await renderBody(source));
+    const text = source.replace(/\r\n?/g, "\n").split("\n");
+    assert.equal(lines.at(-1), lineCount(source) + 1, JSON.stringify(source));
+    lines.forEach((line, index) => {
+      if (index > 0) assert.ok(lines[index - 1] < line, JSON.stringify(source));
+      if (index < lines.length - 1) assert.notEqual((text[line - 1] ?? "").trim(), "", JSON.stringify(source));
+    });
+  }
+});
 
 test("the blocks inside a <details> that spans them keep their markers inside it", async () => {
   const body = await renderBody("<details>\n<summary>More</summary>\n\nHidden text.\n\n- a\n\n</details>\n\nAfter\n");

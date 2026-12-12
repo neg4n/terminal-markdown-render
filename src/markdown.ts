@@ -1,5 +1,5 @@
 import { Marked, Renderer, TextRenderer } from "marked";
-import type { MarkedExtension, Parser, Token, Tokens } from "marked";
+import type { Parser, Token } from "marked";
 
 import { alertOptions } from "./alerts";
 import { infoWord, isMathBlock } from "./code-fences";
@@ -17,20 +17,21 @@ import type { OutlineHeading } from "./outline";
 import { markerHtml, type PageBlock } from "./page-parts";
 import { pageOf, PageParser, type PageWriting } from "./page-writing";
 import { filterHtml } from "./sanitize";
+import type { SourceBlock } from "./source-blocks";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
 
 export interface Markdown {
-  markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  parse(document: Token[], section: Token | undefined, end: Token[], page: PageWriting): Parsed;
+  lex(body: string): Token[];
+  walk(tokens: Token[], visit: (token: Token) => void): void;
+  write(blocks: readonly SourceBlock[], section: Token | undefined, page: PageWriting): Written;
 }
 
-export interface Parsed {
+export interface Written {
   blocks: PageBlock[];
   notes: string;
-  endLine: number;
   balanced: boolean;
   headings: OutlineHeading[];
 }
@@ -53,7 +54,6 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     math.extension,
     textRuns(emoji.starts + math.starts),
     notes.extension,
-    lineMarkers,
     nesting.extension,
   ];
   const markdown = new Marked(...extensions, {
@@ -108,90 +108,38 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
       },
     },
   });
-  function parse(document: Token[], section: Token | undefined, end: Token[], page: PageWriting): Parsed {
-    const parser = new PageParser(markdown.defaults, page);
-    const groups = splitAtMarkers(document);
-    const written = parser.parseBlocks(groups.map(({ tokens }) => tokens));
-    const blocks: PageBlock[] = [];
-    let open = false;
-    groups.forEach(({ line }, index) => {
-      const { html, leavesOpen } = written[index] ?? { html: "", leavesOpen: false };
-      const holder = open ? blocks.at(-1) : undefined;
-      if (holder) holder.html += markerHtml(line) + html;
-      else blocks.push({ line, html });
-      open = leavesOpen;
-    });
-    const notes = section ? parser.parse([section]) : "";
-    const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    return { blocks, notes, endLine, balanced: page.elements.balance.balanced, headings: page.headings };
-  }
-  return { markdown, frontmatter: front, footnotes: notes, parse };
+  return {
+    frontmatter: front,
+    footnotes: notes,
+    lex: (body) => markdown.lexer(body),
+    walk(tokens, visit) {
+      const extensionWalk = markdown.defaults.walkTokens;
+      markdown.walkTokens(tokens, (token) => {
+        extensionWalk?.(token);
+        visit(token);
+      });
+    },
+    write(sourceBlocks, section, page) {
+      const parser = new PageParser(markdown.defaults, page);
+      const written = parser.parseBlocks(sourceBlocks.map(({ tokens }) => tokens));
+      const blocks: PageBlock[] = [];
+      let open = false;
+      sourceBlocks.forEach(({ line }, index) => {
+        const { html, leavesOpen } = written[index] ?? { html: "", leavesOpen: false };
+        const holder = open ? blocks.at(-1) : undefined;
+        if (holder) holder.html += markerHtml(line) + html;
+        else blocks.push({ line, html });
+        open = leavesOpen;
+      });
+      const notes = section ? parser.parse([section]) : "";
+      return { blocks, notes, balanced: page.elements.balance.balanced, headings: page.headings };
+    },
+  };
 }
 
 function copyButton(block: number): string {
   const icons = `<span class="copy-icon">${iconUse("copy")}</span><span class="copied-icon">${iconUse("check")}</span>`;
   return `<a class="copy" href="${copyHref(block)}" role="button" aria-label="Copy">${icons}</a>`;
-}
-
-// Puts <!--line:N--> before each top-level block, N being its 1-based source line, and one after the last block
-// at the line count + 1. Comments are not elements, so the CSS and the visible page stay the same.
-export function markLines<T extends Token[]>(tokens: T): T {
-  const marked: Token[] = [];
-  let line = 1;
-  for (const token of tokens) {
-    if (token.type !== "space") marked.push(lineMarker(line));
-    marked.push(token);
-    line += newlines(token.raw);
-  }
-  const last = tokens.at(-1);
-  marked.push(lineMarker(last && !last.raw.endsWith("\n") ? line + 1 : line));
-  // Rewrites in place so the array keeps the lexer's `links` property. A loop, because spreading tens of thousands
-  // of tokens into one call exceeds the engine's argument limit.
-  tokens.length = 0;
-  for (const token of marked) tokens.push(token);
-  return tokens;
-}
-
-function newlines(text: string): number {
-  let count = 0;
-  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) count += 1;
-  return count;
-}
-
-const LINE_MARKER = "lineMarker";
-
-const lineMarkers: MarkedExtension = {
-  extensions: [
-    {
-      name: LINE_MARKER,
-      renderer: (token) => {
-        const line = markerLine(token);
-        return line === undefined ? "" : markerHtml(line);
-      },
-    },
-  ],
-};
-
-function lineMarker(line: number): Tokens.Generic {
-  return { type: LINE_MARKER, raw: "", line };
-}
-
-function markerLine(token: Token): number | undefined {
-  if (token.type !== LINE_MARKER || !("line" in token)) return undefined;
-  const { line } = token;
-  return typeof line === "number" ? line : undefined;
-}
-
-// marked writes a space token as "", and markLines marks every other token, so the tokens before the first marker
-// write nothing.
-function splitAtMarkers(tokens: Token[]): { line: number; tokens: Token[] }[] {
-  const groups: { line: number; tokens: Token[] }[] = [];
-  for (const token of tokens) {
-    const line = markerLine(token);
-    if (line !== undefined) groups.push({ line, tokens: [] });
-    else groups.at(-1)?.tokens.push(token);
-  }
-  return groups;
 }
 
 const DISALLOWED_TAG =
