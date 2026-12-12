@@ -14,13 +14,11 @@ type HtmlFilter = (html: string, elements: RawElements) => string;
 
 interface Html {
   filter: HtmlFilter;
-  // The value a browser reads from an attribute value as written.
   decode(value: string): string;
 }
 
 interface Attribute {
   name: string;
-  // Undefined for an attribute written without a value.
   value: string | undefined;
 }
 
@@ -33,18 +31,12 @@ export async function loadHtmlFilter(): Promise<void> {
   await html.load();
 }
 
-// Raw HTML as GitHub keeps it, its tags counted in `elements`. The renderer loads the filter for a document whose
-// tokens hold raw HTML.
 export function filterHtml(source: string, elements: RawElements): string {
   return loadedHtml().filter(source, elements);
 }
 
-// CommonMark's backslash escapes, a backslash before ASCII punctuation, and its character references, a name or a
-// decimal or hexadecimal number between `&` and `;`. One pass, so an escaped `&` starts no reference.
 const ESCAPE_OR_REFERENCE = /\\([!-/:-@[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{0,31});/g;
 
-// The text with its backslash escapes and character references decoded, as CommonMark decodes a code fence's info
-// string. The filter is loaded when the text has a `&`.
 export function decodeInfoString(text: string): string {
   const decode = text.includes("&") ? loadedHtml().decode : undefined;
   return text.replace(ESCAPE_OR_REFERENCE, (match: string, escaped: string | undefined) =>
@@ -58,10 +50,8 @@ function loadedHtml(): Html {
   return loaded;
 }
 
-// htmlparser2 is an ES module and this build is CommonJS, so it loads through import(), which tsc keeps as it is.
 const html = lazy<Html>(async () => {
   const { Tokenizer, QuoteType } = await import("htmlparser2");
-  // The value a browser reads from an attribute: its character references decoded as in a quoted attribute value.
   const decodeAttribute = (value: string): string => {
     const source = `<a x="${value.replace(/"/g, "&quot;")}">`;
     let decoded = "";
@@ -96,7 +86,6 @@ const html = lazy<Html>(async () => {
   };
   const filter: HtmlFilter = (html, elements) => {
     let out = "";
-    // Where the source not yet written out starts.
     let consumed = 0;
     let unterminated = false;
     let tag: OpenTag | undefined;
@@ -164,13 +153,11 @@ const html = lazy<Html>(async () => {
     );
     tokenizer.write(html);
     tokenizer.end();
-    // A tag left open at the end is shown as text, so it cannot take in the markup that follows this token.
     return out + escapeOpeningBrackets(html.slice(consumed));
   };
   return { filter, decode: decodeAttribute };
 });
 
-// The first of each attribute counts, as in a browser. The names are lower case.
 function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => string): string {
   const seen = new Set<string>();
   let html = `<${name}`;
@@ -182,7 +169,6 @@ function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => s
   return `${html}>`;
 }
 
-// An id or name is compared as the browser decodes it, so a character reference cannot spell a page's own id.
 function isAllowed(element: string, { name, value }: Attribute, decode: (value: string) => string): boolean {
   if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
   if (DROPPED_GLOBAL_ATTRIBUTES.get(element)?.has(name)) return false;
@@ -193,15 +179,12 @@ function isAllowed(element: string, { name, value }: Attribute, decode: (value: 
   return true;
 }
 
-// The value stays as written, character references included, so the browser reads it as it would have. A link to
-// `#user-content-name` points at `#name`, as a Markdown link does.
 function attributeHtml({ name, value }: Attribute): string {
   if (value === undefined) return ` ${name}`;
   const written = name === "href" ? inPageHref(value) : value;
   return ` ${name}="${written.replace(/"/g, "&quot;")}"`;
 }
 
-// A `<` left in text could start a tag together with text that follows a dropped tag.
 function escapeOpeningBrackets(text: string): string {
   return text.replace(/</g, "&lt;");
 }

@@ -105,7 +105,6 @@ test("every footnote reference has an id of its own, and each back link points a
   const referenceIds = references.map((match) => match[2]);
   assert.equal(new Set(referenceIds).size, 4, referenceIds.join(" "));
   assert.equal(new Set(ids(body)).size, ids(body).length, ids(body).join(" "));
-  // In each note, its back links in order, each to the reference of that note at the same place.
   for (const [, note, content] of body.matchAll(/<li id="([^"]*)">([\s\S]*?)<\/li>/g)) {
     const backLinks = [...content.matchAll(/<a href="#([^"]*)" data-footnote-backref/g)].map((match) => match[1]);
     const ownReferences = references.filter((match) => match[1] === note).map((match) => match[2]);

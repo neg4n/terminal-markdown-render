@@ -6,7 +6,6 @@ const { renderBody } = require("./renderer");
 
 const plain = new Marked({ gfm: true });
 
-// The text between a line break or `@` and the construct: nothing, or a word of `length - 1` letters and a space.
 function gap(length) {
   return length === 0 ? "" : `${"a".repeat(length - 1)} `;
 }
@@ -63,7 +62,6 @@ test("an email after a line break links the whole address", async () => {
   assert.deepEqual(links(body), ['<a href="mailto:bob@example.com">bob@example.com</a>']);
 });
 
-// A small seeded generator, so a failure names a case that can be run again.
 function random(seed) {
   let state = seed >>> 0;
   return () => {
@@ -77,7 +75,6 @@ function random(seed) {
 
 const PIECES = ["`", "``", "`", "~", "~~", "(", ")", "a", "b", " ", "\n", "*", "_", "\\", "[", "]", "<", "!"];
 
-// The page without what the renderer adds on purpose: line markers, heading ids and permalinks.
 function shown(html) {
   return html
     .replace(/<!--line:\d+-->/g, "")
@@ -94,7 +91,6 @@ test("text without emoji or math renders as marked renders it, in paragraphs and
       text += PIECES[Math.floor(next() * PIECES.length)];
     }
     const source = seed % 2 === 0 ? `# x${text.replace(/\n/g, " ")}\n` : `x${text}\n`;
-    // Lines that start a code fence or a list make more than one block; the comparison is about inline text.
     const blocks = plain.lexer(source).filter((token) => token.type !== "space");
     if (blocks.length !== 1 || !["paragraph", "heading"].includes(blocks[0].type)) continue;
     compared += 1;
@@ -110,6 +106,5 @@ test("a run of backticks stays one run, so it opens no code span inside it", asy
 test("a long run of backticks renders quickly", async () => {
   const started = performance.now();
   await renderBody(`a${"`".repeat(64_000)}\n`);
-  // Plain marked takes a few milliseconds; cut into one run per character this took seven seconds.
   assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`);
 });

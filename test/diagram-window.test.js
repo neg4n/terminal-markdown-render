@@ -7,8 +7,6 @@ const { createDiagrams } = require("../dist/diagrams.js");
 
 const NEVER = () => new Promise(() => {});
 
-// Mocks setTimeout for the test, so the window's delays and the time limits run on a clock the test moves; makes
-// the window take `startUp` ms to load and draw with `draw`; and records the lines written to stderr.
 function slowWindow(t, { startUp = 0, draw = async (code) => `<svg>${code}</svg>` } = {}) {
   mock.timers.enable({ apis: ["setTimeout"] });
   hidden.startUp = startUp ? () => wait(startUp) : null;
@@ -30,7 +28,6 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Moves the clock a second at a time until the promise settles, and returns its value and the seconds it took.
 async function timed(promise) {
   let settled = false;
   promise.then(

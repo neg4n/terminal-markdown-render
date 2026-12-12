@@ -13,10 +13,8 @@ test("a dark terminal background is the dark scheme, a light one the light schem
 });
 
 test("a mid grey counts by luminance, not by the average of its channels", () => {
-  // Relative luminance 0.216 and 0.153: on either side of the 0.18 where black and white text contrast equally.
   assert.equal(colorScheme([128, 128, 128, 255]), "light");
   assert.equal(colorScheme([110, 110, 110, 255]), "dark");
-  // Pure blue averages 85 but its luminance is 0.07.
   assert.equal(colorScheme([0, 0, 255, 255]), "dark");
 });
 

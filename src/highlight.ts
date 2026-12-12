@@ -13,14 +13,10 @@ interface Lexer {
 }
 
 export interface Highlighter extends Highlight {
-  // Starts the lexer's window and its first lex ahead of the first call, which then waits for that start.
   start(): void;
 }
 
-// A code over this length is not sent and gets no spans.
 const MAX_CODE_LENGTH = 100_000;
-// The codes of a document go to the hidden page in calls of at most this many characters, so a call has no more to
-// lex within the timeout than a single code of the longest length sent.
 const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
 // A fresh lexer sets up its GPU pipeline on its first lex, which on a software adapter takes about 8 seconds.
 const START_UP_MS = 15_000;
@@ -30,20 +26,14 @@ class StartUpTimedOut extends Error {
   override name = "StartUpTimedOut";
 }
 
-// A lexer that fails or takes too long to lex is replaced and the call tried once more. A call that still fails,
-// or a lexer that takes too long to start, turns highlighting off until the app restarts. A call that still takes
-// too long gives its codes, and those of the calls after it in the same render, no spans, and its codes are not
-// sent again.
 export function createHighlighter(): Highlighter {
   let lexer: Lexer | null = null;
   let failed = false;
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
-  // A lexer that failed or stopped answering is thrown away; the next call loads a fresh one.
   const discard = (): void => {
     if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
     lexer = null;
   };
-  // Electron's process.stderr does not reach pixel's log file; a direct write to fd 2 does.
   const log = (line: string): void => {
     fs.writeSync(2, `terminal-markdown-render: ${line}\n`);
   };
@@ -60,7 +50,6 @@ export function createHighlighter(): Highlighter {
     const lists: unknown = await timeLimit(() => page.executeJavaScript(lexScript(codes)), CALL_MS, discard, "lexing");
     return toSpanLists(lists, codes);
   };
-  // The retry runs inside the queued call, so it never runs alongside the next call.
   const call = queueCalls<readonly string[], readonly (readonly Span[])[] | null>({
     run: (codes) =>
       failed
@@ -70,7 +59,6 @@ export function createHighlighter(): Highlighter {
     maxLength: MAX_CALL_LENGTH,
     fallback: [],
   });
-  // The span lists of a call, null once highlighting is off, or "timed out".
   const lexCall = async (codes: readonly string[]): Promise<readonly (readonly Span[])[] | null | "timed out"> => {
     try {
       return await call(codes);
@@ -89,12 +77,9 @@ export function createHighlighter(): Highlighter {
   const start = (): void => {
     if (failed || lexer) return;
     lexer = openLexer();
-    // A start that fails is seen, and handled, by the call that waits for it.
     lexer.ready.catch(() => {});
   };
-  // Once the signal is aborted no further call starts, and the codes of the calls not made get no spans.
   const highlight: Highlight = async (codes, signal) => {
-    // Each code is sent once, so a call that fails cannot replace the spans an earlier call gave a repeated code.
     const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH && !tooSlow.has(code));
     const spans = new Map<string, readonly Span[]>();
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
@@ -112,7 +97,6 @@ export function createHighlighter(): Highlighter {
   return Object.assign(highlight, { start });
 }
 
-// Lexes each code in turn inside the hidden page and returns their span lists in order.
 function lexScript(codes: readonly string[]): string {
   return `(async () => {
   const lists = [];

@@ -6,7 +6,6 @@ const { colors, fakeHighlighter } = require("./renderer");
 
 const flowchart = "```mermaid\ngraph TD\n  A --> B\n```\n";
 
-// A diagram function that records its calls and answers with `answer`.
 function recordingDiagram(answer) {
   const calls = [];
   const diagram = async (code, scheme) => {

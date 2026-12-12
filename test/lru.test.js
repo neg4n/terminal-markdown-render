@@ -3,7 +3,6 @@ const { test } = require("node:test");
 
 const { createLru, createTextSet, Renders } = require("../dist/lru.js");
 
-// A cache whose entries measure as long as their values.
 function lengthLru(budget) {
   return createLru({ budget, measure: (_key, value) => value.length });
 }

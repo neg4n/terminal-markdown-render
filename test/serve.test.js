@@ -7,14 +7,10 @@ const { pathToFileURL } = require("node:url");
 const { registered, userData, settle } = require("./fake-electron");
 const renderModule = require("../dist/render.js");
 
-// A path the sync server cannot listen on, so the app leaves no socket behind and the test process can exit.
 process.env.XDG_STATE_HOME = "/dev/null";
 const file = path.join(userData, "README.md");
 process.argv[2] = file;
 
-// The next render the app starts fails after it has rendered, as a render can for a reason of its own. While `held`
-// is set, a render the app starts waits for it first, so the render stays in flight; one stopped meanwhile then
-// stops as it would at its next step.
 let failNextRender = false;
 let held = null;
 const { createPageRenderer } = renderModule;
@@ -30,7 +26,6 @@ renderModule.createPageRenderer = (options) => {
   };
 };
 
-// Holds the renders the app starts until the function it gives is called.
 function holdRenders() {
   let release = () => {};
   held = new Promise((resolve) => {
@@ -46,11 +41,9 @@ fs.writeFileSync(file, "# Empty\n");
 require("../dist/app.js");
 const url = "md://local" + pathToFileURL(file).pathname;
 
-// A document that shows itself as an image.
 const documentWith = (letter) => `${letter.repeat(2000)}\n\n![self](README.md?1)\n`;
 
 const answer = async (response) => ({ status: response.status, body: await response.text() });
-// The page without the generation the app stamps in each answer.
 const unstamped = (body) => body.replace(/<meta name="tmr\.generation" content="\d+">/, "");
 
 test("a navigation and an image request for the same unchanged file both get the page", async () => {

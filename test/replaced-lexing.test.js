@@ -6,14 +6,12 @@ const { test } = require("node:test");
 const { hidden, userData } = require("./fake-electron");
 const { startApp, until, wait } = require("./pane-page");
 
-// Each block is long enough to go to the lexer in a call of its own.
 const block = (tag) => "```js\n" + `const ${tag} = 1;\n`.repeat(4000) + "```\n\n";
 const doc = (version) => `# Title\n\n${block(`${version}a`)}${block(`${version}b`)}${block(`${version}c`)}`;
 const file = path.join(userData, "README.md");
 fs.writeFileSync(file, doc("old"));
 const app = startApp(file);
 
-// The tag of each code the lexer finished, in order. The first code lexes once `releaseFirst` is called.
 const lexed = [];
 let releaseFirst = null;
 hidden.lex = async (code) => {

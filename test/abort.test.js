@@ -6,7 +6,6 @@ const { colors } = require("./renderer");
 
 const source = "```js\nconst a = 1;\n```\n\n```mermaid\ngraph TD\n```\n";
 
-// A highlighter that answers only when told to, recording the codes it was given.
 function slowHighlighter() {
   const calls = [];
   let answer = () => {};

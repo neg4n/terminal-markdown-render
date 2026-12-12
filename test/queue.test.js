@@ -7,7 +7,6 @@ const TIME_LIMIT = 50;
 const SPANS = [{ type: "keyword", start: 0, end: 3 }];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A queue of highlighter calls, as the highlighter sets it up.
 function lexQueue(lex) {
   return queueCalls({ run: lex, lengthOf: (code) => code.length, maxLength: 50, fallback: [] });
 }
@@ -69,7 +68,6 @@ test("a call whose timeout handler throws still rejects, and the next call still
   call("hang").catch((error) => outcomes.push(error));
   call("abc").then((spans) => outcomes.push(spans));
   await new Promise(setImmediate);
-  // The mocked clock runs the timer inside tick, so the handler's error comes out here.
   assert.throws(() => t.mock.timers.tick(TIME_LIMIT), /already destroyed/);
   await new Promise(setImmediate);
   assert.equal(outcomes.length, 2);
@@ -137,7 +135,6 @@ test("a queue measures its input as told and falls back to its own value, as the
   assert.deepEqual(seen, ["light"]);
 });
 
-// A worker that fails its first `failures` calls, as a window that lost its GPU device does until replaced.
 function flakyWorker(failures) {
   const events = [];
   let calls = 0;

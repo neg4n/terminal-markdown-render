@@ -4,7 +4,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 
-// Renders the named documents in a new process. The first entry is the state before any render.
 function renderInNewProcess(names) {
   const output = execFileSync(process.execPath, [path.join(__dirname, "lazy-modules-child.js"), ...names], {
     encoding: "utf8",
@@ -15,8 +14,6 @@ function renderInNewProcess(names) {
 
 const PACKAGES = { math: "katex", emoji: "gemoji", html: "htmlparser2", frontmatter: "yaml", settled: "parse5" };
 
-// The page of each document as a new process renders it once it has loaded all the packages: it renders each
-// document once to load them, and then each again.
 function pagesWithEverythingLoaded() {
   const names = Object.keys(PACKAGES);
   const [, ...results] = renderInNewProcess([...names, ...names]);

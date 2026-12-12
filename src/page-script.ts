@@ -1,37 +1,9 @@
 import type { Patch } from "./plan";
 
-// The functions the app calls in the page. The page's own scripts are blocked, so the app evaluates INSTALL with
-// executeJavaScript once a page has loaded, which defines them under a symbol on window, which no element id can
-// shadow; each later script calls one of them by that name, and throws in a page that has none. What they read on
-// `document`, such as document.head, the named images of a page would shadow, so raw HTML keeps no name on an <img>;
-// see html-allowlist.ts. `generation` is the
-// number the app gave the page it served or patched last: the app stamps it in the head of each page it serves, and
-// each patch sets the next.
-//
-// marks() gives [source line, viewport top] for each <!--line:N--> marker render.ts puts before a top-level block,
-// in document order. A raw HTML element such as <details> can hold the blocks after it, so the markers are looked
-// for anywhere in <main>, which holds the document; page controls such as the outline come after it. A page with
-// no <main>, such as a notice, has no markers. A marker is kept only when its line is past the last kept one, and
-// when the element after it is shown. Chromium keeps a layout box, with the rects of the open layout, for the
-// content of a closed <details> and hides it with content-visibility, so checkVisibility tells; where it is
-// missing, an element without client rects counts as not shown. A marker with no element after it stands for the
-// document end. A kept marker followed by markers skipped as not shown gets a third entry, true: its block, such as
-// a closed <details>, hides them, so a line among them maps to its top, not to a point between it and the next.
-// topLine and scrollToLine both read this, so one stays the exact inverse of the other.
-//
-// topLine() gives the source line at the top of the viewport. Inside a block it interpolates by how far the block
-// has scrolled past the top.
-//
-// scrollToLine(line) scrolls so line is at the top, as topLine reads it, and returns what topLine then reads: the
-// page stops at its bottom, so that can be an earlier line. Rounds up so the line's first pixel is at or just above
-// the top.
-//
-// patch(patch) applies a Patch from plan.ts with the page's generation and the generation it gives the page after.
-// It returns true when it applied it, and false, leaving the page for the app to reload, when the page is not the
-// one the patch was planned against or anything fails. It replaces only the nodes of the blocks that changed, so
-// the others keep their state, such as an open <details> or a loaded image.
 const PAGE = `globalThis[Symbol.for("terminal-markdown-render")]`;
 
+// Chromium keeps a layout box, with the rects of the open layout, for the content of a closed <details> and hides it
+// with content-visibility, so checkVisibility tells whether a block is shown.
 export const INSTALL = `void (${PAGE} ??= (() => {
   const api = { generation: stamp(), marks, topLine, scrollToLine, patch };
 
@@ -176,7 +148,6 @@ export function scrollToLine(line: number): string {
   return `${PAGE}.scrollToLine(${line})`;
 }
 
-// The generation of the page on screen.
 export const GENERATION = `${PAGE}.generation`;
 
 export function generationMeta(generation: number): string {
@@ -187,11 +158,8 @@ export function setGeneration(generation: number): string {
   return `${PAGE}.generation = ${generation}`;
 }
 
-// A script that applies the patch to the page of generation `generation`, which then becomes generation `next`, and
-// returns whether it did.
 export function applyPatch(patch: Patch, generation: number, next: number): string {
   return `${PAGE}.patch(${JSON.stringify({ ...patch, generation, next })})`;
 }
 
-// The line and viewport top of each marker, as the scroll sync reads them.
 export const MARKS = `${PAGE}.marks()`;

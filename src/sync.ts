@@ -30,7 +30,6 @@ interface SyncOptions {
 }
 
 const SOCKET = /^(\d+)\.sock$/;
-// Real messages are a path and a line number, a few KB at most.
 const MAX_LINE_BYTES = 64 * 1024;
 const MAX_CLIENTS = 64;
 const MAX_QUEUED_BYTES = 1024 * 1024;
@@ -105,8 +104,6 @@ function entries(dir: string): string[] {
   }
 }
 
-// A line longer than MAX_LINE_BYTES drops the client. Each chunk is searched for newlines once and the
-// unfinished line is kept as a list of chunks, so a long line costs time and memory in proportion to its length.
 function readLines(socket: net.Socket, onLine: (line: string) => void): void {
   let pending: Buffer[] = [];
   let pendingBytes = 0;
@@ -139,8 +136,6 @@ function parsePosition(line: string): Position | null {
   return { file, line: top };
 }
 
-// A client that does not read would make the preview keep every message for it, so it is dropped once more than
-// MAX_QUEUED_BYTES wait.
 function write(client: net.Socket, message: Shown | Position): void {
   if (!client.writable) return;
   client.write(`${JSON.stringify(message)}\n`);

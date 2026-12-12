@@ -31,7 +31,6 @@ async function until(condition, what) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-// Connects and resolves once the preview has said which file it shows.
 async function connect() {
   await until(() => fs.existsSync(SOCKET), "the socket");
   const socket = net.createConnection(SOCKET);

@@ -43,27 +43,18 @@ export interface Span {
   end: number;
 }
 
-// One span list per code, in order. Once the signal is aborted, codes not yet lexed may get no spans.
 export type Highlight = (codes: readonly string[], signal?: AbortSignal) => Promise<readonly (readonly Span[])[]>;
 
-// A render whose signal is aborted rejects with the signal's reason before its next call to the highlighter or the
-// diagram function, and its call to the highlighter stops early. What those calls gave stays cached.
 export type Render = (source: string, title: string, colors: PageColors, signal?: AbortSignal) => Promise<string>;
 
-// The SVG of a Mermaid diagram, or null when it cannot be drawn.
 export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | null>;
 
 export interface RendererOptions {
   highlight: Highlight;
-  // Without it, Mermaid blocks show as code.
   diagram?: Diagram;
-  // Without it, DEFAULT_BUDGETS.
   budgets?: CacheBudgets;
 }
 
-// The most characters, keys and values together, that each cache keeps: the painted HTML of the code blocks
-// highlighted lately, keyed by their code; KaTeX's HTML of the formulas rendered lately, keyed by their TeX; the
-// images of the diagrams drawn lately, keyed by scheme and source.
 export interface CacheBudgets {
   painted: number;
   formulas: number;
@@ -77,11 +68,8 @@ const DIFF_LANGUAGES = new Set(["diff", "patch"]);
 const MATH_LANGUAGE = "math";
 const MERMAID_LANGUAGE = "mermaid";
 
-// A line that opens a fence with an info string, and the info string's first word.
 const FENCE_WITH_LANGUAGE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`]+)/gm;
 
-// Whether rendering the source will likely call the highlighter and the diagram function, read from its fence lines
-// without lexing it, so their windows can start before the render. A fence line inside other code counts too.
 export function likelyNeeds(source: string): { highlight: boolean; diagram: boolean } {
   let highlight = false;
   let diagram = false;
@@ -99,9 +87,6 @@ export function likelyNeeds(source: string): { highlight: boolean; diagram: bool
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 
-// The page as parts; see Render. With `highlightWait`, the render waits at most that many milliseconds for the
-// highlighter, and code it does not have by then shows plain. With `diagramWait`, it waits at most that many
-// milliseconds for the diagrams it has to draw, and those not drawn by then show as code.
 export type RenderParts = (
   source: string,
   title: string,
@@ -116,9 +101,6 @@ export interface RenderOptions {
 }
 
 export interface RenderedParts extends PageParts {
-  // What the render stopped waiting for, which goes on and fills the caches: the highlighting of its code, and the
-  // drawing of each of its diagrams. Each settles true once it put in a cache what a render would now find, and false
-  // when it put nothing there. Empty when the render waited for all of it.
   later: Promise<boolean>[];
 }
 
@@ -129,7 +111,6 @@ export function createRenderer(options: RendererOptions): Render {
 
 export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): RenderParts {
   let markdown: Markdown | undefined;
-  // What the renders in progress and the last finished one use stays in the caches, outside their budgets.
   const renders = new Renders();
   const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength, renders });
   const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
@@ -148,7 +129,6 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
         signal,
         options ?? {},
       );
-      // KaTeX's stylesheet with its fonts is about 370 kB, so only a page with math gets it.
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
       const entries = outlineEntries(headings);
       const shell = `<!doctype html>
@@ -164,7 +144,6 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
 }
 
 interface Content {
-  // What the document's tokens before its first marker write, which is nothing for any document seen so far.
   prelude: string;
   blocks: PageBlock[];
   tail: PageBlock;
@@ -182,10 +161,7 @@ async function toHtml(
 ): Promise<
   Pick<Parsed, "headings"> & Content & Pick<RenderedParts, "later"> & { math: boolean }
 > {
-  // marked reads line endings the same way, so the front matter splits off at the line the lexer counts.
   const text = source.replace(/\r\n?/g, "\n");
-  // marked's tokenizers and renderers are synchronous, so what the document may need is loaded before lexing, or
-  // before parsing once the tokens show it.
   await loadShortcodesFor(text);
   const { token: front, body } = await frontmatter.split(text);
   const lexed = markdown.lexer(body);
@@ -196,22 +172,18 @@ async function toHtml(
   const extensionWalk = markdown.defaults.walkTokens;
   const codes: Tokens.Code[] = [];
   let math = false;
-  // Raw HTML, block or inline, is an `html` token. The text marked passes on as raw HTML follows an inline one.
   let html = false;
   const visit = (token: Token): void => {
     citations?.cite(token);
-    // The alerts extension turns a blockquote into an alert here, before the walk descends into it.
     extensionWalk?.(token);
     if (MATH_TOKENS.has(token.type)) math = true;
     else if (isCode(token)) codes.push(token);
     else if (token.type === "html") html = true;
   };
   markdown.walkTokens(tokens, visit);
-  // The notes the document lists, walked after its text as their section comes after it.
   const section = citations?.section((content) => {
     markdown.walkTokens(content, visit);
   });
-  // The HTML filter writes raw HTML and decodes the character references in info strings.
   if (html || codes.some((code) => infoString(code).includes("&"))) await loadHtmlFilter();
   const codeBlocks: Tokens.Code[] = [];
   const diagrams: Tokens.Code[] = [];
@@ -242,7 +214,6 @@ async function toHtml(
     const patchable = prelude === "";
     return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, later };
   }
-  // Settled apart from the document's blocks, the footnotes section and the closing marker stay children of <main>.
   const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
   return {
     ...parsed,
@@ -257,21 +228,14 @@ async function toHtml(
 
 interface BlockPainters {
   highlight: Highlight;
-  // The highlighter gets no language, so the same code paints the same in every block.
   painted: Lru<string, string>;
-  // The highlighting of each code a render is waiting for, so another render that needs the code waits for the same.
   inFlight: Map<string, Promise<Highlighting>>;
-  // The image of a diagram, or null.
   draw: ((code: string) => Promise<Drawn>) | undefined;
-  // The id of the render, which keeps what it uses in the caches.
   use: number;
 }
 
-// The image of each Mermaid block that could be drawn.
 const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 
-// Draws the diagrams one at a time, in document order: the diagram window does one thing at a time. Draws none once
-// the signal is aborted. Gives one promise per diagram, which settles true when its drawing put the image in the cache.
 function drawDiagrams(
   tokens: Tokens.Code[],
   draw: BlockPainters["draw"],
@@ -285,9 +249,6 @@ function drawDiagrams(
   });
 }
 
-// A diagram that cannot be drawn, or whose drawing is not an SVG document, leaves the block as plain code. Mermaid's
-// SVG keeps HTML and CSS from the document, so the page shows it as an image and never as markup. Gives whether the
-// drawing put the image in the cache.
 async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<boolean> {
   if (!draw) return false;
   try {
@@ -295,12 +256,10 @@ async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Pro
     if (image !== null) DIAGRAMS.set(token, image);
     return cached;
   } catch {
-    // The block stays plain code, so one failing diagram does not fail the page.
     return false;
   }
 }
 
-// The image of a diagram, or null, and whether drawing it now put it in the cache.
 interface Drawn {
   image: string | null;
   cached: boolean;
@@ -309,12 +268,9 @@ interface Drawn {
 interface Drawing {
   diagram: Diagram;
   images: Lru<string, string>;
-  // The drawing of each diagram a render is waiting for, so another render that needs it waits for the same.
   drawing: Map<string, Promise<Drawn>>;
 }
 
-// The image of a diagram, from the images drawn lately or drawn now. A diagram that cannot be drawn is not kept, so
-// it is drawn again next time.
 async function drawImage(
   code: string,
   scheme: ColorScheme,
@@ -340,23 +296,19 @@ async function drawImage(
     pending = drawn;
   }
   const drawn = await pending;
-  // Drawn for another render, it is used by this one too.
   if (drawn.image !== null) images.get(key, use);
   return drawn;
 }
 
 const FENCE_INFO = /^ {0,3}(?:`{3,}|~{3,})(.*)/;
 
-// A fence's info string as written. marked's `lang` has its backslash escapes removed already, which turns the
-// literal `&` of `\&` into one that starts a character reference. A block with no fence, such as front matter, has
-// its `lang`.
+// marked's `lang` has its backslash escapes removed already, which turns the literal `&` of `\&` into one that starts
+// a character reference.
 function infoString(token: Tokens.Code): string {
   const fence = FENCE_INFO.exec(token.raw);
   return fence ? (fence[1] ?? "").trim() : (token.lang ?? "");
 }
 
-// The first word of a code block's info string, after its backslash escapes and character references are decoded
-// as CommonMark decodes them, so `a&#32;b` is `a`.
 function infoWord(token: Tokens.Code): string | undefined {
   return decodeInfoString(infoString(token)).match(/^\S+/)?.[0];
 }
@@ -365,21 +317,12 @@ function languageOf(token: Tokens.Code): string | undefined {
   return infoWord(token)?.toLowerCase();
 }
 
-// A math block KaTeX renders. A longer one is an ordinary code block.
 function isMathBlock(token: Token): boolean {
   return isCode(token) && languageOf(token) === MATH_LANGUAGE && fitsKatex(token.text);
 }
 
-// What a render gets for a code it sent or joined: its painting, which went into the cache when it has spans,
-// nothing because the call failed, or nothing because the render that sent it was aborted, so the code may never
-// have reached the highlighter.
 type Highlighting = { kind: "painted"; html: string; cached: boolean } | { kind: "failed" } | { kind: "unsent" };
 
-// Paints diff blocks and blocks highlighted before, and sends the code of the others to the highlighter in one call.
-// A code another render already sent is not sent again: this render waits for that call. That call stays tied to
-// the signal of the render that sent it, so it can leave codes unsent, and this render then sends those itself.
-// With `wait`, the blocks whose code has not come back within `wait` milliseconds stay plain, and the highlighting
-// goes on; see RenderedParts.
 async function highlightBlocks(
   tokens: Tokens.Code[],
   painters: Omit<BlockPainters, "draw">,
@@ -408,7 +351,6 @@ async function highlightBlocks(
   return { highlighting: done ? null : highlighting };
 }
 
-// Whether promise settles within ms milliseconds.
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<false>((resolve) => {
@@ -419,7 +361,6 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
   return settled;
 }
 
-// Puts the painting of each code it gets into `html`; settles true when it put any into the cache.
 async function highlightCodes(
   codes: string[],
   { highlight, painted, inFlight, use }: Omit<BlockPainters, "draw">,
@@ -437,7 +378,6 @@ async function highlightCodes(
       else fresh.push(code);
     }
     if (fresh.length > 0) {
-      // A failing highlighter leaves the blocks plain code instead of failing the page.
       const call = highlight(fresh, signal).catch(() => null);
       fresh.forEach((code, index) => {
         const result: Promise<Highlighting> = call.then((lists) => {
@@ -454,7 +394,6 @@ async function highlightCodes(
       if (highlighting.kind === "painted") {
         html.set(code, highlighting.html);
         cached ||= highlighting.cached;
-        // Painted for another render, it is used by this one too.
         painted.get(code, use);
       } else if (highlighting.kind === "unsent") unsent.push(code);
     }
@@ -463,9 +402,6 @@ async function highlightCodes(
   return cached;
 }
 
-// The spans the highlighter gave the code at `index`, or undefined when its result is not a list with a list of
-// spans there, each with a string type and number bounds. The highlighter's answer comes from another process, and
-// reading a hostile one can throw, which counts the same: the block stays plain.
 function spansAt(lists: unknown, index: number): Span[] | undefined {
   try {
     if (!Array.isArray(lists)) return undefined;
@@ -487,9 +423,6 @@ function spansAt(lists: unknown, index: number): Span[] | undefined {
   }
 }
 
-// Code with spans is painted and cached, also when the render that sent it was aborted meanwhile. Code without spans
-// is painted but not cached, because no spans is also what a timed-out call gives; from a call that was aborted it
-// counts as unsent.
 function settleHighlighting(
   code: string,
   spans: readonly Span[] | undefined,
@@ -516,8 +449,6 @@ interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  // The document's tokens, its footnotes section and its closing line marker. Headings get no id in `reserved`.
-  // `use` is the id of the render.
   parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[], use: number): Parsed;
 }
 
@@ -525,11 +456,8 @@ interface Parsed {
   prelude: string;
   blocks: PageBlock[];
   notes: string;
-  // The line of the closing marker.
   endLine: number;
-  // Whether the browser reads `blocks` and `notes` as written; see RawElements.
   balanced: boolean;
-  // The headings that got an id, in document order.
   headings: OutlineHeading[];
 }
 
@@ -537,18 +465,13 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
   // marked creates a parser per document, so keying the slug counters by it keeps them per document.
   const slugsByParser = new WeakMap<object, Map<string, number>>();
   const codeBlocksByParser = new WeakMap<object, number>();
-  // The headings of the document being parsed. Parsing is synchronous, so one document is parsed at a time.
   let headings: OutlineHeading[] = [];
-  // What is being written: the page, a heading's slug text, or plain text such as a heading's label or an image's
-  // alt text. GitHub makes the slug of `## Hi :tada:` from the shortcode; plain text shows the emoji. Both show a
-  // formula and a reference as written.
   let writing: Writing = "html";
   const plain = (): boolean => writing !== "html";
   const nesting = nestingLimit();
   const notes = footnotes(plain, nesting.level);
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
-  // The render whose document is being parsed, which keeps the formulas it uses.
   let parsing: number | undefined;
   const renderFormula = formulaRenderer(formulaBudget, renders, () => parsing);
   const math = mathExtension(plain, renderFormula);
@@ -561,7 +484,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
       writing = outer;
     }
   };
-  // A heading's text as a browser shows it: raw HTML tags add nothing, the text between them counts.
   const headingText = new TextRenderer();
   headingText.html = () => "";
   const textOf = (parser: Parser, tokens: Token[], mode: "slug" | "text"): string =>
@@ -581,7 +503,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
     gfm: true,
     renderer: {
       html(token) {
-        // Raw HTML from the source keeps only what GitHub keeps.
         return filterHtml(filterTags(token.text), elements);
       },
       text(token) {
@@ -601,7 +522,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
         const html = writingAs("text", () =>
           Renderer.prototype.image.call(this, dropped ? { ...token, href: "" } : token),
         );
-        // GitHub keeps an image with a dropped URL without a source. marked's markup starts with the source attribute.
         return dropped ? html.replace(/^<img src=""/, "<img") : html;
       },
       heading({ tokens, depth }) {
@@ -609,16 +529,13 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
         slugsByParser.set(this.parser, slugs);
         const id = uniqueSlug(slugs, slugify(textOf(this.parser, tokens, "slug")));
         const content = this.parser.parseInline(tokens);
-        // A heading without letters or digits has an empty slug, and an empty id is invalid HTML.
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
         const text = textOf(this.parser, tokens, "text").trim();
         headings.push({ depth, id, text });
-        // GitHub labels the permalink with the heading's text.
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${iconUse("link")}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
-        // A math block KaTeX throws on shows as code.
         const formula = isMathBlock(token) ? renderFormula(token.text, true) : null;
         if (formula !== null) return `<div class="math-block">${formula}</div>\n`;
         const image = DIAGRAMS.get(token);
@@ -647,8 +564,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
     const { prelude, groups } = splitAtMarkers(document);
     const [first, ...written] = parser.parseBlocks([prelude, ...groups.map(({ tokens }) => tokens)]);
-    // A raw element open after a block holds the blocks up to the one that closes it, which make one block with the
-    // markers of the others inside.
     const blocks: PageBlock[] = [];
     let holding = false;
     groups.forEach(({ line }, index) => {
@@ -665,8 +580,6 @@ function markdownFor(formulaBudget: number, renders: Renders): Markdown {
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
 
-// marked's parser, with each call that writes the page a scope of the raw HTML elements. Writing plain text, such as
-// alt text, writes no tags. A call that throws fails the render, and the next document resets the elements.
 class ScopedParser extends Parser {
   readonly #elements: RawElements;
 
@@ -682,8 +595,6 @@ class ScopedParser extends Parser {
     return html;
   }
 
-  // What `parse` would write for the groups' tokens one after another, in one scope, as one string per group, each
-  // with whether a raw element is open after it.
   parseBlocks(groups: readonly Token[][]): { html: string; holds: boolean }[] {
     const written: { html: string; holds: boolean }[] = [];
     this.#elements.enter();
@@ -704,8 +615,6 @@ class ScopedParser extends Parser {
   }
 }
 
-// The page cannot run scripts, so the button is a link the app intercepts. It holds both icons; the stylesheet shows
-// the check while the app has the link marked as copied.
 function copyButton(block: number): string {
   const icons = `<span class="copy-icon">${iconUse("copy")}</span><span class="copied-icon">${iconUse("check")}</span>`;
   return `<a class="copy" href="${copyHref(block)}" role="button" aria-label="Copy">${icons}</a>`;
@@ -736,8 +645,6 @@ function newlines(text: string): number {
   return count;
 }
 
-// The marker tokens have a type of their own that no tokenizer gives, so a document cannot write one: a
-// `<!--line:N-->` written in the source is raw HTML and dropped like any other comment.
 const LINE_MARKER = "lineMarker";
 
 const lineMarkers: MarkedExtension = {
@@ -762,7 +669,6 @@ function markerLine(token: Token): number | undefined {
   return typeof line === "number" ? line : undefined;
 }
 
-// The tokens of each top-level block with the line of the marker before it, and the tokens before the first marker.
 function splitAtMarkers(tokens: Token[]): { prelude: Token[]; groups: { line: number; tokens: Token[] }[] } {
   const prelude: Token[] = [];
   const groups: { line: number; tokens: Token[] }[] = [];
@@ -774,8 +680,6 @@ function splitAtMarkers(tokens: Token[]): { prelude: Token[]; groups: { line: nu
   return { prelude, groups };
 }
 
-// GFM's tagfilter: the opening `<` of these tags becomes `&lt;`, so a stray `<textarea>` or `<style>` in the source
-// cannot swallow or restyle the rest of the page. The name has to end the tag name, as in cmark-gfm.
 const DISALLOWED_TAG =
   /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\v\f\r>]|\/>|$))/gi;
 
@@ -805,11 +709,6 @@ function isCode(token: Token): token is Tokens.Code {
   return token.type === "code";
 }
 
-// Wraps each span's text in a class for its type. Spans run in order: a span that starts before the end of the
-// previous one starts where that one ended. A span is skipped when its type is not a plain word, when its bounds are
-// not integers, or when it is empty or reaches past the code after that, so every character of the code is written
-// exactly once. A final newline stays outside the spans: marked drops one newline at the end of a block's text and
-// ends the block with its own, and a newline inside a span would not be dropped.
 function paint(code: string, spans: readonly Span[]): string {
   const html: string[] = [];
   const ending = code.endsWith("\n") ? "\n" : "";
@@ -834,8 +733,6 @@ function paint(code: string, spans: readonly Span[]): string {
 
 const SPAN_TYPE = /^[a-z]+$/;
 
-// Wraps each line of a diff in a class read from its first characters. File headers come first, so `+++` and `---`
-// are not taken for an added or removed line. Newlines stay outside the spans and context lines stay bare.
 function paintDiff(code: string): string {
   return code
     .split("\n")
@@ -854,10 +751,8 @@ function diffLineType(line: string): string | undefined {
   return undefined;
 }
 
-// Moves an offset that falls between the two halves of a surrogate pair to the start of the pair.
 function characterStart(code: string, offset: number): number {
   if (offset <= 0) return offset;
-  // charCodeAt gives NaN past either end, which is in neither range.
   const low = code.charCodeAt(offset);
   const high = code.charCodeAt(offset - 1);
   return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff ? offset - 1 : offset;

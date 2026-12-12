@@ -14,7 +14,6 @@ const app = startApp(file);
 
 const generationOf = (html) => Number(/name="tmr\.generation" content="(\d+)"/.exec(html)?.[1]);
 
-// Loads html at target with the page's answer to the generation held until the returned function is called.
 async function loadHolding(html, target = file) {
   let release = null;
   app.answer = (script) => {
@@ -45,7 +44,6 @@ test("a page whose generation comes after the pane went back to another file set
   pane.go(urlOf(other));
   release();
   await wait(100);
-  // The other file's page from the history carries a stamp the app does not know.
   const { html } = await app.request(other);
   const reloads = pane.reloads;
   await app.load(html.replace(/name="tmr\.generation" content="\d+"/, 'name="tmr.generation" content="999999"'), other);

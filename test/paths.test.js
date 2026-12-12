@@ -7,8 +7,6 @@ const path = require("node:path");
 
 const { decodePath, hasMarkdownExtension, resolveLocal } = require("../dist/paths.js");
 
-// <tmp>/outside/notes.md, <tmp>/repo/{.git/, LICENSE, docs/README.md, docs/logo.png}, and a worktree
-// <tmp>/worktree/{.git file, LICENSE, docs/README.md}.
 function tree(t) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tmr-paths-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

@@ -7,7 +7,6 @@ const { createRenderer } = require("../dist/render.js");
 const { colors } = require("./renderer");
 
 const block = (letter) => "```js\n" + letter.repeat(45_000) + "\n```\n\n";
-// Five codes of 45,000 characters each go to the hidden window in three calls.
 const fiveBlocks = ["a", "b", "c", "d", "e"].map(block).join("");
 
 const paintedBlocks = (page) => page.match(/<code class="language-js"><span class="t-keyword">/g)?.length ?? 0;
@@ -36,8 +35,6 @@ test("a render that replaces an aborted one lexes no code twice and paints every
   assert.deepEqual(lexed.sort(), ["a", "b", "c", "d", "e"]);
 });
 
-// A highlighter whose calls wait until the test settles them all, recording the codes it was given. A call whose
-// signal is aborted by then gives no spans, as the highlighter does for the codes it had not lexed yet.
 function heldHighlighter() {
   const calls = [];
   const held = [];

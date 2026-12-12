@@ -24,7 +24,6 @@ const { colors } = require("./renderer");
 
 const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
 
-// A page as the pane shows it, with the app's scripts evaluated in it.
 function pageOf(html) {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
   dom.window.scrollTo = () => {};
@@ -35,7 +34,6 @@ function pageOf(html) {
 const mainOf = (dom) => dom.window.document.querySelector("main");
 const outlineOf = (dom) => dom.window.document.getElementById("tmr.outline")?.outerHTML ?? null;
 
-// The nodes of each top-level block of the page: those after its marker up to the next marker or the footnotes.
 function blockNodes(dom) {
   const groups = [];
   for (const node of mainOf(dom).childNodes) {
@@ -51,7 +49,6 @@ function assertSameNodes(actual, expected) {
   actual.forEach((node, index) => assert.ok(node === expected[index], "a node of an unchanged block was replaced"));
 }
 
-// A paragraph that starts with a tag, which may open or close a raw element that spans paragraphs.
 const rawTags = (chunk) => chunk.startsWith("<");
 
 async function patchesTurnPagesIntoFreshPages(source, render, seed, fixed) {
@@ -209,9 +206,7 @@ const DETAILS_PAGE =
 
 test("the scroll sync's markers skip what checkVisibility says is not shown, though it has a client rect", () => {
   const { window } = pageOf(DETAILS_PAGE);
-  // As Chromium lays out the content of a closed details: a rect from its open layout, hidden by content-visibility.
   window.Element.prototype.getClientRects = () => [{}];
-  // It answers the same whatever options the script passes.
   window.Element.prototype.checkVisibility = function () {
     return !this.closest("details:not([open]) > :not(summary)");
   };
@@ -247,10 +242,8 @@ test("the scroll sync puts a closed details at the top for the lines it hides, a
   const ys = [];
   window.scrollTo = ({ top }) => ys.push(top);
   for (const line of [3, 4, 8, 13, 19, 20, 25]) window.eval(scrollToLine(line));
-  // The lines inside the closed details give its top; the tall block after it still interpolates.
   assert.deepEqual(ys, [100, 100, 100, 100, 100, 300, 400]);
 
-  // The closed details, 24 px high, 20 px above the top, with the block after it right below.
   scrolled = 120;
   tops = new Map([["a", -110], ["DETAILS", -20], ["hidden", -10], ["after", 4]]);
   assert.equal(window.eval(TOP_LINE), 3);

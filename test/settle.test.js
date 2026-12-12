@@ -8,12 +8,10 @@ const { startApp, until, wait } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
 const PARAGRAPHS = 200;
-// A document of a heading and PARAGRAPHS + 1 paragraphs, the first naming the save.
 const text = (save) =>
   `# Title\n\nSave ${save}.\n\n` + Array.from({ length: PARAGRAPHS }, (_, k) => `Line ${k} of the text.\n\n`).join("");
 fs.writeFileSync(file, text(0));
 
-// The stats the app makes of the file, and what runs once the next of them has been taken.
 let stats = 0;
 let afterStat = null;
 const stat = fs.promises.stat;
@@ -24,7 +22,6 @@ fs.promises.stat = async (target, ...rest) => {
   return result;
 };
 
-// Each write is followed by a poll, as a watcher's event follows it.
 const app = startApp(file);
 const paragraphs = () => app.dom.window.document.querySelectorAll("main > p").length;
 
@@ -65,8 +62,6 @@ test("an ordinary save waits for one more stat that agrees", async () => {
   fs.writeFileSync(file, text("ordinary"));
   app.poll();
   assert.ok(await until(() => app.patches() > patches));
-  // The stat that sees the change, the one that agrees, the check that the file can be served, and the one that
-  // sees nothing changed while the file was read.
   assert.equal(stats, 4);
   assert.match(app.text(), /Save ordinary\./);
 });

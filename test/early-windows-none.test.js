@@ -6,7 +6,6 @@ const { pathToFileURL } = require("node:url");
 
 const { hidden, registered, userData, settle } = require("./fake-electron");
 
-// A path the sync server cannot listen on, so the app leaves no socket behind and the test process can exit.
 process.env.XDG_STATE_HOME = "/dev/null";
 const file = path.join(userData, "README.md");
 fs.writeFileSync(file, "# Prose\n\nNo code here, only `a span`.\n\n```text\nplain\n```\n");

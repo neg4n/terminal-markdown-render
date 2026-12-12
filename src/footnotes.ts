@@ -4,61 +4,39 @@ import { escapeHtml } from "./html";
 import type { NestingLimit } from "./nesting";
 
 interface Definition {
-  // As written in the definition; ids and links are made from it.
   readonly label: string;
   readonly content: Token[];
-  // The ids of the references that count, in order, from `section`.
   references: string[];
-  // Its place among the listed notes, 0 while it is not listed.
   number: number;
 }
 
 interface Reference {
   readonly label: string;
   readonly number: number;
-  // As the browser reads it.
   readonly id: string;
 }
 
-// The references of one document, numbered as the document's walk meets them.
 export interface Citations {
-  // Called with each token of the document's text and every token inside it, in reading order.
   cite(token: Token): void;
-  // Calls `walk` with the content of each listed note, in turn, after the document's text: a listed note can
-  // reference further notes, which are listed after it. `walk` cites each token inside. Gives the section that lists
-  // the referenced notes, or undefined if none is.
   section(walk: (content: Token[]) => void): Tokens.Generic | undefined;
 }
 
 export interface Footnotes {
   extension: MarkedExtension;
-  // The citations of the document lexed into `tokens`, or undefined when it defines no note, so no token in it is a
-  // reference.
   citations(tokens: Token[]): Citations | undefined;
-  // The ids the section and the references to its notes take, as the browser reads them.
   ids(section: Tokens.Generic): string[];
 }
 
 const SECTION_ID = "footnote-label";
 
-// A label is at most 200 characters, so a line of `[^` that never closes is not read to its end at every `[`.
 const DEFINITION = /^ {0,3}\[\^([^\]\s]{1,200})\]:[ \t]*/;
 const REFERENCE = /^\[\^([^\]\s]{1,200})\]/;
 const INDENTED = /^(?: {4}|\t)/;
 const BLANK = /^[ \t]*$/;
-// Lines that start a block of their own instead of continuing a definition's first paragraph.
 const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\||(?:[-*_][ \t]*){3,}$)/;
 
-// GitHub's footnotes: `[^name]` references and `[^name]: text` definitions, with continuation lines indented by four
-// spaces or a tab. Definitions render where they are as nothing, and the referenced ones are listed in `section`.
-// Notes are numbered by their first reference in the document's text, in reading order. The references in a note
-// count once the note is listed, so a note referenced only from a note that is not listed is not listed either.
-// The token objects are keys into these maps, so the renderers read typed data instead of marked's untyped fields.
-// While `plain()` is true a reference renders as its number alone, which heading slugs are made from. A definition's
-// content is lexed one `level` deeper, so a definition inside a definition counts against the nesting limit.
 export function footnotes(plain: () => boolean, level: NestingLimit["level"]): Footnotes {
   const definitionsByDocument = new WeakMap<Token[], Map<string, Definition>>();
-  // The note a reference token points to, from lexing, and its number and occurrence, from `section`.
   const targets = new WeakMap<object, Definition>();
   const references = new WeakMap<object, Reference>();
   const sections = new WeakMap<Tokens.Generic, readonly Definition[]>();
@@ -80,7 +58,6 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
           const definitions = definitionsFor(this.lexer.tokens);
           const key = normalize(definition.label);
           const content = level(this.lexer, () => this.lexer.blockTokens(definition.text, []));
-          // As in cmark-gfm, the first definition of a label wins.
           if (!definitions.has(key)) definitions.set(key, { label: definition.label, content, references: [], number: 0 });
           return { type: "footnoteDefinition", raw: definition.raw };
         },
@@ -134,7 +111,6 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
       const definition = targets.get(token);
       if (!definition) return;
       if (definition.number === 0) definition.number = cited.push(definition);
-      // The second reference to `x` is `fnref-x-2`, which the first reference to `x-2` would also be.
       const occurrence = definition.references.length + 1;
       const id = uniqueId(used, `fnref-${definition.label}${occurrence > 1 ? `-${occurrence}` : ""}`);
       definition.references.push(id);
@@ -169,8 +145,6 @@ function uniqueId(used: Set<string>, base: string): string {
   return id;
 }
 
-// GitHub ends the note's last paragraph with the back links, or puts them after its last block when that is not a
-// paragraph. Each further reference gets its own back link, marked with its occurrence.
 function item(definition: Definition, number: number, html: string): string {
   const label = escapeHtml(definition.label);
   const backLinks = definition.references.map((id, index) => {
@@ -188,22 +162,16 @@ function item(definition: Definition, number: number, html: string): string {
   return `<li id="fn-${label}">\n${body}\n</li>\n`;
 }
 
-// Labels match without regard to case, as link labels do.
 function normalize(label: string): string {
   return label.toLowerCase();
 }
 
 interface DefinitionSource {
   label: string;
-  // The lines the definition takes in the source, newline included.
   raw: string;
-  // Its content with the continuation indent removed.
   text: string;
 }
 
-// A definition is its first line, the lines indented by four spaces or a tab that follow it, blank lines between
-// those, and lines that lazily continue its first paragraph. Lines are read one at a time from the start of `src`,
-// which holds the rest of the document.
 function readDefinition(src: string): DefinitionSource | undefined {
   const start = DEFINITION.exec(src);
   const label = start?.[1];
@@ -235,7 +203,6 @@ function readDefinition(src: string): DefinitionSource | undefined {
 interface Line {
   text: string;
   start: number;
-  // Where the next line starts.
   end: number;
 }
 

@@ -5,8 +5,6 @@ const { EventEmitter } = require("node:events");
 
 const { forwardSignals } = require("../dist/signals.js");
 
-// A child that reports each signal it gets and, when `ignores` is true, keeps running after SIGTERM and SIGHUP.
-// Resolves once its handlers are in place.
 async function startChild(ignores) {
   const script = `
     for (const signal of ["SIGTERM", "SIGHUP"]) {

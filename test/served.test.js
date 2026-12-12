@@ -8,7 +8,6 @@ const { startApp, until, urlOf } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
 const created = path.join(userData, "NEW.md");
-// The document shows itself as an image through `count` distinct URLs, each of which the pane asks the app for.
 const selfEmbedding = (word, count) =>
   `# Title\n\n${word} paragraph.\n\n` +
   Array.from({ length: count }, (_, index) => `![me](README.md?${index})`).join("\n") +

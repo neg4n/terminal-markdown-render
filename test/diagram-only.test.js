@@ -7,7 +7,6 @@ const { hidden, pane, userData } = require("./fake-electron");
 const { startApp, until, wait } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
-// No code block shows once the diagram is drawn.
 fs.writeFileSync(file, "# Title\n\nSome text.\n\n```mermaid\ngraph A\n```\n\nMore text.\n");
 const app = startApp(file);
 

@@ -4,7 +4,6 @@ import path from "node:path";
 import { NestingTooDeep } from "./nesting";
 import type { PageColors } from "./render";
 
-// The page shown instead of a document that cannot be shown: the file's name, its full path, and why.
 export function noticePage(file: string, reason: string, colors: PageColors): string {
   const name = escapeHtml(path.basename(file));
   return `<!doctype html>
@@ -27,17 +26,13 @@ export const NOT_FOUND: Notice = { status: 404, reason: "The file does not exist
 
 const NOT_REGULAR: Notice = { status: 403, reason: "This is not a regular file." };
 
-// The largest Markdown file the preview reads.
 export const MAX_MARKDOWN_BYTES = 32 * 1024 * 1024;
 
-// Why a file cannot be served, or null when it can. Only a regular file of at most `maxBytes` is read: a device,
-// such as a link to /dev/zero, or a pipe would be read without end or never answer.
 export async function servingProblem(file: string, maxBytes: number): Promise<Notice | null> {
   const checked = await servingStats(file, maxBytes);
   return checked.kind === "problem" ? checked.notice : null;
 }
 
-// The stats of a file that can be served, or why it cannot; see servingProblem.
 export async function servingStats(
   file: string,
   maxBytes: number,
@@ -58,7 +53,6 @@ export async function servingStats(
 
 export function readFailure(error: unknown): Notice {
   const code = error instanceof Error && "code" in error ? error.code : null;
-  // A path below a file, such as a.md/x, fails with ENOTDIR.
   if (code === "ENOENT" || code === "ENOTDIR") return NOT_FOUND;
   if (code === "EACCES" || code === "EPERM") return { status: 403, reason: "Permission to read the file is denied." };
   if (code === "EISDIR") return { status: 500, reason: "This is a directory, not a file." };

@@ -4,7 +4,6 @@ const { parseFragment } = require("parse5");
 
 const { renderBody } = require("./renderer");
 
-// The scroll sync script in app.ts reads the markers anywhere in <main>, as a browser builds it.
 test("the blocks inside a <details> that spans them keep their markers inside it", async () => {
   const body = await renderBody("<details>\n<summary>More</summary>\n\nHidden text.\n\n- a\n\n</details>\n\nAfter\n");
   const lines = [];

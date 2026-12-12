@@ -11,13 +11,11 @@ const PLAIN = "# Title\n\nOne paragraph.\n\n## Part\n\nAnother paragraph.\n";
 fs.writeFileSync(file, PLAIN);
 const app = startApp(file);
 
-// Writes the file and lets the poll see it.
 function write(content) {
   fs.writeFileSync(file, content);
   app.poll();
 }
 
-// The page answers the first script that `matches` with a promise that never settles.
 function hangOnce(matches) {
   let hung = false;
   app.answer = (script) => {
@@ -43,7 +41,6 @@ test("a top line read the page never answers still reloads, and later saves stil
   await app.show();
   hangOnce((script) => script.endsWith(".topLine()"));
   const reloads = pane.reloads;
-  // The first formula changes the page's shell, so the page reloads.
   write(`${PLAIN}\nA formula $x^2$.\n`);
   assert.ok(await until(() => pane.reloads === reloads + 1, 1500), "the reload goes on without the top line");
   app.answer = null;

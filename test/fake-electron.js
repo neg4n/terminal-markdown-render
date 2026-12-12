@@ -1,18 +1,10 @@
-// Loads modules of dist/ with fake "@zenbu-labs/pixel" modules in place of Electron. Each test file runs in a
-// process of its own, so replacing the module loader here affects only the file that requires this one.
 const fs = require("node:fs");
 const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 
-// The hidden windows the highlighter and the diagrams open. A window's executeJavaScript evaluates the script
-// highlight.ts builds, with `lex` from `hidden.lex`, and answers the script diagrams.ts builds with what
-// `hidden.draw` gives for the diagram's code. When `hidden.gate` is set, a call waits for the promise it returns.
-// When `hidden.startUp` is set, loading the gpu-lexer bundle, with its first lex, or the Mermaid bundle waits for
-// the promise it returns.
 const hidden = {
   windows: [],
-  // The scripts of the calls each window was given, in order.
   scripts: [],
   lex: async (code) => [{ type: "keyword", start: 0, end: Math.min(1, code.length) }],
   draw: async (code) => `<svg>${code}</svg>`,
@@ -43,7 +35,6 @@ class BrowserWindow {
     this.pending.clear();
   }
   run(script) {
-    // The gpu-lexer bundle, or the check that the Mermaid bundle loaded.
     if (script.startsWith("import(") || script.startsWith("typeof mermaid")) {
       return this.pend(() => Promise.resolve(hidden.startUp?.()).then(() => true));
     }
@@ -54,7 +45,6 @@ class BrowserWindow {
       : () => new Function("lex", `return ${script}`)(hidden.lex);
     return this.pend(() => Promise.resolve(hidden.gate?.(script)).then(answer));
   }
-  // Runs work, rejecting when the window is destroyed first.
   pend(work) {
     return new Promise((resolve, reject) => {
       this.pending.add(reject);
@@ -68,15 +58,8 @@ class BrowserWindow {
 }
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
-// What the app registers with the fake pixel modules.
 const registered = { handler: null };
 
-// The pane the app loads its page into. `scripts` holds what the app evaluated in the page, and `answer` gives
-// what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it; `go` for a
-// navigation to url that Electron reports only as a change of URL, such as going back in the history; `navigate`
-// for one the page starts, which Electron reports to will-navigate first. `loading` is what webContents.isLoading
-// gives: true from a reload, a navigation the app lets go on or a change of URL until the load finished. While
-// `loadingThrows` is set, asking whether the pane is loading throws, as any call to a page Electron destroyed does.
 const pane = {
   url: "",
   reloads: 0,
@@ -128,7 +111,6 @@ const fakes = {
               if (pane.loadingThrows) throw new Error("object has been destroyed");
               return pane.loading;
             },
-            // Throws at once, as Electron does for a destroyed page, while `pane.throws` is set.
             executeJavaScript: (script) => {
               pane.scripts.push(script);
               if (pane.throws) throw new Error("object has been destroyed");
@@ -171,12 +153,10 @@ Module._load = function (request, ...rest) {
   return fakes[request] ?? load.call(this, request, ...rest);
 };
 
-// Lets every promise and I/O callback that is ready run, so a test can see where a render waits.
 async function settle(rounds = 40) {
   for (let round = 0; round < rounds; round++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-// Answers the calls held by a gate, one at a time, until no call is waiting.
 async function answerAll(releases) {
   let answered = 0;
   for (;;) {
@@ -186,7 +166,6 @@ async function answerAll(releases) {
   }
 }
 
-// A gate that holds every call until the test answers it.
 function holdCalls() {
   const releases = [];
   hidden.gate = () => new Promise((release) => releases.push(release));

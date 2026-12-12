@@ -8,7 +8,6 @@ const { applyPatch, INSTALL, setGeneration } = require("../dist/page-script.js")
 const { planUpdate } = require("../dist/plan.js");
 const { random } = require("./page-edits");
 
-// A page laid out as render.ts lays it out: the document in <main>, the outline's entries in a list after it.
 const SHELL = `<!doctype html><html><head></head><body><main>${BLOCKS}${TAIL}</main><nav id="tmr.outline"><ul>${OUTLINE}</ul></nav></body></html>`;
 const HTML = ["<p>a</p>\n", "<p>b</p>\n", "<h2>c</h2>\n", "<pre>d</pre>\n", ""];
 
@@ -18,13 +17,11 @@ function parts(blocks, { tail = "", outline = null, shell = SHELL, patchable = t
   return { shell, blocks: numbered, tail: { line: line + 1, html: tail }, outline, patchable };
 }
 
-// What <main> and the outline's list hold on the page with these parts, as the browser writes them.
 const shownAs = ({ blocks, tail, outline }) => ({
   main: blocksHtml(blocks) + tail.html + markerHtml(tail.line),
   outline,
 });
 
-// A random edit of a list of blocks: insert, delete, change, move or duplicate a block, at any place, ends included.
 function edited(blocks, next) {
   const result = [...blocks];
   const at = () => Math.floor(next() * (result.length + 1));
@@ -48,7 +45,6 @@ test("a patch turns the page on screen into the new page, for random edits", () 
   const next = random(7);
   const tails = ["", '<section data-footnotes="">1</section>\n', '<section data-footnotes="">2</section>\n'];
   const outlines = ["<li>a</li>", "<li>b</li>"];
-  // One page in jsdom, which each round sets to the page on screen and patches with the page function.
   const { window } = new JSDOM(joinParts(parts([], { outline: outlines[0] })), { runScripts: "outside-only" });
   window.eval(INSTALL);
   const main = window.document.querySelector("main");

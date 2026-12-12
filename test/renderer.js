@@ -15,8 +15,6 @@ const colors = {
   scheme: "dark",
 };
 
-// Marks the first word of each code block as a keyword. Records every code block it was given in `calls`, and the
-// code blocks of each call in `batches`.
 function fakeHighlighter() {
   const calls = [];
   const batches = [];
@@ -31,7 +29,6 @@ function fakeHighlighter() {
   return { highlight, calls, batches };
 }
 
-// Renders a document and returns the contents of <main>: the document without the page's controls.
 async function renderBody(source, highlight = fakeHighlighter().highlight) {
   const html = await createRenderer({ highlight })(source, "test", colors);
   const main = /<main>([\s\S]*)<\/main>/.exec(html);
@@ -39,7 +36,6 @@ async function renderBody(source, highlight = fakeHighlighter().highlight) {
   return main[1];
 }
 
-// The rendered page without heading permalinks and code block copy buttons, for tests about something else.
 function withoutButtons(html) {
   return html
     .replace(/<a class="anchor" [^>]*>[\s\S]*?<\/a>/g, "")

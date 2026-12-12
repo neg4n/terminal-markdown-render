@@ -16,8 +16,6 @@ fs.writeFileSync(
 );
 const app = startApp(file, { watch: true });
 
-// Another process appends a line to the file every 3 milliseconds for `ms` milliseconds, as a log or a generated
-// document is written; resolves with the number of lines once it exited.
 function writeFor(ms) {
   const script = `
     const fs = require("node:fs");

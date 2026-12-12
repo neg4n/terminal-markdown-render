@@ -6,7 +6,6 @@ const { test } = require("node:test");
 const { pane, userData } = require("./fake-electron");
 const { startApp, until, urlOf, wait } = require("./pane-page");
 
-// Saves are seen only when a test calls `poll`, which none does here: what updates the page is the load itself.
 const file = path.join(userData, "README.md");
 const other = path.join(userData, "OTHER.md");
 const page = (word) => `# Title\n\n${word} paragraph.\n`;

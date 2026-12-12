@@ -3,7 +3,6 @@ const { test } = require("node:test");
 
 const { diagramImage } = require("../dist/diagram-image.js");
 
-// The SVG an image element shows, decoded from its data URL.
 function shownSvg(image) {
   const match = /^<img alt="Mermaid diagram" src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]*)">$/.exec(image);
   assert.ok(match, image);

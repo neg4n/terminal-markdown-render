@@ -4,13 +4,9 @@ const { test } = require("node:test");
 const { createRenderer } = require("../dist/render.js");
 const { colors } = require("./renderer");
 
-// The caches keep what is rendered lately within their budgets, besides what the last render used. Each test gives
-// one cache a budget that two of its entries fit in only when their keys count, renders A, B, C and A again, and
-// sees whether A was made again.
 const SMALL = 1_500;
 const budgets = (small) => ({ painted: 8_000_000, formulas: 4_000_000, images: 8_000_000, ...small });
 
-// Records each formula KaTeX renders while `run` runs. The renderer loads KaTeX as an ES module.
 async function katexCalls(run) {
   const katex = (await import("katex")).default;
   const calls = [];
@@ -32,7 +28,6 @@ test("the formula cache counts the TeX, not only the HTML, against its budget", 
     highlight: async (codes) => codes.map(() => []),
     budgets: budgets({ formulas: SMALL }),
   });
-  // A long comment makes a long key for a formula whose HTML is short.
   const formula = (letter) => `$${letter}%${"c".repeat(1_000)}\n{}$\n`;
   const calls = await katexCalls(async () => {
     for (const letter of ["a", "b", "c", "a"]) await render(formula(letter), "test", colors);
@@ -45,7 +40,6 @@ test("the painted-code cache counts the painted HTML against its budget", async 
   const render = createRenderer({
     highlight: async (codes) => {
       calls.push(...codes.map((code) => code[0]));
-      // Every character its own span, so the painted HTML is many times the code.
       return codes.map((code) => [...code].map((_, start) => ({ type: "keyword", start, end: start + 1 })));
     },
     budgets: budgets({ painted: SMALL }),
@@ -70,13 +64,11 @@ test("the diagram cache counts the diagram's source against its budget", async (
   assert.deepEqual(calls, ["a", "b", "c", "a"]);
 });
 
-// Ten entries for one cache, each over half the SMALL budget, so at most one of them fits in it.
 const many = (write) => Array.from({ length: 10 }, (_, index) => write(index)).join("\n");
 const formulas = (letter) => many((index) => `$${letter}${index}%${"c".repeat(800)}\n{}$\n`);
 const blocks = (letter) => many((index) => "```js\n" + letter + index + "x".repeat(30) + "\n```\n");
 const diagrams = (letter) => many((index) => "```mermaid\n" + letter + index + "%%" + "c".repeat(800) + "\n```\n");
 
-// A highlighter that paints every character on its own, so the painted HTML is many times the code.
 function recordingHighlighter(calls) {
   return async (codes) => {
     calls.push(...codes);
@@ -128,7 +120,6 @@ test("the formulas and code of a document no longer shown go down to the budget"
   const rendered = await katexCalls(async () => {
     for (const letter of ["a", "b", "a"]) await render(document(letter), "test", colors);
   });
-  // A's ten of each again, but for the one that may still fit in the budget.
   assert.ok(rendered.filter((letter) => letter === "a").length >= 19);
   assert.ok(highlighted.filter((code) => code.startsWith("a")).length >= 19);
 });

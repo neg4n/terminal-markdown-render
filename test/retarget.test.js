@@ -7,7 +7,6 @@ const { test } = require("node:test");
 // A short directory: a Unix socket path must stay under about 100 bytes.
 const state = fs.mkdtempSync("/tmp/tmr-");
 process.env.XDG_STATE_HOME = state;
-// The app's sync server, closed after the tests so the process can exit.
 const servers = [];
 const createServer = net.createServer;
 net.createServer = (...args) => {
@@ -19,7 +18,6 @@ net.createServer = (...args) => {
 const { pane, userData } = require("./fake-electron");
 const { startApp, until } = require("./pane-page");
 
-// The link and its two targets each in a folder of their own, so each target's folder needs a watcher.
 function folder(name) {
   const directory = path.join(userData, name);
   fs.mkdirSync(directory);
@@ -28,7 +26,6 @@ function folder(name) {
 const first = path.join(folder("first"), "a.md");
 const second = path.join(folder("second"), "b.md");
 const link = path.join(folder("link"), "current.md");
-// The same headings and code-free text give both pages the same shell, so a retarget patches the page.
 fs.writeFileSync(first, "# Doc\n\nThis is A.\n\nMore of A.\n");
 fs.writeFileSync(second, "# Doc\n\nThis is B.\n\nMore of B.\n");
 fs.symlinkSync(first, link);
@@ -79,7 +76,6 @@ test("a symlink pointed at a file with the same shell is patched and followed as
     client.write(`${JSON.stringify({ file: fs.realpathSync(second), line: 3 })}\n`);
     assert.ok(await until(() => scrolls() > scrolled), "a position in the new target scrolls");
 
-    // Written in place, the new target changes in its own folder only; the poll stays off.
     fs.writeFileSync(second, "# Doc\n\nThis is B, saved.\n\nMore of B.\n");
     assert.ok(await until(() => /B, saved/.test(app.text())), "the new target's folder is watched");
   } finally {
@@ -89,7 +85,6 @@ test("a symlink pointed at a file with the same shell is patched and followed as
 
 test("a symlink pointed elsewhere reloads at the reader's line, not at the line the editor gave the old target", async () => {
   const third = path.join(folder("third"), "c.md");
-  // A formula changes the page's shell, so the retarget reloads.
   fs.writeFileSync(third, "# Doc\n\nThis is C, with $x^2$.\n");
   await app.show(link);
   const { client } = await connect();

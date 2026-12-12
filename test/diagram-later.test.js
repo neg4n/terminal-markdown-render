@@ -7,14 +7,12 @@ const { hidden, pane, userData } = require("./fake-electron");
 const { startApp, until, wait } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
-// A code block besides the diagram, so the page has the same shell whether the diagram shows as code or as an image.
 const doc = (diagram, code = "first") =>
   `# Title\n\nSome text.\n\n\`\`\`js\n${code}\n\`\`\`\n\n\`\`\`mermaid\n${diagram}\n\`\`\`\n`;
 fs.writeFileSync(file, doc("graph A"));
 const app = startApp(file);
 
 const isDrawing = (script) => script.includes("mermaid.render(");
-// Holds every drawing until the test answers it; other calls of the hidden windows go on.
 function holdDrawings() {
   const releases = [];
   hidden.gate = (script) => (isDrawing(script) ? new Promise((release) => releases.push(release)) : undefined);
@@ -23,9 +21,7 @@ function holdDrawings() {
 const drawings = () => hidden.scripts.filter(isDrawing).length;
 
 const page = () => app.dom.window.document;
-// The source of the page's diagram while it shows as a code block, or null.
 const diagramCode = () => page().querySelector("main code.language-mermaid")?.textContent ?? null;
-// The SVG the page's diagram image shows, or null.
 function diagramImage() {
   const src = page().querySelector("main div.mermaid img")?.getAttribute("src");
   return src ? Buffer.from(src.replace(/^data:image\/svg\+xml;base64,/, ""), "base64").toString("utf8") : null;
@@ -109,7 +105,6 @@ test("a document whose code and diagram are both slow ends with both applied in 
 });
 
 test("a page a save reloads waits for the edited diagram rather than show it as code", async () => {
-  // A page without the page script cannot be patched: a save reloads it before rendering anything.
   app.answer = (script) => (script.length > 1000 ? null : undefined);
   await app.show();
   app.answer = null;

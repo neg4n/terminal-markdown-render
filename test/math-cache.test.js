@@ -4,7 +4,6 @@ const { test } = require("node:test");
 const { createRenderer } = require("../dist/render.js");
 const { colors, fakeHighlighter, renderBody } = require("./renderer");
 
-// Records each formula KaTeX renders while `run` runs. The renderer loads KaTeX as an ES module.
 async function katexCalls(run) {
   const katex = (await import("katex")).default;
   const calls = [];

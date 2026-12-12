@@ -5,12 +5,9 @@ const { mock, test } = require("node:test");
 const { hidden, settle } = require("./fake-electron");
 const { createHighlighter } = require("../dist/highlight.js");
 
-// Each code gets one span whose type tells the codes apart by their first character.
 const spansOf = (code) => [{ type: code[0] === "a" ? "keyword" : "string", start: 0, end: 1 }];
 const keyword = spansOf("a");
 
-// Makes the hidden window lex with `answer`, and returns the codes it lexed, grouped by the call they came in and
-// written as their first character and length.
 function recordCalls(answer = async (code) => spansOf(code)) {
   const calls = new Map();
   hidden.lex = async (code) => {
@@ -75,13 +72,9 @@ test("a call that fails once is tried again in a fresh window", async () => {
 
 const NEVER = () => new Promise(() => {});
 
-// Mocks setTimeout for the test, so the hidden window's delays and the highlighter's time limits run on a clock the
-// test moves; makes the window take `startUp` ms to load and `call` ms per call, or never answer for NEVER; and
-// records the lines written to stderr.
 function slowWindow(t, { startUp = 0, call }) {
   mock.timers.enable({ apis: ["setTimeout"] });
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  // A wait of 0 ms would still take a tick of the mocked clock, a second here.
   hidden.startUp = startUp ? () => wait(startUp) : null;
   hidden.gate = call === NEVER ? NEVER : call ? () => wait(call) : null;
   const writeSync = fs.writeSync;
@@ -96,7 +89,6 @@ function slowWindow(t, { startUp = 0, call }) {
   return lines;
 }
 
-// Moves the clock a second at a time until the promise settles, and returns its value and the seconds it took.
 async function timed(promise) {
   let settled = false;
   promise.then(
@@ -154,7 +146,6 @@ test("a timed-out call's retry and the next render's call never run at the same 
   assert.equal(most, 1);
 });
 
-// The window never answers for a code that starts with "hang".
 const hangs = (script) => (script.includes('"hang') ? NEVER() : undefined);
 
 test("a code whose call timed out is not sent again, and the other codes are still highlighted", async (t) => {

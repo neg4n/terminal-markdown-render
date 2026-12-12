@@ -103,7 +103,6 @@ test("a patch block keeps the text of its source", async () => {
   assert.equal(text, patch + "\n");
 });
 
-// The class attribute of each <code> element, as the browser reads it.
 async function codeClasses(source, highlight) {
   const { parse } = require("parse5");
   const classes = [];

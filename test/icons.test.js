@@ -8,7 +8,6 @@ function page(source) {
   return createRenderer({ highlight: fakeHighlighter().highlight })(source, "test", colors);
 }
 
-// The ids of the symbols the page defines, in order, and the ids its buttons refer to.
 function icons(html) {
   const sprite = /^[\s\S]*<body>(<svg aria-hidden="true" width="0" height="0" style="position: absolute">[\s\S]*?<\/svg>)?<main>/.exec(html);
   assert.ok(sprite, html);

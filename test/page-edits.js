@@ -1,6 +1,3 @@
-// Seeded edits of a Markdown document, as a writer makes them between two saves.
-
-// mulberry32: the same seed gives the same numbers.
 function random(seed) {
   let state = seed >>> 0;
   return () => {
@@ -14,8 +11,6 @@ function random(seed) {
 
 const EDITS = ["insert", "delete", "change", "move", "duplicate", "first", "last", "none"];
 
-// The document with one edit of its paragraphs (runs of text between blank lines), and the edit's name. A paragraph
-// `fixed` holds is not deleted, moved or duplicated, so the tags of a raw element that spans paragraphs stay paired.
 function edit(source, next, fixed = () => false) {
   const chunks = source.split(/\n\n/);
   const pick = () => Math.floor(next() * chunks.length);
@@ -65,7 +60,6 @@ const ORDINARY = [
   (n) => `Text ${n} with <b>bold</b> inside.`,
 ];
 
-// Raw elements that hold the Markdown blocks between their tags, each a function of the blocks inside.
 const SPANS = [
   (inner) => `<div align="center">\n\n${inner}\n\n</div>`,
   (inner) => `<details>\n<summary>More</summary>\n\n${inner}\n\n</details>`,
@@ -73,7 +67,6 @@ const SPANS = [
   (inner) => `<table>\n<tr><td>\n\n${inner}\n\n</td></tr>\n</table>`,
 ];
 
-// A document that mixes ordinary blocks with raw elements spanning blocks, some nested, some in a row.
 function spanningDocument(next) {
   const pick = (list) => list[Math.floor(next() * list.length)];
   const ordinary = () => pick(ORDINARY)(Math.floor(next() * 1000));

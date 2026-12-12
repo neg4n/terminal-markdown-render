@@ -5,7 +5,6 @@ const GREATER = 62;
 const QUOTE = 34;
 const APOSTROPHE = 39;
 
-// Writes `&`, `<`, `>`, `"` and `'` as numeric character references. Text without any of them is returned as it is.
 export function escapeHtml(text: string): string {
   const first = text.search(SPECIAL);
   if (first < 0) return text;

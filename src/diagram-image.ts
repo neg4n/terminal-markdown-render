@@ -1,9 +1,6 @@
-// The root <svg> start tag, attribute by attribute, so a `>` inside a quoted value does not end it.
 const SVG_ROOT = /^<svg((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/;
 const ATTRIBUTE = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 
-// The element that shows a diagram's SVG as an image, or null when the string is not an SVG document or its root's
-// viewBox gives no size. An SVG shown as an image runs no links, loads nothing and cannot style the page.
 export function diagramImage(svg: string): string | null {
   const root = SVG_ROOT.exec(svg);
   if (!root) return null;
@@ -13,9 +10,7 @@ export function diagramImage(svg: string): string | null {
   return `<img alt="Mermaid diagram" src="data:image/svg+xml;base64,${Buffer.from(sized, "utf8").toString("base64")}">`;
 }
 
-// Mermaid gives the root `width="100%"` and a max-width style, which as an image has no size of its own. The root
-// gets the width and height of its viewBox instead; without a viewBox it stays as it is. Null when the viewBox
-// gives no size.
+// Mermaid gives the root `width="100%"` and a max-width style, which as an image has no size of its own.
 function sizedRoot(attributes: string, selfClosing: string): string | null {
   const parsed = [...attributes.matchAll(ATTRIBUTE)].map(([written, name, value]) => ({ written, name, value }));
   const viewBox = parsed.find(({ name }) => name === "viewBox")?.value;
@@ -29,8 +24,6 @@ function sizedRoot(attributes: string, selfClosing: string): string | null {
   return `<svg${kept} width="${size.width}" height="${size.height}"${selfClosing}>`;
 }
 
-// A number as SVG writes it: an optional sign, digits with an optional fraction or a fraction alone, and an
-// optional exponent. Number() would also read `0x10`, `Infinity` and an empty string.
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function viewBoxSize(viewBox: string): { width: number; height: number } | null {

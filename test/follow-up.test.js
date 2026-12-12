@@ -13,14 +13,12 @@ const app = startApp(file);
 const page = () => app.dom.window.document;
 const isDrawing = (script) => script.includes("mermaid.render(");
 const images = () => page().querySelectorAll("main div.mermaid img").length;
-// What the page's first diagram shows: the SVG of its image, or its source as code.
 function diagram() {
   const src = page().querySelector("main div.mermaid img")?.getAttribute("src");
   if (src) return Buffer.from(src.replace(/^data:image\/svg\+xml;base64,/, ""), "base64").toString("utf8");
   return `code: ${page().querySelector("main code.language-mermaid")?.textContent}`;
 }
 
-// Shows `content` as a document of its own, so each test starts from a page that just loaded.
 async function open(name, content) {
   const target = path.join(userData, name);
   fs.writeFileSync(target, content);
@@ -29,7 +27,6 @@ async function open(name, content) {
   return target;
 }
 
-// Records each value `read` gives while `during` runs, sampled every millisecond.
 async function seenDuring(read, during) {
   const seen = new Set([read()]);
   const sample = setInterval(() => seen.add(read()), 1);
@@ -101,7 +98,6 @@ test("a save's update does not take the render of an image request, which stops 
     hidden.gate = () => new Promise((release) => held.push(release));
     fs.writeFileSync(target, doc("I"));
     app.poll(target);
-    // The page's image asks for the document while the save is being settled.
     void app.request(target);
     await wait(300);
     hidden.gate = null;

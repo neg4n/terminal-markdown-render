@@ -8,10 +8,8 @@ const { JSDOM } = require("jsdom");
 
 const { pane, registered, userData, settle } = require("./fake-electron");
 
-// A path the sync server cannot listen on, so the app leaves no socket behind and the test process can exit.
 process.env.XDG_STATE_HOME = "/dev/null";
 
-// Saves are seen only when a test calls `poll`.
 const polls = new Map();
 fs.watchFile = (target, _options, listener) => polls.set(target, listener);
 fs.unwatchFile = (target) => polls.delete(target);
@@ -25,7 +23,6 @@ process.argv[2] = file;
 require("../dist/app.js");
 const url = "md://local" + pathToFileURL(file).pathname;
 
-// The page in the pane, where the app's scripts run, unless `refuse` answers them.
 let dom = null;
 let refuse = null;
 pane.answer = (script) => refuse?.(script) ?? dom?.window.eval(script) ?? null;
@@ -33,7 +30,6 @@ pane.answer = (script) => refuse?.(script) ?? dom?.window.eval(script) ?? null;
 const patchCalls = () => pane.scripts.filter((script) => script.includes(".patch({")).length;
 const text = () => dom.window.document.querySelector("main")?.textContent ?? "";
 
-// The pane loads the page the app serves for the file.
 async function show() {
   const response = await registered.handler(new Request(url));
   dom = new JSDOM(await response.text(), { runScripts: "outside-only" });
@@ -42,7 +38,6 @@ async function show() {
   await settle();
 }
 
-// Writes the file and lets the poll see it; gives how many reloads and patch calls followed.
 async function save(content) {
   const reloads = pane.reloads;
   const patches = patchCalls();

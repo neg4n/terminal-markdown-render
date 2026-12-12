@@ -6,12 +6,10 @@ const { createRenderer } = require("../dist/render.js");
 const { NestingTooDeep, nestingLimit } = require("../dist/nesting.js");
 const { colors, fakeHighlighter } = require("./renderer");
 
-// Line i carries i quote markers, so the last line is `depth` quotes deep.
 function growingQuote(depth) {
   return Array.from({ length: depth }, (_, i) => `${">".repeat(i + 1)} a`).join("\n") + "\n";
 }
 
-// Each item indented two more spaces than the one before, so the last is `depth` lists deep.
 function listChain(depth) {
   return Array.from({ length: depth }, (_, i) => `${" ".repeat(2 * i)}- a`).join("\n") + "\n";
 }
@@ -21,23 +19,19 @@ function fenceInListChain(depth) {
   return `${listChain(depth)}${indent}\`\`\`\n${indent}code\n${indent}\`\`\`\n`;
 }
 
-// A quote holding a list holding a quote, and so on, `depth` containers in all.
 function mixed(depth) {
   const markers = Array.from({ length: depth }, (_, i) => (i % 2 === 0 ? "> " : "- ")).join("");
   return `${markers}a\n`;
 }
 
-// A footnote definition holding a definition, and so on, `depth` definitions in all.
 function nestedNotes(depth) {
   return `${"[^a]: ".repeat(depth)}x\n\ny[^a]\n`;
 }
 
-// One quote whose lines each start a list and continue it lazily.
 function lazyList(lines) {
   return Array.from({ length: lines }, (_, i) => `> - a${i}\nb${i}`).join("\n") + "\n";
 }
 
-// A quote `depth` deep around `length` characters: it holds about depth × length characters across its levels.
 function wideQuote(depth, length) {
   return `${">".repeat(depth)} ${"a".repeat(length)}\n`;
 }
@@ -50,7 +44,6 @@ function renderer() {
   return createRenderer({ highlight: fakeHighlighter().highlight });
 }
 
-// A lexer with the nesting limit alone, holding `budget` characters across levels.
 function lexerWith(budget, ...extensions) {
   const markdown = new Marked(nestingLimit(budget).extension, ...extensions);
   return (source) => markdown.lexer(source);
@@ -81,8 +74,6 @@ test("lists with every kind of marker, indented up to three spaces, count as lev
   }
 });
 
-// Without the limit a quote like this 1,375 lines long ends the process out of memory, and footnote definitions
-// nested 20,000 deep overflow the stack.
 test("much deeper nesting is refused quickly", async () => {
   const render = renderer();
   for (const source of [growingQuote(1500), listChain(400), fenceInListChain(400), mixed(5000), nestedNotes(200_000)]) {
@@ -94,16 +85,12 @@ test("much deeper nesting is refused quickly", async () => {
 
 test("quotes holding more characters across their levels than the budget are refused", () => {
   const lex = lexerWith(1_000_000);
-  // Each quote holds about 100,000 characters across its 10 levels.
   assert.equal(lex(Array(9).fill(wideQuote(10, 10_000)).join("\n")).length, 17);
   assert.throws(() => lex(Array(11).fill(wideQuote(10, 10_000)).join("\n")), NestingTooDeep);
 });
 
-// marked's blockquote tokenizer hands each lazy line, with the rest of the quote, to the list tokenizer itself: a
-// quote of 16,000 such lines ran the process out of memory.
 test("the rest of a quote handed on at each lazy line counts against the budget", () => {
   const lex = lexerWith(1_000_000);
-  // About 2,300 and 8,900 characters, two levels deep.
   lex(lazyList(150));
   assert.throws(() => lex(lazyList(600)), NestingTooDeep);
 });
@@ -118,8 +105,8 @@ test("a 200 kB quoted document with lists and lazy lines renders", async () => {
   assert.equal(count(long, "blockquote"), 1);
 });
 
-// Lexes `inner` with the same extension while `outer`, at its line SWITCH, is being lexed. marked's tokenizer is
-// shared by the lexers of one Marked and points at the lexer last started, so it is pointed back at the outer one.
+// marked's tokenizer is shared by the lexers of one Marked and points at the lexer last started, so it is pointed back
+// at the outer one.
 function lexInterleaved(budget, outer, inner) {
   let innerTokens;
   const lex = lexerWith(budget, {
@@ -142,8 +129,6 @@ function lexInterleaved(budget, outer, inner) {
 }
 
 test("documents lexed at the same time keep their own depth and characters", () => {
-  // At the switch, the outer document has about 600,000 characters counted and is 60 levels deep; the inner one
-  // counts as many and goes as deep.
   const deep = `${">".repeat(60)} SWITCH\n`;
   const { outer, inner } = lexInterleaved(1_000_000, `${wideQuote(60, 10_000)}\n${deep}`, wideQuote(60, 10_000));
   assert.equal(outer.length, 3);

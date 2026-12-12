@@ -57,7 +57,6 @@ test("a math code block is a display formula without a copy button and is not hi
   assert.deepEqual([...body.matchAll(/href="(md:\/\/copy\/\d+)"/g)].map((match) => match[1]), ["md://copy/1"]);
 });
 
-// TeX of exactly `length` characters, with a `<` to show it is escaped where it is not rendered.
 function tex(length) {
   const start = "a<b";
   return start + "+x".repeat((length - start.length) >> 1) + ((length - start.length) % 2 === 1 ? "y" : "");
@@ -87,7 +86,6 @@ test("a formula over 10,000 characters shows its source, and a math block shows 
   assert.equal(inlineFormulas(body), 0);
   assert.ok(body.includes(`<p>In $${shown}$ and $$${shown}$$ text.</p>`));
   assert.ok(body.includes(`<p>$$\n${shown}\n$$</p>`));
-  // An ordinary code block, highlighted like any other.
   const code = /<pre><code class="language-math">([\s\S]*?)<\/code><\/pre>/.exec(body)?.[1];
   assert.equal(code?.replace(/<\/?span[^>]*>/g, ""), `${shown}\n`);
   assert.match(body, /href="md:\/\/copy\/1"/);
@@ -101,7 +99,6 @@ test("a formula KaTeX cannot parse shows its source and the page still renders",
 });
 
 test("a formula that overflows KaTeX's stack shows its source and the rest of the page renders", async () => {
-  // 4,901 characters, 700 square roots deep.
   const formula = `${"\\sqrt{".repeat(700)}x${"}".repeat(700)}`;
   const source = `# Title\n\nIn $${formula}$ and $$${formula}$$ and $y$.\n\n$$\n${formula}\n$$\n\n\`\`\`math\n${formula}\n\`\`\`\n\nEnd\n`;
   const body = await renderBody(source);
@@ -126,7 +123,6 @@ async function style(source) {
   return /<style>([\s\S]*)<\/style>/.exec(html)[1];
 }
 
-// The page's origin is opaque, so a font loads only from a data: URL in the stylesheet.
 test("a page with math gets KaTeX's stylesheet with its woff2 fonts embedded", async () => {
   const css = await style("$x$\n");
   const faces = [...css.matchAll(/@font-face\{[^}]*\}/g)].map((match) => match[0]);

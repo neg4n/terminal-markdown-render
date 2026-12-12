@@ -11,7 +11,6 @@ async function render(source, options, scheme = "dark") {
 
 const flowchart = "```mermaid\ngraph TD\n  A --> B\n```\n";
 
-// The images of the Mermaid diagrams in a page, each as the SVG it shows.
 function diagramSvgs(body) {
   return [...body.matchAll(/<div class="mermaid"><img alt="Mermaid diagram" src="data:image\/svg\+xml;base64,([^"]*)"><\/div>/g)].map(
     (match) => Buffer.from(match[1], "base64").toString("utf8"),

@@ -31,7 +31,6 @@ test("front matter that is not a YAML mapping shows as a yaml code block", async
 });
 
 test("front matter of more than 16,000 characters shows as a yaml code block, not parsed", async () => {
-  // 1,600 lines of 10 characters: 16,000 characters of YAML between the dashes.
   const lines = Array.from({ length: 1600 }, (_, index) => `k${String(index).padStart(5, "0")}: v\n`);
   const fits = withoutButtons(await renderBody(`---\n${lines.join("")}---\n# After\n`));
   assert.match(fits, /^<!--line:1--><table><thead><tr><th>k00000<\/th>/);

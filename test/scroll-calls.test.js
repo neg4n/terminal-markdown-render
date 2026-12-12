@@ -7,7 +7,6 @@ const { test } = require("node:test");
 // A short directory: a Unix socket path must stay under about 100 bytes.
 const state = fs.mkdtempSync("/tmp/tmr-");
 process.env.XDG_STATE_HOME = state;
-// The app's sync server, closed after the tests so the process can exit.
 const servers = [];
 const createServer = net.createServer;
 net.createServer = (...args) => {
@@ -28,7 +27,6 @@ test.after(() => {
   fs.rmSync(state, { recursive: true, force: true });
 });
 
-// The lines of the scroll calls the app made in the page.
 const scrolls = () =>
   pane.scripts.flatMap((script) => {
     const match = /\.scrollToLine\((\d+)\)/.exec(script);

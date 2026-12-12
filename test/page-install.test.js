@@ -5,7 +5,6 @@ const { test } = require("node:test");
 
 const { pane, userData } = require("./fake-electron");
 
-// Counts the pages the app joins from their parts, which it needs only for a response body.
 const pageParts = require("../dist/page-parts.js");
 let joins = 0;
 const { joinParts } = pageParts;
@@ -21,7 +20,6 @@ const page = (word) => `# Title\n\n${word} paragraph.\n\n## Part\n\nAnother para
 fs.writeFileSync(file, page("First"));
 const app = startApp(file);
 
-// The page script with its functions is several kilobytes; a call to one of them is short.
 const LONG = 1000;
 
 test("a page load sends the page script once, and later calls to the page are short", async () => {

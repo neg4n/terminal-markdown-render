@@ -6,16 +6,13 @@ const { pathToFileURL } = require("node:url");
 
 const { pane, userData } = require("./fake-electron");
 
-// A path the sync server cannot listen on, so the app leaves no socket behind and the test process can exit.
 process.env.XDG_STATE_HOME = "/dev/null";
 
-// The poll runs only when a test calls `poll`, so a reload without it came from a directory event.
 const polls = new Map();
 fs.watchFile = (target, _options, listener) => polls.set(target, listener);
 fs.unwatchFile = (target) => polls.delete(target);
 const poll = (target) => polls.get(target)?.();
 
-// fs.watch as it is, or throwing while `watchFails` is set. Each watcher the app opens is kept.
 const realWatch = fs.watch;
 let watchFails = false;
 const watchers = [];
@@ -26,7 +23,6 @@ fs.watch = (...args) => {
   return watcher;
 };
 
-// The stats the app makes of each file.
 const stats = new Map();
 const stat = fs.promises.stat;
 fs.promises.stat = (target, ...rest) => {
@@ -44,7 +40,6 @@ require("../dist/app.js");
 const url = (target) => "md://local" + pathToFileURL(target).pathname;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Waits up to two seconds for the pane to have reloaded `count` times, and lets the reload finish.
 async function reloaded(count) {
   for (let waited = 0; pane.reloads < count && waited < 2000; waited += 10) await wait(10);
   pane.load(pane.url);

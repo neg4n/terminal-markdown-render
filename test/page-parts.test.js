@@ -59,7 +59,6 @@ test("the blocks a raw element spans are one block, from the one that opens it t
   assert.equal(parts.blocks[1].html, `<details>${markerHtml(5)}<p>Inside</p>\n${markerHtml(7)}</details>`);
 });
 
-// The nodes html makes as children of <main>, serialized.
 const main = parse("<main></main>").childNodes[0].childNodes[1].childNodes[0];
 const inMain = (html) => serialize(parseFragment(main, html));
 

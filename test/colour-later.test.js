@@ -11,7 +11,6 @@ const withCode = (code) => `# Title\n\nSome text.\n\n\`\`\`js\n${code}\n\`\`\`\n
 fs.writeFileSync(file, withCode("first"));
 const app = startApp(file);
 
-// The code block of the page on screen as the reader sees it: coloured when the highlighter's span is in it.
 const code = () => app.dom.window.document.querySelector("main pre code").innerHTML;
 const lexes = () => hidden.scripts.length;
 
@@ -77,7 +76,6 @@ test("highlighting that gives no spans leads to no update", async () => {
   }
 });
 
-// Last: a highlighter that fails twice in a row is turned off until the app restarts.
 test("highlighting that fails leads to no update", async () => {
   hidden.lex = async () => {
     throw new Error("the lexer broke");

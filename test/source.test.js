@@ -35,7 +35,6 @@ test("an unpaired surrogate in UTF-16 reads as U+FFFD, so a page load and a patc
   const text = decodeSource(bytes);
   assert.equal(text, "a�b 🎉\n");
   const html = `<p>${text}</p>`;
-  // A load sends the page as UTF-8; a patch carries it in a script as JSON.
   const loaded = await new Response(html).text();
   const script = applyPatch({ before: [], notes: false, from: 0, remove: 0, html, lines: [], tail: null, outline: null }, 1, 2);
   const patched = JSON.parse(script.slice(script.indexOf(".patch(") + ".patch(".length, -1)).html;

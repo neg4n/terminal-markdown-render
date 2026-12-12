@@ -3,7 +3,6 @@ const { test } = require("node:test");
 
 const { renderBody } = require("./renderer");
 
-// Renders `code` in a js fence with a highlighter that returns `spans`, and returns the HTML inside <code>.
 async function paintWith(code, spans) {
   const body = await renderBody("```js\n" + code + "\n```\n", async () => [spans]);
   const inner = /<code class="language-js">([\s\S]*)<\/code>/.exec(body);
@@ -70,7 +69,6 @@ test("a span boundary inside a surrogate pair moves to the start of the pair", a
   assert.equal(html, '<span class="t-keyword">a</span><span class="t-number">😀b</span>\n');
 });
 
-// mulberry32, so every run checks the same span lists.
 function random(seed) {
   let state = seed;
   return () => {
@@ -107,7 +105,6 @@ test("painted code always reads back as the code, with whole characters in each 
   }
 });
 
-// The text of each <pre> in a rendered body, as the browser shows it and the copy button copies it.
 function preTexts(body) {
   return [...body.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map(([, html]) => textOf(html));
 }

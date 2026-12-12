@@ -9,7 +9,6 @@ const { placement } = require("../dist/args.js");
 
 const CLI = path.join(__dirname, "..", "dist", "cli.js");
 
-// Every case here fails on its arguments, before a pane could open.
 function run(...args) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", stdio: "pipe", timeout: 10000 });
 }

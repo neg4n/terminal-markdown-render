@@ -10,7 +10,6 @@ const { colors, fakeHighlighter, renderBody } = require("./renderer");
 
 const render = createRenderer({ highlight: fakeHighlighter().highlight });
 
-// Renders with the settling step watched: `settled` says whether the page went through it.
 async function renderWatched(source) {
   const settle = settling.settle;
   let settled = false;
@@ -25,7 +24,6 @@ async function renderWatched(source) {
   }
 }
 
-// The page with its raw HTML written out as the filter let it through, as it was before raw HTML was settled.
 async function renderAsWritten(source) {
   const settle = settling.settle;
   settling.settle = async (html) => html;
@@ -56,9 +54,6 @@ function bodyOf(page) {
   return elementChildren(html).find((node) => node.tagName === "body");
 }
 
-// Checks the page as a browser builds it: <body> holds the icon sprite, then <main>, closed by its own end tag, then
-// the outline's button and menu, and nothing else; the footnotes section and the closing line marker are children
-// of <main>.
 function assertPageShape(page, context) {
   const body = bodyOf(page);
   const children = elementChildren(body);
@@ -93,7 +88,6 @@ function assertPageShape(page, context) {
   assert.ok(markers.at(-1)?.parentNode === main, `${context}: the closing line marker is not a child of <main>`);
 }
 
-// The <body> a browser builds from a page.
 function tree(page) {
   return serialize(bodyOf(page));
 }
@@ -177,7 +171,6 @@ test("a document's first raw tag inside nested blocks is checked against the sco
   assert.equal((await renderWatched(`${before}> - an item with <b>bold in it\n\nAfter\n`)).settled, true);
   assert.equal((await renderWatched(`${before}> - an item with </b> in it\n\nAfter\n`)).settled, true);
   assert.equal((await renderWatched(`${before}> - an item\n\n<div>\n\nheld\n\n</div>\n`)).settled, false);
-  // The scopes around the first tag's scope keep counting after it closes.
   assert.equal((await renderWatched(`${before}> - an item with <b>bold</b>\n\n<div>\n\nheld\n`)).settled, true);
 });
 
@@ -208,7 +201,6 @@ test("raw HTML that needs settling takes time in proportion to its length", asyn
   }
 });
 
-// A small seeded generator, so a failure names a case that can be run again.
 function random(seed) {
   let state = seed >>> 0;
   return () => {
@@ -222,8 +214,6 @@ function random(seed) {
 
 const NAMES = [...ALLOWED_ELEMENTS, "main", "nav", "template", "select", "button", "form", "table", "x-y"];
 
-// Start tags, end tags, Markdown delimiters and words, with no character that would end the block around them.
-// A nested soup closes each element it opens, innermost first, and writes no delimiters.
 function soup(next, length, nested) {
   const pick = (list) => list[Math.floor(next() * list.length)];
   const open = [];
@@ -275,6 +265,5 @@ test("random tag soups in every kind of block stay inside <main>", async () => {
     assertPageShape(page, context);
     if (!settled) balanced += 1;
   }
-  // Both ways of writing the page are tried.
   assert.ok(balanced > 20 && balanced < 380, `${balanced} of 400 pages were written as they were`);
 });

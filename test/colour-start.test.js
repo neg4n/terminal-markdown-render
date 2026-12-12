@@ -8,7 +8,6 @@ const { startApp, until, urlOf, wait } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
 const other = path.join(userData, "OTHER.md");
-// Their raw HTML is not simply balanced, so their pages cannot be patched.
 const unbalanced = (code) => `<div>\n\n*a*</b>\n\n# Title\n\n\`\`\`js\n${code}\n\`\`\`\n`;
 fs.writeFileSync(file, unbalanced("first"));
 fs.writeFileSync(other, unbalanced("other"));
@@ -16,8 +15,6 @@ const app = startApp(file);
 
 const code = () => app.dom.window.document.querySelector("main pre code").innerHTML;
 
-// Shows target while the highlighter holds its calls, with the mouse moving over the pane meanwhile, then answers
-// them.
 async function showHeld(target) {
   const releases = holdCalls();
   const shown = app.show(target);

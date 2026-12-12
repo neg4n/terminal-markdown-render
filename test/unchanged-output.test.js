@@ -7,8 +7,6 @@ const { createRenderer } = require("../dist/render.js");
 const { comparable, diagram, highlight, SOURCE } = require("./mixed");
 const { colors } = require("./renderer");
 
-// The page the mixed document renders to, captured before a change that should not change the markup, so the change
-// is checked against the page itself.
 const EXPECTED = fs.readFileSync(path.join(__dirname, "fixtures", "mixed.html"), "utf8");
 
 test("the mixed document renders to the page captured before, on a first and a repeated render", async () => {

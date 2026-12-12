@@ -1,5 +1,3 @@
-// Copies Mermaid's browser bundle and its licence texts into dist/vendor/mermaid,
-// so the published package does not depend on the mermaid package.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

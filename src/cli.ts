@@ -26,8 +26,6 @@ const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "
 
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
 
-// pixel passes these on to Electron, and the CLI then exits with pixel. pixel gets SIGKILL when it is still
-// running KILL_AFTER_MS later, or at a second signal.
 const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
 const KILL_AFTER_MS = 3000;
 

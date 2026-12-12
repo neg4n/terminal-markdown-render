@@ -3,12 +3,10 @@ const { test } = require("node:test");
 
 const { escapeHtml } = require("../dist/html.js");
 
-// The implementation before the one-pass rewrite, kept as the reference the output must match byte for byte.
 function referenceEscapeHtml(text) {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-// mulberry32, so every run checks the same strings.
 function random(seed) {
   let state = seed;
   return () => {
@@ -19,7 +17,6 @@ function random(seed) {
   };
 }
 
-// The five special characters, astral characters, both halves of a surrogate pair on their own, and ordinary text.
 const PIECES = ["&", "<", ">", '"', "'", "😀", "𝔸", "\uD83D", "\uDE00", "a", "Z", " ", "\n", "&amp;", "é", "#", ";"];
 
 test("escapeHtml writes the same as the reference on seeded random strings", () => {
