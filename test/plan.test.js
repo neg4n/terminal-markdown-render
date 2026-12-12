@@ -6,7 +6,7 @@ const { JSDOM } = require("jsdom");
 const { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL } = require("../dist/page-parts.js");
 const { applyPatch, INSTALL, setGeneration } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
-const { random } = require("./page-edits");
+const { random } = require("./random");
 
 const SHELL = `<!doctype html><html><head></head><body><main>${BLOCKS}${TAIL}</main><nav id="tmr.outline"><ul>${OUTLINE}</ul></nav></body></html>`;
 const HTML = ["<p>a</p>\n", "<p>b</p>\n", "<h2>c</h2>\n", "<pre>d</pre>\n", ""];

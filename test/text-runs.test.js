@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Marked } = require("marked");
 
+const { random } = require("./random");
 const { renderBody } = require("./renderer");
 
 const plain = new Marked({ gfm: true });
@@ -61,17 +62,6 @@ test("an email after a line break links the whole address", async () => {
   const body = await renderBody("line1\nmail bob@example.com\n");
   assert.deepEqual(links(body), ['<a href="mailto:bob@example.com">bob@example.com</a>']);
 });
-
-function random(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const PIECES = ["`", "``", "`", "~", "~~", "(", ")", "a", "b", " ", "\n", "*", "_", "\\", "[", "]", "<", "!"];
 

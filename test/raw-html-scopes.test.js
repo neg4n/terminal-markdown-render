@@ -6,6 +6,7 @@ const { ALLOWED_ELEMENTS } = require("../dist/html-allowlist.js");
 const { NestingTooDeep } = require("../dist/nesting.js");
 const { createRenderer } = require("../dist/render.js");
 const settling = require("../dist/settle.js");
+const { random } = require("./random");
 const { colors, fakeHighlighter, renderBody } = require("./renderer");
 
 const render = createRenderer({ highlight: fakeHighlighter().highlight });
@@ -200,17 +201,6 @@ test("raw HTML that needs settling takes time in proportion to its length", asyn
     assert.ok(performance.now() - start < 2000, `${source.slice(0, 30)}: ${performance.now() - start} ms`);
   }
 });
-
-function random(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const NAMES = [...ALLOWED_ELEMENTS, "main", "nav", "template", "select", "button", "form", "table", "x-y"];
 

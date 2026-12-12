@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
+const { random } = require("./random");
 const { renderBody } = require("./renderer");
 
 async function paintWith(code, spans) {
@@ -68,16 +69,6 @@ test("a span boundary inside a surrogate pair moves to the start of the pair", a
   const html = await paintWith("a😀b", [S("keyword", 0, 2), S("number", 2, 4)]);
   assert.equal(html, '<span class="t-keyword">a</span><span class="t-number">😀b</span>\n');
 });
-
-function random(seed) {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function randomSpans(next, length) {
   const bound = () => {

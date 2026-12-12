@@ -19,7 +19,8 @@ const {
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
 const { diagram, highlight, SOURCE } = require("./mixed");
-const { edit, random, spanningDocument } = require("./page-edits");
+const { edit, spanningDocument } = require("./page-edits");
+const { random } = require("./random");
 const { colors } = require("./renderer");
 
 const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");

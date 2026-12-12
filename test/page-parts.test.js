@@ -8,7 +8,8 @@ const { parse, parseFragment, serialize } = require("parse5");
 const { blocksHtml, joinParts, markerHtml } = require("../dist/page-parts.js");
 const { createPageRenderer, createRenderer } = require("../dist/render.js");
 const { comparable, diagram, highlight, SOURCE } = require("./mixed");
-const { random, spanningDocument } = require("./page-edits");
+const { spanningDocument } = require("./page-edits");
+const { random } = require("./random");
 const { colors, fakeHighlighter } = require("./renderer");
 
 const EXPECTED = fs.readFileSync(path.join(__dirname, "fixtures", "mixed.html"), "utf8");
