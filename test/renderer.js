@@ -46,4 +46,20 @@ function pageThatCannotBePatched(body) {
   return `<div>\n\n*a*</b>\n\n${body}`;
 }
 
-module.exports = { colors, fakeHighlighter, pageThatCannotBePatched, renderBody, withoutButtons };
+async function katexCalls(run, label) {
+  const katex = (await import("katex")).default;
+  const calls = [];
+  const original = katex.renderToString;
+  katex.renderToString = (tex, options) => {
+    calls.push(label(tex, options.displayMode));
+    return original(tex, options);
+  };
+  try {
+    await run();
+  } finally {
+    katex.renderToString = original;
+  }
+  return calls;
+}
+
+module.exports = { colors, fakeHighlighter, katexCalls, pageThatCannotBePatched, renderBody, withoutButtons };

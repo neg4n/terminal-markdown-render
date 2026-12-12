@@ -2,26 +2,12 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { createRenderer } = require("../dist/render.js");
-const { colors } = require("./renderer");
+const { colors, katexCalls } = require("./renderer");
 
 const SMALL = 1_500;
 const budgets = (small) => ({ painted: 8_000_000, formulas: 4_000_000, images: 8_000_000, ...small });
 
-async function katexCalls(run) {
-  const katex = (await import("katex")).default;
-  const calls = [];
-  const original = katex.renderToString;
-  katex.renderToString = (tex, options) => {
-    calls.push(tex[0]);
-    return original(tex, options);
-  };
-  try {
-    await run();
-  } finally {
-    katex.renderToString = original;
-  }
-  return calls;
-}
+const firstLetter = (tex) => tex[0];
 
 test("the formula cache counts the TeX, not only the HTML, against its budget", async () => {
   const render = createRenderer({
@@ -31,7 +17,7 @@ test("the formula cache counts the TeX, not only the HTML, against its budget", 
   const formula = (letter) => `$${letter}%${"c".repeat(1_000)}\n{}$\n`;
   const calls = await katexCalls(async () => {
     for (const letter of ["a", "b", "c", "a"]) await render(formula(letter), "test", colors);
-  });
+  }, firstLetter);
   assert.deepEqual(calls, ["a", "b", "c", "a"]);
 });
 
@@ -83,7 +69,7 @@ test("a document whose formulas exceed the budget renders none of them again on 
   const calls = await katexCalls(async () => {
     await render(formulas("a"), "test", colors);
     await render(formulas("a"), "test", colors);
-  });
+  }, firstLetter);
   assert.equal(calls.length, 10);
 });
 
@@ -119,7 +105,7 @@ test("the formulas and code of a document no longer shown go down to the budget"
   const document = (letter) => `${formulas(letter)}\n${blocks(letter)}`;
   const rendered = await katexCalls(async () => {
     for (const letter of ["a", "b", "a"]) await render(document(letter), "test", colors);
-  });
+  }, firstLetter);
   assert.ok(rendered.filter((letter) => letter === "a").length >= 19);
   assert.ok(highlighted.filter((code) => code.startsWith("a")).length >= 19);
 });
