@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { MarkedExtension, Token, Tokens } from "marked";
+import type { MarkedExtension, RendererThis, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
 import { lazy } from "./lazy";
 import { createRenderCache, textLength, type Renders } from "./lru";
+import { pageOf } from "./page-writing";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -21,7 +22,7 @@ export async function loadMath(): Promise<void> {
   await katex.load();
 }
 
-export function mathExtension(plain: () => boolean, renderFormula: FormulaRenderer): InlineExtension {
+export function mathExtension(renderFormula: FormulaRenderer): InlineExtension {
   const formulas = new WeakMap<Tokens.Generic, Formula>();
   const findInline = searcher();
   const findBlock = searcher();
@@ -32,11 +33,12 @@ export function mathExtension(plain: () => boolean, renderFormula: FormulaRender
     return generic;
   }
 
-  function render(generic: Tokens.Generic): string {
+  function render(this: RendererThis, generic: Tokens.Generic): string {
     const formula = formulas.get(generic);
     if (!formula) return "";
-    if (plain()) return generic.raw;
-    const html = fitsKatex(formula.tex) ? renderFormula(formula.tex, formula.display) : null;
+    const page = pageOf(this.parser);
+    if (page.writing !== "html") return generic.raw;
+    const html = fitsKatex(formula.tex) ? renderFormula(formula.tex, formula.display, page.use) : null;
     if (html === null) {
       const source = escapeHtml(generic.raw);
       return generic.type === "mathBlock" ? `<p>${source.replace(/\n+$/, "")}</p>\n` : source;
@@ -133,15 +135,15 @@ export function fitsKatex(tex: string): boolean {
   return tex.length <= MAX_TEX_LENGTH;
 }
 
-export type FormulaRenderer = (tex: string, display: boolean) => string | null;
+export type FormulaRenderer = (tex: string, display: boolean, use: number) => string | null;
 
 // KaTeX shows a formula it cannot parse as an error, but it can still throw, as a stack overflow does for a few
 // thousand nested square roots; such a formula is not kept, since that can depend on the stack it was rendered on.
-export function formulaRenderer(budget: number, renders: Renders, use: () => number): FormulaRenderer {
+export function formulaRenderer(budget: number, renders: Renders): FormulaRenderer {
   const rendered = createRenderCache<string, string>({ budget, measure: textLength, renders });
-  return (tex, display) => {
+  return (tex, display, use) => {
     const key = `${display ? "display" : "inline"}:${tex}`;
-    const cached = rendered.get(key, use());
+    const cached = rendered.get(key, use);
     if (cached !== undefined) return cached;
     const loaded = katex.loaded();
     if (!loaded) throw new Error("KaTeX was used before it was loaded");
@@ -151,7 +153,7 @@ export function formulaRenderer(budget: number, renders: Renders, use: () => num
     } catch {
       return null;
     }
-    rendered.set(key, html, use());
+    rendered.set(key, html, use);
     return html;
   };
 }

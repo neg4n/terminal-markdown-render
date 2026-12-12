@@ -2,6 +2,7 @@ import type { MarkedExtension, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
 import type { NestingLimit } from "./nesting";
+import { pageOf } from "./page-writing";
 
 interface Definition {
   readonly label: string;
@@ -35,7 +36,7 @@ const INDENTED = /^(?: {4}|\t)/;
 const BLANK = /^[ \t]*$/;
 const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\||(?:[-*_][ \t]*){3,}$)/;
 
-export function footnotes(plain: () => boolean, level: NestingLimit["level"]): Footnotes {
+export function footnotes(level: NestingLimit["level"]): Footnotes {
   const definitionsByDocument = new WeakMap<Token[], Map<string, Definition>>();
   const targets = new WeakMap<object, Definition>();
   const references = new WeakMap<object, Reference>();
@@ -81,7 +82,7 @@ export function footnotes(plain: () => boolean, level: NestingLimit["level"]): F
         renderer(token) {
           const reference = references.get(token);
           if (!reference) return false;
-          if (plain()) return String(reference.number);
+          if (pageOf(this.parser).writing !== "html") return String(reference.number);
           return (
             `<sup><a href="#fn-${escapeHtml(reference.label)}" id="${escapeHtml(reference.id)}" data-footnote-ref ` +
             `aria-describedby="footnote-label">${reference.number}</a></sup>`

@@ -1,5 +1,5 @@
-import { Marked, Parser, Renderer, TextRenderer } from "marked";
-import type { MarkedExtension, MarkedOptions, Token, Tokens } from "marked";
+import { Marked, Renderer, TextRenderer } from "marked";
+import type { MarkedExtension, Parser, Token, Tokens } from "marked";
 
 import { alertOptions } from "./alerts";
 import { infoWord, isMathBlock } from "./code-fences";
@@ -15,26 +15,16 @@ import { formulaRenderer, mathExtension } from "./math";
 import { nestingLimit } from "./nesting";
 import type { OutlineHeading } from "./outline";
 import { markerHtml, type PageBlock } from "./page-parts";
-import { RawElements } from "./raw-elements";
-import type { PreparedCode } from "./render";
+import { pageOf, PageParser, type PageWriting } from "./page-writing";
 import { filterHtml } from "./sanitize";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
-
-type Writing = "html" | "slug" | "text";
 
 export interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  parse(
-    document: Token[],
-    section: Token | undefined,
-    end: Token[],
-    reserved: readonly string[],
-    use: number,
-    code: PreparedCode,
-  ): Parsed;
+  parse(document: Token[], section: Token | undefined, end: Token[], page: PageWriting): Parsed;
 }
 
 export interface Parsed {
@@ -46,33 +36,16 @@ export interface Parsed {
 }
 
 export function createMarkdown(formulaBudget: number, renders: Renders): Markdown {
-  // marked creates a parser per document, so keying the slug counters by it keeps them per document.
-  const slugsByParser = new WeakMap<object, Map<string, number>>();
-  const codeBlocksByParser = new WeakMap<object, number>();
-  let headings: OutlineHeading[] = [];
-  let writing: Writing = "html";
-  const plain = (): boolean => writing !== "html";
   const nesting = nestingLimit();
-  const notes = footnotes(plain, nesting.level);
+  const notes = footnotes(nesting.level);
   const front = frontmatter();
-  const emoji = emojiExtension(() => writing === "slug");
-  let parsing = 0;
-  let prepared: PreparedCode = { painted: new Map(), images: new Map() };
-  const renderFormula = formulaRenderer(formulaBudget, renders, () => parsing);
-  const math = mathExtension(plain, renderFormula);
-  const writingAs = <T>(mode: Writing, write: () => T): T => {
-    const outer = writing;
-    writing = mode;
-    try {
-      return write();
-    } finally {
-      writing = outer;
-    }
-  };
+  const emoji = emojiExtension();
+  const renderFormula = formulaRenderer(formulaBudget, renders);
+  const math = mathExtension(renderFormula);
   const headingText = new TextRenderer();
   headingText.html = () => "";
   const textOf = (parser: Parser, tokens: Token[], mode: "slug" | "text"): string =>
-    writingAs(mode, () => unescapeHtml(parser.parseInline(tokens, headingText)));
+    pageOf(parser).as(mode, () => unescapeHtml(parser.parseInline(tokens, headingText)));
   const extensions = [
     front.extension,
     markedGitHubAlerts(alertOptions),
@@ -83,17 +56,16 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     lineMarkers,
     nesting.extension,
   ];
-  const elements = new RawElements();
   const markdown = new Marked(...extensions, {
     gfm: true,
     renderer: {
       html(token) {
-        return filterHtml(filterTags(token.text), elements);
+        return filterHtml(filterTags(token.text), pageOf(this.parser).elements);
       },
       text(token) {
         // After an inline <pre>, <code>, <kbd> or <script> tag, marked passes text on as raw HTML.
         if (token.type === "text" && token.escaped === true && !token.tokens) {
-          return filterHtml(filterTags(token.text), elements);
+          return filterHtml(filterTags(token.text), pageOf(this.parser).elements);
         }
         return false;
       },
@@ -104,53 +76,40 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
       image(token) {
         const dropped = isDroppedUrl(token.href);
         // marked writes the alt text with its text renderer, which writes extension tokens as the page would.
-        const html = writingAs("text", () =>
+        const html = pageOf(this.parser).as("text", () =>
           Renderer.prototype.image.call(this, dropped ? { ...token, href: "" } : token),
         );
         return dropped ? html.replace(/^<img src=""/, "<img") : html;
       },
       heading({ tokens, depth }) {
-        const slugs = slugsByParser.get(this.parser) ?? new Map<string, number>();
-        slugsByParser.set(this.parser, slugs);
-        const id = uniqueSlug(slugs, slugify(textOf(this.parser, tokens, "slug")));
+        const page = pageOf(this.parser);
+        const id = uniqueSlug(page.slugs, slugify(textOf(this.parser, tokens, "slug")));
         const content = this.parser.parseInline(tokens);
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
         const text = textOf(this.parser, tokens, "text").trim();
-        headings.push({ depth, id, text });
+        page.headings.push({ depth, id, text });
         const anchor = `<a class="anchor" href="#${id}" aria-label="Permalink: ${escapeHtml(text)}">${iconUse("link")}</a>`;
         return `<h${depth} id="${id}">${content}${anchor}</h${depth}>\n`;
       },
       code(token) {
-        const formula = isMathBlock(token) ? renderFormula(token.text, true) : null;
+        const page = pageOf(this.parser);
+        const formula = isMathBlock(token) ? renderFormula(token.text, true, page.use) : null;
         if (formula !== null) return `<div class="math-block">${formula}</div>\n`;
-        const image = prepared.images.get(token);
+        const image = page.code.images.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
-        const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
-        codeBlocksByParser.set(this.parser, block);
+        page.codeBlocks += 1;
         // marked writes the info string's first word as written, where a character reference in it can add classes.
         const word = infoWord(token);
-        const painted = prepared.painted.get(token);
+        const painted = page.code.painted.get(token);
         const written = painted === undefined ? token : { ...token, text: painted, escaped: true };
         const plainPre = Renderer.prototype.code.call(this, { ...written, lang: "" }).replace(/\n$/, "");
         const pre = word ? plainPre.replace(/^<pre><code>/, `<pre><code class="language-${escapeHtml(word)}">`) : plainPre;
-        return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
+        return `<div class="code-block">${pre}${copyButton(page.codeBlocks)}</div>\n`;
       },
     },
   });
-  function parse(
-    document: Token[],
-    section: Token | undefined,
-    end: Token[],
-    reserved: readonly string[],
-    use: number,
-    code: PreparedCode,
-  ): Parsed {
-    headings = [];
-    parsing = use;
-    prepared = code;
-    elements.reset();
-    const parser = new ScopedParser(markdown.defaults, elements);
-    slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
+  function parse(document: Token[], section: Token | undefined, end: Token[], page: PageWriting): Parsed {
+    const parser = new PageParser(markdown.defaults, page);
     const groups = splitAtMarkers(document);
     const written = parser.parseBlocks(groups.map(({ tokens }) => tokens));
     const blocks: PageBlock[] = [];
@@ -164,44 +123,9 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     });
     const notes = section ? parser.parse([section]) : "";
     const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    return { blocks, notes, endLine, balanced: elements.balanced, headings };
+    return { blocks, notes, endLine, balanced: page.elements.balanced, headings: page.headings };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
-}
-
-class ScopedParser extends Parser {
-  readonly #elements: RawElements;
-
-  constructor(options: MarkedOptions, elements: RawElements) {
-    super(options);
-    this.#elements = elements;
-  }
-
-  override parse(tokens: Token[]): string {
-    this.#elements.enter();
-    const html = super.parse(tokens);
-    this.#elements.exit();
-    return html;
-  }
-
-  parseBlocks(groups: readonly Token[][]): { html: string; holds: boolean }[] {
-    const written: { html: string; holds: boolean }[] = [];
-    this.#elements.enter();
-    for (const group of groups) {
-      const html = super.parse(group);
-      written.push({ html, holds: this.#elements.holds() });
-    }
-    this.#elements.exit();
-    return written;
-  }
-
-  override parseInline(tokens: Token[], renderer?: Renderer | TextRenderer): string {
-    if (renderer !== undefined && renderer !== this.renderer) return super.parseInline(tokens, renderer);
-    this.#elements.enter();
-    const html = super.parseInline(tokens);
-    this.#elements.exit();
-    return html;
-  }
 }
 
 function copyButton(block: number): string {

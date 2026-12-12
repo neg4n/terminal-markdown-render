@@ -17,14 +17,6 @@ export class RawElements {
     return this.#balanced;
   }
 
-  reset(): void {
-    this.#balanced = true;
-    this.#entered = 0;
-    this.#scopes = undefined;
-    this.#open.clear();
-    this.#depth = 0;
-  }
-
   holds(): boolean {
     return (this.#scopes?.at(-1)?.length ?? 0) > 0;
   }

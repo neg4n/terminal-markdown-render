@@ -19,6 +19,7 @@ import { createMarkdown, markLines, type Markdown, type Parsed } from "./markdow
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
+import { PageWriting } from "./page-writing";
 import { paintDiff } from "./paint";
 import { loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
@@ -179,14 +180,12 @@ async function toHtml(
   await (diagramMs === undefined ? drawn : settlesWithin(drawn, diagramMs));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
-  const { blocks, notes, endLine, balanced, headings } = parse(
-    tokens,
-    section,
-    end,
-    section ? footnotes.ids(section) : [],
-    painters.use,
-    { painted, images },
-  );
+  const page = new PageWriting({
+    use: painters.use,
+    code: { painted, images },
+    reserved: section ? footnotes.ids(section) : [],
+  });
+  const { blocks, notes, endLine, balanced, headings } = parse(tokens, section, end, page);
   if (balanced) {
     return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };
   }
