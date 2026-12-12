@@ -205,16 +205,30 @@ const DETAILS_PAGE =
   "<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>" +
   "<!--line:4--><p>hidden</p></details><!--line:6--><p>after</p><!--line:9--></main></body>";
 
+function layOutAsChromium(window, hides, tops) {
+  const inClosedDetails = (element) => element.closest("details:not([open]) > :not(summary)") !== null;
+  if (hides === "by checkVisibility") {
+    window.Element.prototype.getClientRects = () => [{}];
+    window.Element.prototype.checkVisibility = function () {
+      return !inClosedDetails(this);
+    };
+  } else {
+    window.Element.prototype.getClientRects = function () {
+      return inClosedDetails(this) ? [] : [{}];
+    };
+  }
+  let placed = tops;
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: placed.get(this.textContent) ?? placed.get(this.tagName) ?? 0 };
+  };
+  return (moved) => {
+    placed = moved;
+  };
+}
+
 test("the scroll sync's markers skip what checkVisibility says is not shown, though it has a client rect", () => {
   const { window } = pageOf(DETAILS_PAGE);
-  window.Element.prototype.getClientRects = () => [{}];
-  window.Element.prototype.checkVisibility = function () {
-    return !this.closest("details:not([open]) > :not(summary)");
-  };
-  const tops = new Map([["a", 10], ["DETAILS", 20], ["hidden", 25], ["after", 30]]);
-  window.Element.prototype.getBoundingClientRect = function () {
-    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
-  };
+  layOutAsChromium(window, "by checkVisibility", new Map([["a", 10], ["DETAILS", 20], ["hidden", 25], ["after", 30]]));
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
     [1, 10],
@@ -230,13 +244,11 @@ test("the scroll sync puts a closed details at the top for the lines it hides, a
     `<!doctype html><body><main><!--line:1--><p>a</p><!--line:3--><details><summary>s</summary>${hidden}` +
       "</details><!--line:20--><p>after</p><!--line:30--></main></body>",
   );
-  window.Element.prototype.checkVisibility = function () {
-    return !this.closest("details:not([open]) > :not(summary)");
-  };
-  let tops = new Map([["a", 10], ["DETAILS", 100], ["hidden", 110], ["after", 300]]);
-  window.Element.prototype.getBoundingClientRect = function () {
-    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
-  };
+  const moveTo = layOutAsChromium(
+    window,
+    "by checkVisibility",
+    new Map([["a", 10], ["DETAILS", 100], ["hidden", 110], ["after", 300]]),
+  );
   let scrolled = 0;
   Object.defineProperty(window, "scrollY", { get: () => scrolled });
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
@@ -246,7 +258,7 @@ test("the scroll sync puts a closed details at the top for the lines it hides, a
   assert.deepEqual(ys, [100, 100, 100, 100, 100, 300, 400]);
 
   scrolled = 120;
-  tops = new Map([["a", -110], ["DETAILS", -20], ["hidden", -10], ["after", 4]]);
+  moveTo(new Map([["a", -110], ["DETAILS", -20], ["hidden", -10], ["after", 4]]));
   assert.equal(window.eval(TOP_LINE), 3);
 });
 
@@ -265,13 +277,7 @@ test("the scroll sync's markers skip the content of a closed details and lines t
       "</details><!--line:2--><p>back</p><!--line:9--></main></body>",
   );
   const { window } = dom;
-  const tops = new Map([["a", 10], ["DETAILS", 20], ["shown", 30], ["back", 40]]);
-  window.Element.prototype.getClientRects = function () {
-    return this.closest("details:not([open]) > :not(summary)") ? [] : [{}];
-  };
-  window.Element.prototype.getBoundingClientRect = function () {
-    return { top: tops.get(this.textContent) ?? tops.get(this.tagName) ?? 0 };
-  };
+  layOutAsChromium(window, "by client rects", new Map([["a", 10], ["DETAILS", 20], ["shown", 30], ["back", 40]]));
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
     [1, 10],
