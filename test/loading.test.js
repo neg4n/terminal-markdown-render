@@ -33,7 +33,7 @@ test("two quick saves of a page that reloads reload it twice at most, and the re
   const loadAgain = async () => {
     commit((await app.request()).html);
     line = 1;
-    pane.load(urlOf(file));
+    pane.finishLoad(urlOf(file));
     await settle();
   };
   await app.show();
@@ -46,7 +46,7 @@ test("two quick saves of a page that reloads reload it twice at most, and the re
   fs.writeFileSync(file, unbalanced("Third"));
   app.poll();
   await wait(30);
-  pane.load(urlOf(file));
+  pane.finishLoad(urlOf(file));
   await settle();
   for (let served = 1; await until(() => pane.reloads > served, 1000); served += 1) await loadAgain();
   assert.ok(pane.reloads <= 2, `${pane.reloads} reloads`);
@@ -56,19 +56,19 @@ test("two quick saves of a page that reloads reload it twice at most, and the re
 });
 
 test("going back while a follow-up of the page left is pending reloads nothing", async () => {
-  pane.navigate(urlOf(file));
+  pane.willNavigate(urlOf(file));
   await app.show(file);
-  pane.navigate(urlOf(other));
+  pane.willNavigate(urlOf(other));
   const releases = holdCalls();
   await app.show(other);
   const before = app.counts();
   commit((await app.request(file)).html);
-  pane.go(urlOf(file));
+  pane.reportUrl(urlOf(file));
   hidden.answerAfter(null);
   await answerAll(releases);
   await wait(50);
   assert.deepEqual(app.counts(), before);
-  pane.load(urlOf(file));
+  pane.finishLoad(urlOf(file));
   await wait(50);
   assert.deepEqual(app.counts(), before);
 });

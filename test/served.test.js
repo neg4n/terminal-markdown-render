@@ -24,7 +24,7 @@ test("a page that shows itself as an image many times is patched on a save", asy
 });
 
 test("a file created after its not-found notice was served and before it loaded is shown", async () => {
-  pane.navigate(urlOf(created));
+  pane.willNavigate(urlOf(created));
   const notice = await app.request(created);
   assert.equal(notice.status, 404);
   fs.writeFileSync(created, "# Created\n\nText.\n");

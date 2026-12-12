@@ -25,7 +25,7 @@ const url = "md://local" + pathToFileURL(file).pathname;
 
 let dom = null;
 let refuse = null;
-pane.answer = (script) => refuse?.(script) ?? dom?.window.eval(script) ?? null;
+pane.answerWith((script) => refuse?.(script) ?? dom?.window.eval(script) ?? null);
 
 const patchCalls = () => pane.scripts.filter((script) => script.includes(".patch({")).length;
 const text = () => dom.window.document.querySelector("main")?.textContent ?? "";
@@ -34,7 +34,7 @@ async function show() {
   const response = await registered.handler(new Request(url));
   dom = new JSDOM(await response.text(), { runScripts: "outside-only" });
   dom.window.scrollTo = () => {};
-  pane.load(url);
+  pane.finishLoad(url);
   await settle();
 }
 

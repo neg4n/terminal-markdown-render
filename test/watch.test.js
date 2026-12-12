@@ -42,11 +42,11 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reloaded(count) {
   for (let waited = 0; pane.reloads < count && waited < 2000; waited += 10) await wait(10);
-  pane.load(pane.url);
+  pane.finishLoad(pane.url);
   return pane.reloads;
 }
 
-pane.load(url(file));
+pane.finishLoad(url(file));
 
 test("a write to the shown file reloads once, without the poll", async () => {
   const before = pane.reloads;
@@ -93,7 +93,7 @@ test("a directory fs.watch cannot watch leaves the poll to see saves", async () 
   const other = path.join(userData, "elsewhere", "NOTES.md");
   fs.mkdirSync(path.dirname(other));
   fs.writeFileSync(other, "# Notes\n");
-  pane.load(url(other));
+  pane.finishLoad(url(other));
   const before = pane.reloads;
   fs.writeFileSync(other, "# More notes\n");
   await wait(300);
@@ -110,7 +110,7 @@ test("a file opened by a name in another case reloads on a write through its nam
   const opened = path.join(folder, "readme.md");
   fs.writeFileSync(onDisk, "# One\n");
   if (!fs.existsSync(opened)) return t.skip("the volume tells names apart by case");
-  pane.load(url(opened));
+  pane.finishLoad(url(opened));
   await wait(100);
   const before = pane.reloads;
   fs.writeFileSync(onDisk, "# Two\n");
@@ -125,9 +125,9 @@ test("a folder the shown file left is no longer watched", async () => {
     fs.mkdirSync(path.dirname(target));
     fs.writeFileSync(target, "# Here\n");
   }
-  pane.load(url(left));
+  pane.finishLoad(url(left));
   await wait(100);
-  pane.load(url(moved));
+  pane.finishLoad(url(moved));
   await wait(100);
   const checks = stats.get(moved) ?? 0;
   fs.writeFileSync(path.join(path.dirname(left), "other.md"), "# Other\n");

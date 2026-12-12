@@ -18,7 +18,7 @@ const diagramShown = () => page().querySelector("main div.mermaid img") !== null
 test("the page the app starts with waits for its code and diagram when it cannot be patched", async () => {
   const shown = app.show();
   assert.ok(await until(() => releases.length === 2), "the highlighting and the drawing are both asked for");
-  for (const listener of pane.listeners.get("input-event") ?? []) listener({}, { type: "mouseMove" });
+  pane.input("mouseMove");
   hidden.answerAfter(null);
   for (const release of releases) release();
   await shown;

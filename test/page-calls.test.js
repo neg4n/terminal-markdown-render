@@ -56,12 +56,9 @@ test("a top line read the page never answers still reloads, and later saves stil
 
 test("an update that throws reloads the page, and later saves still show", async () => {
   await app.show();
-  pane.loadingThrows = true;
-  try {
+  await pane.destroyedFor("isLoading", async () => {
     assert.deepEqual(await app.save(PLAIN.replace("One", "Sixth")), { reloads: 1, patches: 0 });
-  } finally {
-    pane.loadingThrows = false;
-  }
+  });
   await app.show();
   assert.deepEqual(await app.save(PLAIN.replace("One", "Seventh")), { reloads: 0, patches: 1 });
   assert.match(app.text(), /Seventh paragraph/);
@@ -69,12 +66,9 @@ test("an update that throws reloads the page, and later saves still show", async
 
 test("a page whose script calls throw at once reloads on a save", async () => {
   await app.show();
-  pane.throws = true;
-  try {
+  await pane.destroyedFor("executeJavaScript", async () => {
     assert.deepEqual(await app.save(PLAIN.replace("One", "Fourth")), { reloads: 1, patches: 1 });
-  } finally {
-    pane.throws = false;
-  }
+  });
   await app.show();
   assert.deepEqual(await app.save(PLAIN.replace("One", "Fifth")), { reloads: 0, patches: 1 });
 });

@@ -22,7 +22,7 @@ function diagram() {
 async function open(name, content) {
   const target = path.join(userData, name);
   fs.writeFileSync(target, content);
-  pane.navigate(urlOf(target));
+  pane.willNavigate(urlOf(target));
   await app.show(target);
   return target;
 }

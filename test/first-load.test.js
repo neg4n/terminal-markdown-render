@@ -41,7 +41,7 @@ test("a write while a reload is answered is shown once the page loads", async ()
 });
 
 test("a write to a linked document after it was read and before it loaded is shown", async () => {
-  pane.navigate(urlOf(other));
+  pane.willNavigate(urlOf(other));
   const { html } = await app.request(other);
   assert.match(html, /Other paragraph/);
   fs.writeFileSync(other, page("Linked"));

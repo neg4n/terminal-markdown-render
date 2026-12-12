@@ -19,7 +19,7 @@ async function showHeld(target) {
   const releases = holdCalls();
   const shown = app.show(target);
   await wait(60);
-  for (const listener of pane.listeners.get("input-event") ?? []) listener({}, { type: "mouseMove" });
+  pane.input("mouseMove");
   hidden.answerAfter(null);
   await answerAll(releases);
   await shown;
@@ -33,7 +33,7 @@ test("the page the app starts with waits for its colours when it cannot be patch
 });
 
 test("a page reached through a link waits for its colours when it cannot be patched", async () => {
-  pane.navigate(urlOf(other));
+  pane.willNavigate(urlOf(other));
   await showHeld(other);
   assert.equal(code(), '<span class="t-keyword">o</span>ther\n');
   await wait(100);
@@ -41,7 +41,7 @@ test("a page reached through a link waits for its colours when it cannot be patc
 });
 
 test("a save of a page that cannot be patched reloads once, to a page with its new code coloured", async () => {
-  pane.navigate(urlOf(file));
+  pane.willNavigate(urlOf(file));
   await app.show(file);
   const restoreLex = hidden.lexWith(async (text) => {
     await wait(200);

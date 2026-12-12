@@ -41,7 +41,7 @@ test("the generation a replaced page answers late is not taken for the page that
 test("a page whose generation comes after the pane went back to another file sets no stat for that file", async () => {
   await app.show();
   const release = await loadHolding((await app.request()).html);
-  pane.go(urlOf(other));
+  pane.reportUrl(urlOf(other));
   release();
   await wait(100);
   const { html } = await app.request(other);

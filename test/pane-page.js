@@ -38,7 +38,7 @@ function startApp(file, { watch = false } = {}) {
     load: async (html, target = file) => {
       app.dom = new JSDOM(html, { runScripts: "outside-only" });
       app.dom.window.scrollTo = () => {};
-      pane.load(urlOf(target));
+      pane.finishLoad(urlOf(target));
       await settle();
     },
     show: async (target = file) => app.load((await app.request(target)).html, target),
@@ -54,10 +54,10 @@ function startApp(file, { watch = false } = {}) {
       return { reloads: pane.reloads - before.reloads, patches: app.patches() - before.patches };
     },
   };
-  pane.answer = (script) => {
+  pane.answerWith((script) => {
     const custom = app.answer?.(script);
     return custom === undefined ? (app.dom?.window.eval(script) ?? null) : custom;
-  };
+  });
   return app;
 }
 

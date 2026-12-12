@@ -84,26 +84,28 @@ class BrowserWindow {
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
 const registered = { handler: null };
 
+const view = { loading: false, destroyedFor: null, answer: () => null, listeners: new Map() };
+
+const listenersOf = (event) => view.listeners.get(event) ?? [];
+
 const pane = {
   url: "",
   reloads: 0,
-  loading: false,
-  loadingThrows: false,
   scripts: [],
-  answer: () => null,
-  throws: false,
-  listeners: new Map(),
-  load(url) {
-    pane.url = url;
-    for (const listener of pane.listeners.get("did-finish-load") ?? []) listener();
-    pane.loading = false;
+  answerWith(answer) {
+    view.answer = answer;
   },
-  go(url) {
+  finishLoad(url) {
     pane.url = url;
-    pane.loading = true;
-    for (const listener of pane.listeners.get("change") ?? []) listener({ url });
+    for (const listener of listenersOf("did-finish-load")) listener();
+    view.loading = false;
   },
-  navigate(url) {
+  reportUrl(url) {
+    pane.url = url;
+    view.loading = true;
+    for (const listener of listenersOf("change")) listener({ url });
+  },
+  willNavigate(url) {
     let prevented = false;
     const event = {
       url,
@@ -111,8 +113,19 @@ const pane = {
         prevented = true;
       },
     };
-    for (const listener of pane.listeners.get("will-navigate") ?? []) listener(event);
-    if (!prevented) pane.loading = true;
+    for (const listener of listenersOf("will-navigate")) listener(event);
+    if (!prevented) view.loading = true;
+  },
+  input(type) {
+    for (const listener of listenersOf("input-event")) listener({}, { type });
+  },
+  async destroyedFor(method, run) {
+    view.destroyedFor = method;
+    try {
+      await run();
+    } finally {
+      view.destroyedFor = null;
+    }
   },
 };
 
@@ -128,29 +141,29 @@ const fakes = {
         return {
           webContents: {
             on(event, listener) {
-              pane.listeners.set(event, [...(pane.listeners.get(event) ?? []), listener]);
+              view.listeners.set(event, [...listenersOf(event), listener]);
             },
             getURL: () => pane.url,
             isLoading: () => {
-              if (pane.loadingThrows) throw new Error("object has been destroyed");
-              return pane.loading;
+              if (view.destroyedFor === "isLoading") throw new Error("object has been destroyed");
+              return view.loading;
             },
             executeJavaScript: (script) => {
               pane.scripts.push(script);
-              if (pane.throws) throw new Error("object has been destroyed");
+              if (view.destroyedFor === "executeJavaScript") throw new Error("object has been destroyed");
               try {
-                return Promise.resolve(pane.answer(script));
+                return Promise.resolve(view.answer(script));
               } catch (error) {
                 return Promise.reject(error);
               }
             },
           },
           onChange(listener) {
-            pane.listeners.set("change", [...(pane.listeners.get("change") ?? []), listener]);
+            view.listeners.set("change", [...listenersOf("change"), listener]);
           },
           reload() {
             pane.reloads += 1;
-            pane.loading = true;
+            view.loading = true;
           },
         };
       },

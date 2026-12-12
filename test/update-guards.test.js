@@ -40,9 +40,9 @@ async function quietSave(content, target = file) {
 test("a save while the page navigates to another document neither patches nor reloads", async () => {
   await app.save(PLAIN);
   await app.show();
-  pane.navigate(urlOf(other));
+  pane.willNavigate(urlOf(other));
   assert.deepEqual(await quietSave(PLAIN.replace("One", "Uno")), { reloads: 0, patches: 0 });
-  pane.navigate(urlOf(file));
+  pane.willNavigate(urlOf(file));
   await app.show();
 });
 
@@ -61,12 +61,12 @@ test("a save while a reload loads is shown by the page that loads, without anoth
 test("a save of a document the pane went to through the history reloads it once it loaded", async () => {
   await app.save(PLAIN);
   await app.show();
-  pane.go(urlOf(other));
+  pane.reportUrl(urlOf(other));
   assert.deepEqual(await quietSave(PLAIN.replace("One", "Una"), other), { reloads: 0, patches: 0 });
   const { reloads } = app.counts();
-  pane.load(urlOf(other));
+  pane.finishLoad(urlOf(other));
   assert.ok(await until(() => pane.reloads === reloads + 1), "the page that loaded is reloaded");
-  pane.navigate(urlOf(file));
+  pane.willNavigate(urlOf(file));
   await app.show();
 });
 
