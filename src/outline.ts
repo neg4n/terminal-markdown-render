@@ -1,15 +1,12 @@
 import { escapeHtml } from "./html";
 import { LIST_ICON } from "./octicons";
+import { OUTLINE_ID } from "./page-ids";
 
 export interface OutlineHeading {
   depth: number;
   id: string;
   text: string;
 }
-
-export const PAGE_ID_PREFIX = "tmr.";
-
-const OUTLINE_ID = `${PAGE_ID_PREFIX}outline`;
 
 export function outline(headings: readonly OutlineHeading[]): string {
   const entries = outlineEntries(headings);

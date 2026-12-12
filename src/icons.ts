@@ -1,5 +1,5 @@
 import { CHECK_PATHS, COPY_PATHS, LINK_PATHS } from "./octicons";
-import { PAGE_ID_PREFIX } from "./outline";
+import { pageId } from "./page-ids";
 
 export type Icon = "link" | "copy" | "check";
 
@@ -10,7 +10,7 @@ const ICON_PATHS: ReadonlyMap<Icon, string> = new Map([
 ]);
 
 function iconId(icon: Icon): string {
-  return `${PAGE_ID_PREFIX}icon-${icon}`;
+  return pageId(`icon-${icon}`);
 }
 
 export function iconUse(icon: Icon): string {

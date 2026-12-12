@@ -6,7 +6,7 @@ import {
   URL_ATTRIBUTES,
 } from "./html-allowlist";
 import { lazy } from "./lazy";
-import { PAGE_ID_PREFIX } from "./outline";
+import { isPageId } from "./page-ids";
 import type { RawElements } from "./raw-elements";
 import { inPageHref, isDroppedUrl } from "./urls";
 
@@ -173,7 +173,7 @@ function isAllowed(element: string, { name, value }: Attribute, decode: (value: 
   if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
   if (DROPPED_GLOBAL_ATTRIBUTES.get(element)?.has(name)) return false;
   if (value === undefined) return true;
-  if ((name === "id" || name === "name") && decode(value).startsWith(PAGE_ID_PREFIX)) return false;
+  if ((name === "id" || name === "name") && isPageId(decode(value))) return false;
   if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);
   if (name === "srcset") return !value.split(",").some((candidate) => isDroppedUrl(candidate.trim()));
   return true;
