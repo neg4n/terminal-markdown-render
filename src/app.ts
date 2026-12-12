@@ -3,13 +3,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
-import type { Rgba, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
+import type { Rgba, TerminalColors } from "@zenbu-labs/pixel";
 import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/electron";
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
 import { anyRequest, Coalesced, newest } from "./coalesce";
-import { copyHref, parseCopyLink } from "./copy";
+import { parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
 import {
@@ -23,7 +23,8 @@ import {
 } from "./notice";
 import type { Notice } from "./notice";
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
-import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
+import { PageCalls } from "./page-calls";
+import { generationMeta } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
 import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer } from "./render";
@@ -35,13 +36,10 @@ import { startSync } from "./sync";
 const SCHEME = "md";
 const POLL_MS = 100;
 const CLICK_MS = 1000;
-const COPIED_MS = 2000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
-const PATCH_MS = 2000;
-const CALL_MS = 500;
 const SETTLE_STEP_MS = 5;
 const EMPTY_MS = 40;
 const SETTLE_MS = 150;
@@ -117,7 +115,6 @@ let generations = 0;
 let navigations = 0;
 let reloadedAfterSave: string | null = null;
 let updateAtLoad = false;
-let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
 let shownFile: string | null = null;
@@ -167,32 +164,33 @@ protocol.handle(SCHEME, (request) => {
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
 
-page = root.loadURL(documentUrl(mainFile), {
+const view = root.loadURL(documentUrl(mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
-page.webContents.on("will-navigate", (event) => {
+const page = new PageCalls(view);
+view.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
   else {
     leaveScreen();
     navigations += 1;
   }
 });
-page.webContents.on("input-event", (_event, input) => {
+view.webContents.on("input-event", (_event, input) => {
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
   if (SCROLL_INPUTS.has(input.type)) scheduleSync();
 });
-page.webContents.on("did-finish-load", () => {
+view.webContents.on("did-finish-load", () => {
   reloadedAfterSave = null;
-  void callPage(INSTALL, CALL_MS);
-  if (page) {
-    follow(page.webContents.getURL());
-    takeServed(page.webContents.getURL());
-  }
+  // Electron runs the scripts sent to one frame in the order they were sent, so the calls after this find the page
+  // script.
+  page.install();
+  follow(view.webContents.getURL());
+  takeServed(view.webContents.getURL());
   const line = clientLine ?? restoreLine;
   restoreLine = null;
   if (line !== null) scrollPreview(line);
 });
-page.onChange((state) => follow(state.url));
+view.onChange((state) => follow(state.url));
 
 // Whether the pane may show url. A link the user just clicked goes to the browser or the file manager instead;
 // a page that navigates on its own, such as a meta refresh, opens nothing.
@@ -218,20 +216,8 @@ function clickedJustNow(): boolean {
 }
 
 async function copyBlock(block: number): Promise<void> {
-  const text = await callPage(copyScript(copyHref(block)), CALL_MS);
-  if (typeof text === "string") clipboard.writeText(text);
-}
-
-function copyScript(href: string): string {
-  return `(() => {
-  const button = document.querySelector(${JSON.stringify(`a.copy[href="${href}"]`)});
-  const pre = button?.previousElementSibling;
-  if (!pre || pre.localName !== "pre") return null;
-  button.classList.add("copied");
-  clearTimeout(button.copiedTimer);
-  button.copiedTimer = setTimeout(() => button.classList.remove("copied"), ${COPIED_MS});
-  return pre.textContent.replace(/\\n$/, "");
-})()`;
+  const text = await page.copiedText(block);
+  if (text !== null) clipboard.writeText(text);
 }
 
 // Syncs at most every SYNC_EVERY_MS while input keeps coming, and again SYNC_SETTLE_MS after it stops, until
@@ -256,7 +242,7 @@ function settleSync(): void {
 async function syncClients(): Promise<boolean> {
   const shown = shownFile;
   if (!shown || !sync.hasClients()) return false;
-  const line = await evaluate(TOP_LINE, CALL_MS);
+  const line = await page.topLine();
   if (line === null) return false;
   const target = `${line}:${shown}`;
   if (target === syncedTo) return false;
@@ -280,39 +266,12 @@ function scrollPreview(line: number): void {
 async function scrollTo(line: number): Promise<void> {
   const shown = shownFile;
   if (!shown) return;
-  const top = await evaluate(scrollToLine(line), CALL_MS);
+  const top = await page.scrollToLine(line);
   if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
 }
 
-async function evaluate(expression: string, ms: number): Promise<number | null> {
-  const value = await callPage(expression, ms);
-  return typeof value === "number" ? value : null;
-}
-
-const NO_ANSWER: unique symbol = Symbol("no answer");
-
-function loading(): boolean {
-  return page?.webContents.isLoading() ?? false;
-}
-
 function stale(shown: Shown): boolean {
-  return screen !== shown || loading();
-}
-
-function callPage(script: string, ms: number): Promise<unknown> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(NO_ANSWER), ms);
-    const answer = (value: unknown): void => {
-      clearTimeout(timer);
-      resolve(value);
-    };
-    try {
-      if (!page) answer(NO_ANSWER);
-      else page.webContents.executeJavaScript(script).then(answer, () => answer(NO_ANSWER));
-    } catch {
-      answer(NO_ANSWER);
-    }
-  });
+  return screen !== shown || page.isLoading();
 }
 
 function follow(url: string): void {
@@ -462,11 +421,8 @@ async function reload(afterSave = false): Promise<void> {
   leaveScreen();
   navigations += 1;
   reloadedAfterSave = afterSave ? watched : null;
-  if (clientLine === null) restoreLine = (await evaluate(TOP_LINE, CALL_MS)) ?? restoreLine;
-  try {
-    page?.reload();
-  } catch {
-  }
+  if (clientLine === null) restoreLine = (await page.topLine()) ?? restoreLine;
+  page.reload();
 }
 
 type Update = "save" | "follow-up";
@@ -490,12 +446,12 @@ async function runUpdate(kind: Update): Promise<void> {
 
 async function update(): Promise<void> {
   retarget();
-  if (loading()) {
+  if (page.isLoading()) {
     updateAtLoad = true;
     return;
   }
   const shown = screen;
-  if (!shown || !page || shown.file !== watched) return reload(true);
+  if (!shown || shown.file !== watched) return reload(true);
   shown.controller.abort();
   const reading = await readPage(shown.file, true);
   if (stale(shown)) {
@@ -508,7 +464,7 @@ async function update(): Promise<void> {
 
 async function followUp(): Promise<void> {
   const shown = screen;
-  if (!shown || !page) return;
+  if (!shown) return;
   const { controller } = shown;
   let rendered: RenderedParts;
   try {
@@ -530,12 +486,12 @@ async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Pr
   if (plan.kind === "reload") return reload(afterSave);
   if (changesNothing(plan.patch)) return onScreen(shown.file, shown.generation, next);
   const generation = ++generations;
-  const applied = await callPage(applyPatch(plan.patch, shown.generation, generation), PATCH_MS);
+  const applied = await page.patch(plan.patch, shown.generation, generation);
   if (stale(shown)) {
     if (afterSave) requestUpdate();
     return;
   }
-  if (applied !== true) return reload(afterSave);
+  if (!applied) return reload(afterSave);
   onScreen(shown.file, generation, next);
 }
 
@@ -564,13 +520,13 @@ function takeServed(url: string): void {
   served.clear();
   leaveScreen();
   const navigation = (navigations += 1);
-  void callPage(GENERATION, CALL_MS).then((generation) => {
+  void page.generation().then((generation) => {
     if (navigation !== navigations) return;
     const saved = updateAtLoad;
     updateAtLoad = false;
     const answer =
-      typeof generation === "number" ? (answers?.first.get(generation) ?? answers?.latest.get(generation)) : undefined;
-    if (target === null || typeof generation !== "number" || !answer) {
+      generation === null ? undefined : (answers?.first.get(generation) ?? answers?.latest.get(generation));
+    if (target === null || generation === null || !answer) {
       if (saved) requestUpdate();
       return;
     }

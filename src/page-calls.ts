@@ -1,0 +1,88 @@
+import type { WebViewHandle } from "@zenbu-labs/pixel";
+
+import { copyHref } from "./copy";
+import { applyPatch, GENERATION, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
+import type { Patch } from "./plan";
+
+const CALL_MS = 500;
+const PATCH_MS = 2000;
+const COPIED_MS = 2000;
+
+export class PageCalls {
+  readonly #view: WebViewHandle;
+
+  constructor(view: WebViewHandle) {
+    this.#view = view;
+  }
+
+  install(): void {
+    void this.#ask(INSTALL, CALL_MS, () => null, null);
+  }
+
+  generation(): Promise<number | null> {
+    return this.#ask(GENERATION, CALL_MS, numberAnswer, null);
+  }
+
+  topLine(): Promise<number | null> {
+    return this.#ask(TOP_LINE, CALL_MS, numberAnswer, null);
+  }
+
+  scrollToLine(line: number): Promise<number | null> {
+    return this.#ask(scrollToLine(line), CALL_MS, numberAnswer, null);
+  }
+
+  patch(patch: Patch, generation: number, nextGeneration: number): Promise<boolean> {
+    return this.#ask(applyPatch(patch, generation, nextGeneration), PATCH_MS, (answered) => answered === true, false);
+  }
+
+  copiedText(block: number): Promise<string | null> {
+    const text = (answered: unknown): string | null => (typeof answered === "string" ? answered : null);
+    return this.#ask(copyScript(copyHref(block)), CALL_MS, text, null);
+  }
+
+  isLoading(): boolean {
+    return this.#view.webContents.isLoading();
+  }
+
+  reload(): void {
+    unlessDestroyed(() => this.#view.reload());
+  }
+
+  #ask<Answer>(script: string, ms: number, read: (answered: unknown) => Answer, unanswered: Answer): Promise<Answer> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(unanswered), ms);
+      const answer = (value: Answer): void => {
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const sent = unlessDestroyed(() => this.#view.webContents.executeJavaScript(script));
+      if (sent === undefined) answer(unanswered);
+      else sent.then((answered: unknown) => answer(read(answered)), () => answer(unanswered));
+    });
+  }
+}
+
+function numberAnswer(answered: unknown): number | null {
+  return typeof answered === "number" ? answered : null;
+}
+
+// Electron throws when a method of a destroyed webContents is called.
+function unlessDestroyed<Result>(call: () => Result): Result | undefined {
+  try {
+    return call();
+  } catch {
+    return undefined;
+  }
+}
+
+function copyScript(href: string): string {
+  return `(() => {
+  const button = document.querySelector(${JSON.stringify(`a.copy[href="${href}"]`)});
+  const pre = button?.previousElementSibling;
+  if (!pre || pre.localName !== "pre") return null;
+  button.classList.add("copied");
+  clearTimeout(button.copiedTimer);
+  button.copiedTimer = setTimeout(() => button.classList.remove("copied"), ${COPIED_MS});
+  return pre.textContent.replace(/\\n$/, "");
+})()`;
+}
