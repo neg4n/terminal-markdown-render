@@ -11,32 +11,39 @@ withoutSyncServer();
 const file = path.join(userData, "README.md");
 process.argv[2] = file;
 
-let failNextRender = false;
-let held = null;
-const { createPageRenderer } = renderModule;
-renderModule.createPageRenderer = (options) => {
-  const render = createPageRenderer(options);
-  return async (...args) => {
-    const fail = failNextRender;
-    failNextRender = false;
-    await held;
-    const page = await render(...args);
-    if (fail) throw new Error("render crashed");
-    return page;
+function scriptedRenders(module) {
+  let failNext = false;
+  let held = null;
+  const { createPageRenderer } = module;
+  module.createPageRenderer = (options) => {
+    const render = createPageRenderer(options);
+    return async (...args) => {
+      const fail = failNext;
+      failNext = false;
+      await held;
+      const page = await render(...args);
+      if (fail) throw new Error("render crashed");
+      return page;
+    };
   };
-};
-
-function holdRenders() {
-  let release = () => {};
-  held = new Promise((resolve) => {
-    release = resolve;
-  });
-  return () => {
-    held = null;
-    release();
+  return {
+    failNext() {
+      failNext = true;
+    },
+    hold() {
+      let release = () => {};
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = null;
+        release();
+      };
+    },
   };
 }
 
+const renders = scriptedRenders(renderModule);
 fs.writeFileSync(file, "# Empty\n");
 require("../dist/app.js");
 const url = "md://local" + pathToFileURL(file).pathname;
@@ -48,7 +55,7 @@ const unstamped = (body) => body.replace(/<meta name="tmr\.generation" content="
 
 test("a navigation and an image request for the same unchanged file both get the page", async () => {
   fs.writeFileSync(file, documentWith("a"));
-  const release = holdRenders();
+  const release = renders.hold();
   const navigation = registered.handler(new Request(url)).then(answer);
   await settle();
   const image = registered.handler(new Request(url + "?1")).then(answer);
@@ -64,7 +71,7 @@ test("a navigation and an image request for the same unchanged file both get the
 
 test("a request for a changed file stops the render in flight and gets the new page", async () => {
   fs.writeFileSync(file, documentWith("b"));
-  const release = holdRenders();
+  const release = renders.hold();
   const before = registered.handler(new Request(url)).then(answer);
   await settle();
   fs.writeFileSync(file, documentWith("c"));
@@ -79,7 +86,7 @@ test("a request for a changed file stops the render in flight and gets the new p
 
 test("a render that failed is not reused by the next request", async () => {
   fs.writeFileSync(file, documentWith("d"));
-  failNextRender = true;
+  renders.failNext();
   const failed = registered.handler(new Request(url)).then(answer);
   assert.equal((await failed).status, 500);
   const next = registered.handler(new Request(url)).then(answer);
