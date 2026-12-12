@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { Marked } = require("marked");
+const { Lexer, Marked } = require("marked");
 
 const { createRenderer } = require("../dist/render.js");
 const { NestingTooDeep, nestingLimit } = require("../dist/nesting.js");
@@ -133,4 +133,24 @@ test("documents lexed at the same time keep their own depth and characters", () 
   const { outer, inner } = lexInterleaved(1_000_000, `${wideQuote(60, 10_000)}\n${deep}`, wideQuote(60, 10_000));
   assert.equal(outer.length, 3);
   assert.equal(inner.length, 1);
+});
+
+test("marked's blockquoteStart rule agrees with its blockquote tokenizer on whether a line starts a quote", () => {
+  const { tokenizer } = new Lexer({ gfm: true });
+  const { blockquoteStart } = tokenizer.rules.other;
+  const indents = ["", " ", "  ", "   ", "    ", "     ", "\t", " \t"];
+  const marks = [">", ">>", "> ", "\\>", "->", "a >", "- >", "<"];
+  const rests = ["", "a", " a", "\n", " a\nb", "\n> b"];
+  const starts = new Set();
+  for (const indent of indents) {
+    for (const mark of marks) {
+      for (const rest of rests) {
+        const line = indent + mark + rest;
+        const startsQuote = blockquoteStart.test(line);
+        assert.equal(tokenizer.blockquote(line) !== undefined, startsQuote, JSON.stringify(line));
+        starts.add(startsQuote);
+      }
+    }
+  }
+  assert.deepEqual([...starts].sort(), [false, true]);
 });

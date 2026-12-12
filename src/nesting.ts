@@ -11,10 +11,38 @@ export class NestingTooDeep extends Error {
   }
 }
 
+class DepthLimit {
+  #depth = 0;
+
+  within<T>(lex: () => T): T {
+    this.#depth += 1;
+    try {
+      if (this.#depth > MAX_NESTING) throw new NestingTooDeep();
+      return lex();
+    } finally {
+      this.#depth -= 1;
+    }
+  }
+}
+
+class SourceBudget {
+  #charged = 0;
+  readonly #max: number;
+
+  constructor(max: number) {
+    this.#max = max;
+  }
+
+  charge(length: number): void {
+    this.#charged += length;
+    if (this.#charged > this.#max) throw new NestingTooDeep();
+  }
+}
+
 interface Nesting {
-  depth: number;
-  source: number;
-  trying: string | undefined;
+  depth: DepthLimit;
+  source: SourceBudget;
+  offeredByBlockTokens: string | undefined;
 }
 
 export interface NestingLimit {
@@ -25,23 +53,16 @@ export interface NestingLimit {
 export function nestingLimit(maxSource = MAX_NESTED_SOURCE): NestingLimit {
   const counts = new WeakMap<Lexer, Nesting>();
   function nestingOf(lexer: Lexer): Nesting {
-    const nesting = counts.get(lexer) ?? { depth: 0, source: 0, trying: undefined };
+    const nesting = counts.get(lexer) ?? {
+      depth: new DepthLimit(),
+      source: new SourceBudget(maxSource),
+      offeredByBlockTokens: undefined,
+    };
     counts.set(lexer, nesting);
     return nesting;
   }
-  function charge(nesting: Nesting, length: number): void {
-    nesting.source += length;
-    if (nesting.source > maxSource) throw new NestingTooDeep();
-  }
   function level<T>(lexer: Lexer, lex: () => T): T {
-    const nesting = nestingOf(lexer);
-    nesting.depth += 1;
-    try {
-      if (nesting.depth > MAX_NESTING) throw new NestingTooDeep();
-      return lex();
-    } finally {
-      nesting.depth -= 1;
-    }
+    return nestingOf(lexer).depth.within(lex);
   }
   function nested<T extends Tokens.Blockquote | Tokens.List>(
     lexer: Lexer,
@@ -53,10 +74,10 @@ export function nestingLimit(maxSource = MAX_NESTED_SOURCE): NestingLimit {
     const nesting = nestingOf(lexer);
     // marked's blockquote tokenizer hands a lazy continuation line, with the rest of the quote, to the list or
     // blockquote tokenizer itself instead of through blockTokens: once per such line.
-    if (nesting.trying !== src) charge(nesting, src.length);
-    return level(lexer, () => {
+    if (nesting.offeredByBlockTokens !== src) nesting.source.charge(src.length);
+    return nesting.depth.within(() => {
       const token = lex();
-      if (token) charge(nesting, token.raw.length);
+      if (token) nesting.source.charge(token.raw.length);
       return token;
     });
   }
@@ -68,7 +89,7 @@ export function nestingLimit(maxSource = MAX_NESTED_SOURCE): NestingLimit {
         level: "block",
         tokenizer(src) {
           const mark = firstMark(src);
-          if (mark === QUOTE || isListMark(mark)) nestingOf(this.lexer).trying = src;
+          if (mark === QUOTE || isListMark(mark)) nestingOf(this.lexer).offeredByBlockTokens = src;
           return undefined;
         },
       },
