@@ -30,7 +30,7 @@ Builds:
 | reload | `c5f6b84` | Caches, batched highlighting and lazy loading, page still reloaded on each save |
 | in place | `80dabc2` | File events and in-place update of the page |
 
-The code after `80dabc2` shows the first page before highlighting and diagrams are ready and sends less data per update. Those changes are not timed yet. See "Not measured yet".
+The code after `80dabc2` shows the first page before highlighting and diagrams are ready and sends less data per update. It was checked in the app at `6c4bb31`, but timed with only two runs per document. See "The current code".
 
 ## Saving a file
 
@@ -99,6 +99,32 @@ Where the 1,440 ms goes:
 - The page itself parses in 12 to 37 ms.
 
 For the three diagrams, about 750 ms is the wait for the hidden window that draws them.
+
+## The current code
+
+At `6c4bb31` the first page no longer waits for highlighting or diagrams. Two runs per build, so these are indications and not medians.
+
+| Document | First page, in place | First page, current | Complete, in place | Complete, current |
+| --- | --- | --- | --- | --- |
+| commander README | 1,437 and 1,445 ms | 971 and 1,101 ms | same as first page | 1,664 and 1,725 ms |
+| three diagrams | 1,642 and 1,674 ms | 825 and 854 ms | 1,645 and 1,677 ms | 1,492 and 1,574 ms |
+| plain README | 796 and 813 ms | 768 and 779 ms | | |
+| 300 formulas | 1,079 and 1,180 ms | 1,116 and 1,120 ms | | |
+
+The page with code is there about 400 ms sooner and fully colored about 250 ms later, because the colors are added after the page's images have loaded. Issue #19 tracks that. The page with diagrams is there about 800 ms sooner and complete about 100 ms sooner.
+
+On the software WebGPU adapter the commander README shows at about 1.0 s and is colored at 10.0 s. Before, nothing showed until the colors were ready.
+
+Checked in the app at this commit:
+
+- 640 random edits on eight documents: 570 applied in place, 64 reloaded by design and 6 left the source unchanged. All 72 comparisons with a fresh load were identical.
+- Documents that wrap blocks in `<div align="center">` or `<details>` are updated in place: 25 of 25 edits inside, before and after such an element were applied in place and equal to a fresh load.
+- A code block with new text is never shown without colors after a save, in 20 of 20. An edited diagram keeps its old drawing until the new one replaces it.
+- A file that another process appends to is shown while the writing goes on: 18 updates in 3 s for a small document written every 3 ms, and 48 for a large one written every 30 ms.
+- A save in the instant a document opens is shown, in 50 of 50 trials. The build before missed it in 7 of 8.
+- Two failures: a file written in two parts 10 ms or more apart shows its first half for up to 22 ms (issue #18), and an editor line inside a closed collapsible section scrolled the section up to 55 px past the top, which is fixed after this commit.
+
+Saves were not timed at this commit.
 
 ## The renderer alone
 
@@ -236,7 +262,7 @@ What is still open is in issues #4 to #17. Issue #16 lists the findings of the s
 
 ## Tests
 
-346 tests pass on `next` at `6f5875f`. They run in Node against stand-ins for Electron and for the page, and open no browser.
+369 tests pass on `next` at `6c4bb31`. They run in Node against stand-ins for Electron and for the page, and open no browser.
 
 ## What the numbers support
 
@@ -251,13 +277,13 @@ What is still open is in issues #4 to #17. Issue #16 lists the findings of the s
 ## What the numbers do not support
 
 - "100 times faster than the fastest terminal Markdown renderer." lowdown renders the 47 KB file in 4.15 ms, process start included. This project's renderer alone takes 4.86 ms, and a save in the app takes 16.6 ms.
-- Any claim about a fast start. Opening a README with code takes 1.4 s in the last timed build, of which 0.7 s is Electron.
+- Any claim about a fast start. A README with code shows after about 1.0 s in the current code, measured twice, of which 0.7 s is Electron, and it has its colors after about 1.7 s.
 - "Instant" for every document. A document whose raw HTML is not balanced reloads on each save, which took 90 to 210 ms in the reloading build.
 - Numbers for other machines. Everything here is from one machine.
 
 ## Not measured yet
 
-- Opening a document in the current code, which shows the page first and adds colours and diagrams when they are ready.
 - A save in the current code, which sends only the changed blocks to the page and not the page script with them.
+- Opening a document in the current code with more than two runs.
 - Chromium's time to load the very large pages of issue #13.
 - macOS. All app timings are from Linux.
