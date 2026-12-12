@@ -1,25 +1,43 @@
 import type { Span } from "./code-colours";
 import { escapeHtml } from "./html";
 
+interface Stretch {
+  type: string;
+  from: number;
+  to: number;
+}
+
 export function paint(code: string, spans: readonly Span[]): string {
-  const html: string[] = [];
   const ending = code.endsWith("\n") ? "\n" : "";
   const body = code.slice(0, code.length - ending.length);
+  return wrap(body, stretchesOf(code, body.length, spans)) + ending;
+}
+
+function stretchesOf(code: string, bodyLength: number, spans: readonly Span[]): Stretch[] {
+  const stretches: Stretch[] = [];
   let cursor = 0;
   for (const { type, start, end } of spans) {
     if (!SPAN_TYPE.test(type) || !Number.isInteger(start) || !Number.isInteger(end)) continue;
     const from = Math.max(characterStart(code, start), cursor);
     const reach = characterStart(code, end);
     if (reach > code.length) continue;
-    const to = Math.min(reach, body.length);
+    const to = Math.min(reach, bodyLength);
     if (to <= from) continue;
-    if (from > cursor) html.push(escapeHtml(body.slice(cursor, from)));
-    const text = escapeHtml(body.slice(from, to));
-    if (type === "plain") html.push(text);
-    else html.push(`<span class="t-${type}">`, text, "</span>");
+    if (type !== "plain") stretches.push({ type, from, to });
     cursor = to;
   }
-  html.push(escapeHtml(body.slice(cursor)), ending);
+  return stretches;
+}
+
+function wrap(body: string, stretches: readonly Stretch[]): string {
+  const html: string[] = [];
+  let cursor = 0;
+  for (const { type, from, to } of stretches) {
+    const text = escapeHtml(body.slice(from, to));
+    html.push(escapeHtml(body.slice(cursor, from)), `<span class="t-${type}">`, text, "</span>");
+    cursor = to;
+  }
+  html.push(escapeHtml(body.slice(cursor)));
   return html.join("");
 }
 
