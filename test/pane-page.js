@@ -3,9 +3,9 @@ const { pathToFileURL } = require("node:url");
 
 const { JSDOM } = require("jsdom");
 
-const { pane, registered, settle } = require("./fake-electron");
+const { pane, registered, settle, withoutSyncServer } = require("./fake-electron");
 
-process.env.XDG_STATE_HOME ??= "/dev/null";
+if (process.env.XDG_STATE_HOME === undefined) withoutSyncServer();
 
 const urlOf = (target) => "md://local" + pathToFileURL(target).pathname;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

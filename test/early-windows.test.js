@@ -4,9 +4,9 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 
-const { hidden, registered, userData, settle } = require("./fake-electron");
+const { hidden, registered, userData, settle, withoutSyncServer } = require("./fake-electron");
 
-process.env.XDG_STATE_HOME = "/dev/null";
+withoutSyncServer();
 const file = path.join(userData, "README.md");
 fs.writeFileSync(file, "# Code\n\n```js\nconst x = 1;\n```\n\n```mermaid\ngraph TD\n  A --> B\n```\n");
 process.argv[2] = file;

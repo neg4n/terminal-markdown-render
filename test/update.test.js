@@ -6,9 +6,9 @@ const { pathToFileURL } = require("node:url");
 
 const { JSDOM } = require("jsdom");
 
-const { pane, registered, userData, settle } = require("./fake-electron");
+const { pane, registered, userData, settle, withoutSyncServer } = require("./fake-electron");
 
-process.env.XDG_STATE_HOME = "/dev/null";
+withoutSyncServer();
 
 const polls = new Map();
 fs.watchFile = (target, _options, listener) => polls.set(target, listener);

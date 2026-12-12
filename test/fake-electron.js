@@ -166,10 +166,14 @@ async function answerAll(releases) {
   }
 }
 
+function withoutSyncServer() {
+  process.env.XDG_STATE_HOME = "/dev/null";
+}
+
 function holdCalls() {
   const releases = [];
   hidden.gate = () => new Promise((release) => releases.push(release));
   return releases;
 }
 
-module.exports = { hidden, registered, pane, userData, settle, answerAll, holdCalls };
+module.exports = { hidden, registered, pane, userData, settle, answerAll, holdCalls, withoutSyncServer };

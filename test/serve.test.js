@@ -4,10 +4,10 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 
-const { registered, userData, settle } = require("./fake-electron");
+const { registered, userData, settle, withoutSyncServer } = require("./fake-electron");
 const renderModule = require("../dist/render.js");
 
-process.env.XDG_STATE_HOME = "/dev/null";
+withoutSyncServer();
 const file = path.join(userData, "README.md");
 process.argv[2] = file;
 
