@@ -49,28 +49,28 @@ export class PageParser extends Parser {
   }
 
   override parse(tokens: Token[]): string {
-    this.page.elements.enter();
+    this.page.elements.balance.enter();
     const html = super.parse(tokens);
-    this.page.elements.exit();
+    this.page.elements.balance.exit();
     return html;
   }
 
-  parseBlocks(groups: readonly Token[][]): { html: string; holds: boolean }[] {
-    const written: { html: string; holds: boolean }[] = [];
-    this.page.elements.enter();
+  parseBlocks(groups: readonly Token[][]): { html: string; leavesOpen: boolean }[] {
+    const written: { html: string; leavesOpen: boolean }[] = [];
+    this.page.elements.balance.enter();
     for (const group of groups) {
       const html = super.parse(group);
-      written.push({ html, holds: this.page.elements.holds() });
+      written.push({ html, leavesOpen: this.page.elements.balance.leavesOpen() });
     }
-    this.page.elements.exit();
+    this.page.elements.balance.exit();
     return written;
   }
 
   override parseInline(tokens: Token[], renderer?: Renderer | TextRenderer): string {
     if (renderer !== undefined && renderer !== this.renderer) return super.parseInline(tokens, renderer);
-    this.page.elements.enter();
+    this.page.elements.balance.enter();
     const html = super.parseInline(tokens);
-    this.page.elements.exit();
+    this.page.elements.balance.exit();
     return html;
   }
 }

@@ -113,17 +113,17 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     const groups = splitAtMarkers(document);
     const written = parser.parseBlocks(groups.map(({ tokens }) => tokens));
     const blocks: PageBlock[] = [];
-    let holding = false;
+    let open = false;
     groups.forEach(({ line }, index) => {
-      const { html, holds } = written[index] ?? { html: "", holds: false };
-      const holder = holding ? blocks.at(-1) : undefined;
+      const { html, leavesOpen } = written[index] ?? { html: "", leavesOpen: false };
+      const holder = open ? blocks.at(-1) : undefined;
       if (holder) holder.html += markerHtml(line) + html;
       else blocks.push({ line, html });
-      holding = holds;
+      open = leavesOpen;
     });
     const notes = section ? parser.parse([section]) : "";
     const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    return { blocks, notes, endLine, balanced: page.elements.balanced, headings: page.headings };
+    return { blocks, notes, endLine, balanced: page.elements.balance.balanced, headings: page.headings };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }

@@ -1,23 +1,41 @@
 import { NestingTooDeep } from "./nesting";
 
-export const MAX_RAW_DEPTH = 512;
+export const BLINK_MAX_TREE_DEPTH = 512;
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
-const SIBLINGS = new Set(["dd", "dt", "li", "option", "p", "rp", "rt", "tbody", "td", "tfoot", "th", "thead", "tr"]);
+const CLOSED_BY_SAME_NAME = new Set(["dd", "dt", "li", "option", "p", "rp", "rt", "tbody", "td", "tfoot", "th", "thead", "tr"]);
 
-export class RawElements {
+export class ElementDepth {
+  readonly #open = new Map<string, number>();
+  #depth = 0;
+
+  start(name: string): void {
+    const count = this.#open.get(name) ?? 0;
+    if (count > 0 && CLOSED_BY_SAME_NAME.has(name)) return;
+    this.#depth += 1;
+    if (this.#depth > BLINK_MAX_TREE_DEPTH) throw new NestingTooDeep();
+    this.#open.set(name, count + 1);
+  }
+
+  end(name: string): void {
+    const count = this.#open.get(name) ?? 0;
+    if (count === 0) return;
+    this.#open.set(name, count - 1);
+    this.#depth -= 1;
+  }
+}
+
+export class ElementBalance {
   #balanced = true;
   #entered = 0;
   #scopes: string[][] | undefined;
-  readonly #open = new Map<string, number>();
-  #depth = 0;
 
   get balanced(): boolean {
     return this.#balanced;
   }
 
-  holds(): boolean {
+  leavesOpen(): boolean {
     return (this.#scopes?.at(-1)?.length ?? 0) > 0;
   }
 
@@ -33,22 +51,10 @@ export class RawElements {
   }
 
   start(name: string): void {
-    if (VOID.has(name)) return;
-    const count = this.#open.get(name) ?? 0;
-    if (count === 0 || !SIBLINGS.has(name)) {
-      this.#depth += 1;
-      if (this.#depth > MAX_RAW_DEPTH) throw new NestingTooDeep();
-      this.#open.set(name, count + 1);
-    }
     this.#current()?.push(name);
   }
 
   end(name: string): void {
-    const count = this.#open.get(name) ?? 0;
-    if (count > 0) {
-      this.#open.set(name, count - 1);
-      this.#depth -= 1;
-    }
     const open = this.#current();
     if (open === undefined) return;
     if (open.at(-1) === name) open.pop();
@@ -59,5 +65,21 @@ export class RawElements {
     if (!this.#balanced) return undefined;
     this.#scopes ??= Array.from({ length: this.#entered }, () => []);
     return this.#scopes.at(-1);
+  }
+}
+
+export class RawElements {
+  readonly depth = new ElementDepth();
+  readonly balance = new ElementBalance();
+
+  start(name: string): void {
+    if (VOID.has(name)) return;
+    this.depth.start(name);
+    this.balance.start(name);
+  }
+
+  end(name: string): void {
+    this.depth.end(name);
+    this.balance.end(name);
   }
 }
