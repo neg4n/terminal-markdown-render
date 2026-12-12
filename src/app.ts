@@ -345,10 +345,7 @@ function follow(url: string): void {
   clientLine = null;
   restoreLine = null;
   pendingLine = null;
-  try {
-    fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
-  } catch {
-  }
+  fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
   sync.send({ file: shownFile });
 }
