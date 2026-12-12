@@ -1,5 +1,6 @@
 import type { RenderCache } from "./lru";
 import { paint } from "./paint";
+import type { Late } from "./render";
 
 export interface Span {
   type: string;
@@ -18,7 +19,7 @@ type Colouring = { kind: "painted"; html: string; cached: boolean } | { kind: "f
 
 export interface Asked {
   painted: ReadonlyMap<HighlightInput, string>;
-  done: Promise<boolean>;
+  done: Promise<Late>;
 }
 
 export class CodeColours {
@@ -44,7 +45,7 @@ export class CodeColours {
     painted: Map<HighlightInput, string>,
     codes: readonly HighlightInput[],
     { use, signal }: { use: number; signal: AbortSignal | undefined },
-  ): Promise<boolean> {
+  ): Promise<Late> {
     let cached = false;
     let wanted = codes;
     while (wanted.length > 0 && !signal?.aborted) {
@@ -77,7 +78,7 @@ export class CodeColours {
       }
       wanted = unsent;
     }
-    return cached;
+    return { cached };
   }
 
   #settle(

@@ -1,12 +1,13 @@
 import { diagramImage } from "./diagram-image";
 import type { RenderCache } from "./lru";
+import type { Late } from "./render";
 import type { ColorScheme } from "./scheme";
 
 export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | null>;
 
 export interface Drawn {
   image: string | null;
-  cached: boolean;
+  late: Late;
 }
 
 export class Drawings {
@@ -22,7 +23,7 @@ export class Drawings {
   async draw(code: string, scheme: ColorScheme, use: number): Promise<Drawn> {
     const key = `${scheme}:${code}`;
     const cached = this.#cache.get(key, use);
-    if (cached !== undefined) return { image: cached, cached: false };
+    if (cached !== undefined) return { image: cached, late: { cached: false } };
     let pending = this.#inFlight.get(key);
     if (!pending) {
       const drawn = this.#drawOnce(key, code, scheme, use);
@@ -43,9 +44,9 @@ export class Drawings {
       const svg = await this.#diagram(code, scheme);
       const image = svg === null ? null : diagramImage(svg);
       if (image !== null) this.#cache.set(key, image, use);
-      return { image, cached: image !== null };
+      return { image, late: { cached: image !== null } };
     } catch {
-      return { image: null, cached: false };
+      return { image: null, late: { cached: false } };
     }
   }
 }

@@ -40,7 +40,21 @@ export interface PageColors {
   scheme: ColorScheme;
 }
 
-export type Render = (source: string, title: string, colors: PageColors, signal?: AbortSignal) => Promise<string>;
+export interface Waits {
+  highlightMs?: number;
+  diagramMs?: number;
+}
+
+export interface RenderOptions {
+  signal?: AbortSignal;
+  waits?: Waits;
+}
+
+export interface Late {
+  cached: boolean;
+}
+
+export type Render = (source: string, title: string, colors: PageColors, options?: RenderOptions) => Promise<string>;
 
 export interface RendererOptions {
   highlight: Highlight;
@@ -60,17 +74,11 @@ export type RenderParts = (
   source: string,
   title: string,
   colors: PageColors,
-  signal?: AbortSignal,
   options?: RenderOptions,
 ) => Promise<RenderedParts>;
 
-export interface RenderOptions {
-  highlightWait?: number;
-  diagramWait?: number;
-}
-
 export type RenderedParts = PageParts & {
-  later: Promise<boolean>[];
+  later: Promise<Late>[];
 };
 
 export function createRenderer(options: RendererOptions): Render {
@@ -85,7 +93,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
   const images = createRenderCache<string, string>({ budget: budgets.images, measure: textLength, renders });
   const colours = new CodeColours(highlight, painted);
   const drawings = diagram === undefined ? undefined : new Drawings(diagram, images);
-  return async (source, title, colors, signal, options) => {
+  return async (source, title, colors, { signal, waits = {} } = {}) => {
     markdown ??= createMarkdown(budgets.formulas, renders);
     const use = renders.begin();
     let finished = false;
@@ -95,7 +103,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
         { colours, drawings, scheme: colors.scheme, use },
         source,
         signal,
-        options ?? {},
+        waits,
       );
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
       const entries = outlineEntries(headings);
@@ -122,7 +130,7 @@ async function toHtml(
   painters: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
-  { highlightWait, diagramWait }: RenderOptions,
+  { highlightMs, diagramMs }: Waits,
 ): Promise<{ content: Content; headings: Parsed["headings"]; math: boolean; later: RenderedParts["later"] }> {
   const text = source.replace(/\r\n?/g, "\n");
   await loadShortcodesFor(text);
@@ -157,13 +165,13 @@ async function toHtml(
   }
   if (math) await loadMath();
   signal?.throwIfAborted();
-  const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightWait);
+  const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightMs);
   signal?.throwIfAborted();
   const drawings = drawDiagrams(diagrams, painters, signal);
   const undrawn = new Set(drawings);
   for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
   const drawn = Promise.all(drawings);
-  await (diagramWait === undefined ? drawn : settlesWithin(drawn, diagramWait));
+  await (diagramMs === undefined ? drawn : settlesWithin(drawn, diagramMs));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
   const { blocks, notes, endLine, balanced, headings } = parse(
@@ -191,20 +199,20 @@ function drawDiagrams(
   tokens: Tokens.Code[],
   painters: BlockPainters,
   signal: AbortSignal | undefined,
-): Promise<boolean>[] {
+): Promise<Late>[] {
   let previous: Promise<unknown> = Promise.resolve();
   return tokens.map((token) => {
-    const drawing = previous.then(() => !signal?.aborted && drawDiagram(token, painters));
+    const drawing = previous.then(() => (signal?.aborted ? { cached: false } : drawDiagram(token, painters)));
     previous = drawing;
     return drawing;
   });
 }
 
-async function drawDiagram(token: Tokens.Code, { drawings, scheme, use }: BlockPainters): Promise<boolean> {
-  if (!drawings) return false;
-  const { image, cached } = await drawings.draw(token.text, scheme, use);
+async function drawDiagram(token: Tokens.Code, { drawings, scheme, use }: BlockPainters): Promise<Late> {
+  if (!drawings) return { cached: false };
+  const { image, late } = await drawings.draw(token.text, scheme, use);
   if (image !== null) DIAGRAMS.set(token, image);
-  return cached;
+  return late;
 }
 
 async function highlightBlocks(
@@ -212,7 +220,7 @@ async function highlightBlocks(
   { colours, use }: BlockPainters,
   signal: AbortSignal | undefined,
   wait: number | undefined,
-): Promise<{ highlighting: Promise<boolean> | null }> {
+): Promise<{ highlighting: Promise<Late> | null }> {
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
     const language = languageOf(token);

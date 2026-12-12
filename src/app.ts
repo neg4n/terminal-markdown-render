@@ -26,7 +26,7 @@ import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE
 import { joinParts, type PageParts } from "./page-parts";
 import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer } from "./render";
-import type { PageColors, RenderedParts } from "./render";
+import type { Late, PageColors, RenderedParts } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
@@ -47,7 +47,7 @@ const SETTLE_MS = 150;
 const READS = 3;
 const HIGHLIGHT_WAIT_MS = 30;
 const DIAGRAM_WAIT_MS = 30;
-const FIRST_PAGE_WAITS = { highlightWait: HIGHLIGHT_WAIT_MS, diagramWait: DIAGRAM_WAIT_MS };
+const FIRST_PAGE_WAITS = { highlightMs: HIGHLIGHT_WAIT_MS, diagramMs: DIAGRAM_WAIT_MS };
 
 const CSP = [
   "default-src 'none'",
@@ -80,7 +80,7 @@ async function startWindowsFor(target: string): Promise<void> {
 interface Rendered {
   parts: PageParts;
   source: string;
-  later: Promise<boolean>[];
+  later: Promise<Late>[];
   controller: AbortController;
 }
 interface Answer {
@@ -536,13 +536,10 @@ async function followUp(): Promise<void> {
   const { controller } = shown;
   let rendered: RenderedParts;
   try {
-    rendered = await render(
-      shown.source,
-      path.basename(shown.file),
-      pageColors(root.info.colors),
-      controller.signal,
-      FIRST_PAGE_WAITS,
-    );
+    rendered = await render(shown.source, path.basename(shown.file), pageColors(root.info.colors), {
+      signal: controller.signal,
+      waits: FIRST_PAGE_WAITS,
+    });
   } catch (error) {
     if (controller.signal.aborted) return;
     throw error;
@@ -572,7 +569,7 @@ function onScreen(file: string, generation: number, { parts, source, later, cont
   screen = shown;
   for (const pending of later) {
     pending.then(
-      (cached) => {
+      ({ cached }) => {
         if (cached && screen === shown) requestFollowUp();
       },
       () => {},
@@ -684,7 +681,7 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     if (current.waitsForDiagrams || !waitsForDiagrams) return current;
   } else current?.controller.abort();
   const controller = new AbortController();
-  const waits = waitsForDiagrams ? { highlightWait: HIGHLIGHT_WAIT_MS } : FIRST_PAGE_WAITS;
+  const waits = waitsForDiagrams ? { highlightMs: HIGHLIGHT_WAIT_MS } : FIRST_PAGE_WAITS;
   const job: Rendering = {
     source,
     colorsKey,
@@ -692,9 +689,9 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     controller,
     page: (async () => {
       const title = path.basename(target);
-      const first = await render(source, title, colors, controller.signal, waits);
+      const first = await render(source, title, colors, { signal: controller.signal, waits });
       const done = first.kind === "patchable" || first.later.length === 0;
-      const { later, ...parts } = done ? first : await render(source, title, colors, controller.signal);
+      const { later, ...parts } = done ? first : await render(source, title, colors, { signal: controller.signal });
       return { parts, source, later, controller };
     })(),
   };

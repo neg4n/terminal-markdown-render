@@ -34,7 +34,7 @@ test("a render aborted while the highlighter works rejects before drawing, and k
     },
   });
   const controller = new AbortController();
-  const rendering = render(source, "test", colors, controller.signal);
+  const rendering = render(source, "test", colors, { signal: controller.signal });
   await slow.started;
   controller.abort();
   slow.release();
@@ -52,12 +52,12 @@ test("a render whose signal is already aborted calls neither the highlighter nor
     highlight: async (codes) => (calls.push(...codes), codes.map(() => [])),
     diagram: async (code) => (calls.push(code), "<svg/>"),
   });
-  await assert.rejects(render(source, "test", colors, AbortSignal.abort()), { name: "AbortError" });
+  await assert.rejects(render(source, "test", colors, { signal: AbortSignal.abort() }), { name: "AbortError" });
   assert.deepEqual(calls, []);
 });
 
 test("a render whose signal is never aborted renders as without one", async () => {
   const render = createRenderer({ highlight: async (codes) => codes.map(() => []) });
   const signal = new AbortController().signal;
-  assert.equal(await render(source, "test", colors, signal), await render(source, "test", colors));
+  assert.equal(await render(source, "test", colors, { signal }), await render(source, "test", colors));
 });

@@ -20,7 +20,7 @@ test("a render that replaces an aborted one lexes no code twice and paints every
   const releases = holdCalls();
   const render = createRenderer({ highlight: createHighlighter() });
   const first = new AbortController();
-  const one = render(fiveBlocks, "test", colors, first.signal).then(
+  const one = render(fiveBlocks, "test", colors, { signal: first.signal }).then(
     () => "rendered",
     (error) => error.name,
   );
@@ -89,7 +89,7 @@ test("a render that aborts does not stop the highlighting a live render joined",
   const held = heldHighlighter();
   const render = createRenderer({ highlight: held.highlight });
   const first = new AbortController();
-  const one = render(oneBlock, "test", colors, first.signal).then(
+  const one = render(oneBlock, "test", colors, { signal: first.signal }).then(
     () => "rendered",
     (error) => error.name,
   );

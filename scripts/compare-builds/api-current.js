@@ -45,8 +45,11 @@ module.exports = function currentApi(root) {
     createPageRenderer({ highlight, diagram }) {
       const renderParts = render.createPageRenderer({ highlight, diagram });
       return async (source, title, colors, waits) => {
-        const parts = await renderParts(source, title, colors, undefined, waits);
-        return { parts, record: partsRecord(parts), page: joinParts(parts), later: parts.later };
+        const parts = await renderParts(source, title, colors, {
+          waits: waits && { highlightMs: waits.highlightWait, diagramMs: waits.diagramWait },
+        });
+        const later = parts.later.map((late) => late.then(({ cached }) => cached));
+        return { parts, record: partsRecord(parts), page: joinParts(parts), later };
       };
     },
     planUpdate(shown, next) {
