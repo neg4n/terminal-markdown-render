@@ -98,9 +98,10 @@ interface Rendered {
   // See RenderedParts.
   later: Promise<boolean>[];
 }
-// A page served, with the stat key its file had before the page read it.
-interface Answer extends Rendered {
+// A page served, with the stat key its file had before the page read it, and the page's parts, or null for a notice.
+interface Answer {
   stat: string;
+  page: Rendered | null;
 }
 interface Rendering {
   source: string;
@@ -111,10 +112,10 @@ interface Rendering {
 }
 
 // What reading and rendering a Markdown file gave: its page with the stat key the file had before it was read, a
-// notice that says why it has none, or nothing because a render of other content for the file stopped this one.
+// notice that says why it has none with the stat key the file had, or nothing because a render of other content for the file stopped this one.
 type Reading =
   | { kind: "page"; page: Rendered; stat: string }
-  | { kind: "notice"; notice: Notice }
+  | { kind: "notice"; notice: Notice; stat: string }
   | { kind: "stopped" };
 
 // A page served or patched, with the Markdown it was rendered from and the generation the app gave it.
@@ -128,10 +129,11 @@ interface Shown {
 // The render in progress for each file, so a request for the same content can share it and a request for other
 // content can stop it.
 const rendering = new Map<string, Rendering>();
-// The parts of the pages lately served for each file, by the generation stamped in each, until a page finishes
-// loading and takes the one it was built from. A document that shows itself as an image is served again for the
-// image, so the latest answer need not be the page's.
-const served = new Map<string, Map<number, Answer>>();
+// The answers lately served for each file, by the generation stamped in each, until a page finishes loading and takes
+// the one it was built from. A document that shows itself as an image is served again for each image, so the latest
+// answers need not hold the page's: the first answer after each navigation, which is the page the pane loads, is
+// kept, and the latest SERVED_PER_FILE after it.
+const served = new Map<string, { navigation: number; first: Map<number, Answer>; latest: Map<number, Answer> }>();
 const SERVED_PER_FILE = 4;
 // The page on screen, when it is a page of the watched file that a save can patch.
 let screen: Shown | null = null;
@@ -668,12 +670,13 @@ function takeServed(url: string): void {
     if (navigation !== navigations) return;
     const saved = updateAtLoad;
     updateAtLoad = false;
-    const answer = typeof generation === "number" ? answers?.get(generation) : undefined;
+    const answer =
+      typeof generation === "number" ? (answers?.first.get(generation) ?? answers?.latest.get(generation)) : undefined;
     if (target === null || typeof generation !== "number" || !answer) {
       if (saved) requestUpdate();
       return;
     }
-    onScreen(target, generation, answer);
+    if (answer.page) onScreen(target, generation, answer.page);
     // The file was watched only from the load on, so a write since the answer read it is checked for now. The stat
     // is the one from before the read, so a write during the read counts too.
     if (target !== watched) return;
@@ -682,14 +685,20 @@ function takeServed(url: string): void {
   });
 }
 
-function remember(target: string, generation: number, answer: Answer): void {
-  const answers = served.get(target) ?? new Map<number, Answer>();
-  answers.set(generation, answer);
-  for (const oldest of answers.keys()) {
-    if (answers.size <= SERVED_PER_FILE) break;
-    answers.delete(oldest);
+// Keeps the answer for target, which was asked for in `navigation`.
+function remember(target: string, generation: number, answer: Answer, navigation: number): void {
+  const answers = served.get(target);
+  if (!answers || answers.navigation !== navigation) {
+    const first = answers?.first ?? new Map<number, Answer>();
+    first.set(generation, answer);
+    served.set(target, { navigation, first, latest: answers?.latest ?? new Map<number, Answer>() });
+    return;
   }
-  served.set(target, answers);
+  answers.latest.set(generation, answer);
+  for (const oldest of answers.latest.keys()) {
+    if (answers.latest.size <= SERVED_PER_FILE) break;
+    answers.latest.delete(oldest);
+  }
 }
 
 // The page with its generation in a <meta> of its head, where nothing the document writes can go.
@@ -700,15 +709,21 @@ function stamped(html: string, generation: number): string {
 // Never rejects: a file that cannot be shown gets a page that says why.
 async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
+  const navigation = navigations;
   const reading = await readPage(target, target === reloadedAfterSave);
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
-      remember(target, generation, { ...reading.page, stat: reading.stat });
+      remember(target, generation, { page: reading.page, stat: reading.stat }, navigation);
       return htmlResponse(stamped(joinParts(reading.page.parts), generation), 200);
     }
-    case "notice":
-      return notice(target, reading.notice);
+    case "notice": {
+      // Stamped too, so that the load checks the file against the stat it had: a file created meanwhile is shown.
+      const generation = ++generations;
+      remember(target, generation, { page: null, stat: reading.stat }, navigation);
+      const { status, reason } = reading.notice;
+      return htmlResponse(stamped(noticePage(target, reason, pageColors(root.info.colors)), generation), status);
+    }
     case "stopped":
       // Only a render for other content stops this one, and the page that asked for it is already gone.
       return new Response(null, { status: 503 });
@@ -723,7 +738,7 @@ async function readPage(target: string, waitsForDiagrams: boolean): Promise<Read
     return { kind: "page", page: await job.page, stat: read.stat };
   } catch (error) {
     if (job.controller.signal.aborted) return { kind: "stopped" };
-    return { kind: "notice", notice: renderFailure(error) };
+    return { kind: "notice", notice: renderFailure(error), stat: read.stat };
   }
 }
 
@@ -731,17 +746,17 @@ async function readPage(target: string, waitsForDiagrams: boolean): Promise<Read
 // write during it, which may have left the text cut short, so the file is read again, up to READS times in all.
 async function readSource(
   target: string,
-): Promise<{ kind: "source"; source: string; stat: string } | { kind: "notice"; notice: Notice }> {
+): Promise<{ kind: "source"; source: string; stat: string } | { kind: "notice"; notice: Notice; stat: string }> {
   for (let reads = 1; ; reads += 1) {
     const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
-    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice };
+    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice, stat: (await statOf(target)).key };
+    const stat = keyOf(checked.stats);
     let source: string;
     try {
       source = decodeSource(await fs.promises.readFile(target));
     } catch (error) {
-      return { kind: "notice", notice: readFailure(error) };
+      return { kind: "notice", notice: readFailure(error), stat };
     }
-    const stat = keyOf(checked.stats);
     if (reads === READS || (await statOf(target)).key === stat) return { kind: "source", source, stat };
   }
 }
