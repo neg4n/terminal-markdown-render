@@ -5,15 +5,10 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
 import type { Diagram } from "./drawings";
-import { logLine } from "./log";
+import { hiddenWindow } from "./hidden-window";
 import { createTextSet } from "./lru";
-import { queueCalls, retryOnce, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
+import { TOO_SLOW_BUDGET } from "./queue";
 import type { ColorScheme } from "./scheme";
-
-interface Drawer {
-  window: BrowserWindow;
-  ready: Promise<Electron.WebContents>;
-}
 
 export interface Diagrams extends Diagram {
   start(): void;
@@ -24,65 +19,34 @@ interface DiagramCall {
   scheme: ColorScheme;
 }
 
-const START_UP_MS = 15_000;
+const MAX_DIAGRAM_LENGTH = 50_000;
 const DRAW_MS = 10_000;
 
-class StartUpTimedOut extends Error {
-  override name = "StartUpTimedOut";
-}
-
 export function createDiagrams(): Diagrams {
-  let drawer: Drawer | null = null;
-  let failed = false;
-  let drawn = 0;
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
-  const discard = (): void => {
-    if (drawer && !drawer.window.isDestroyed()) drawer.window.destroy();
-    drawer = null;
-  };
-  const drawOnce = async ({ code, scheme }: DiagramCall): Promise<string | null> => {
-    const { ready } = (drawer ??= openDrawer());
-    const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the diagram window").catch(
-      (error: unknown) => {
-        throw error instanceof TimedOut ? new StartUpTimedOut(error.message) : error;
-      },
-    );
-    drawn += 1;
-    const script = renderScript(code, scheme, `tmr-diagram-${drawn}`);
-    const svg: unknown = await timeLimit(() => page.executeJavaScript(script), DRAW_MS, discard, "drawing a diagram");
-    return typeof svg === "string" ? svg : null;
-  };
-  const retries = (error: unknown): boolean => !(error instanceof TimedOut || error instanceof StartUpTimedOut);
-  const draw = queueCalls<DiagramCall, string | null>({
-    run: (call) =>
-      failed || tooSlow.has(call.code) ? Promise.resolve(null) : retryOnce(() => drawOnce(call), discard, retries),
+  let drawn = 0;
+  const drawer = hiddenWindow<DiagramCall, string | null, string | null>({
+    says: { off: "Mermaid diagrams are off", timedOut: "a Mermaid diagram timed out" },
+    doing: { startingUp: "starting the diagram window", calling: "drawing a diagram" },
+    open: openDrawer,
+    load: loadDrawer,
+    callMs: DRAW_MS,
+    script: ({ code, scheme }) => {
+      drawn += 1;
+      return renderScript(code, scheme, `tmr-diagram-${drawn}`);
+    },
+    read: (svg) => (typeof svg === "string" ? svg : null),
+    retriesTimedOutCall: false,
     lengthOf: ({ code }) => code.length,
-    maxLength: 50_000,
-    fallback: null,
+    maxLength: MAX_DIAGRAM_LENGTH,
+    skips: ({ code }) => tooSlow.has(code),
+    answer: (outcome, { code }) => {
+      if (outcome.kind === "timed out") tooSlow.add(code);
+      return outcome.kind === "answered" ? outcome.output : null;
+    },
   });
-  const start = (): void => {
-    if (failed || drawer) return;
-    drawer = openDrawer();
-    drawer.ready.catch(() => {});
-  };
-  const diagram: Diagram = async (code, scheme) => {
-    try {
-      return await draw({ code, scheme });
-    } catch (error) {
-      if (error instanceof TimedOut) {
-        logLine(`a Mermaid diagram timed out: ${error.message}`);
-        tooSlow.add(code);
-        return null;
-      }
-      if (!failed) {
-        logLine(`Mermaid diagrams are off: ${error instanceof StartUpTimedOut ? error.message : String(error)}`);
-      }
-      failed = true;
-      discard();
-      return null;
-    }
-  };
-  return Object.assign(diagram, { start });
+  const diagram: Diagram = (code, scheme) => drawer.call({ code, scheme });
+  return Object.assign(diagram, { start: drawer.start });
 }
 
 // Mermaid leaves elements in the page when it fails, so the page is emptied after every call. Mermaid's SVG is HTML
@@ -103,12 +67,12 @@ function renderScript(code: string, scheme: ColorScheme, id: string): string {
 })()`;
 }
 
-function openDrawer(): Drawer {
+function openDrawer(): BrowserWindow {
   const window = new BrowserWindow({ show: false, webPreferences: { partition: "diagrams" } });
   window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !details.url.startsWith("file:") });
   });
-  return { window, ready: loadDrawer(window) };
+  return window;
 }
 
 async function loadDrawer(window: BrowserWindow): Promise<Electron.WebContents> {
