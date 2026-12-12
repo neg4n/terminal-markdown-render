@@ -9,37 +9,43 @@ export interface Drawn {
   cached: boolean;
 }
 
-export interface Drawing {
-  diagram: Diagram;
-  images: Lru<string, string>;
-  drawing: Map<string, Promise<Drawn>>;
-}
+export class Drawings {
+  readonly #diagram: Diagram;
+  readonly #cache: Lru<string, string>;
+  readonly #inFlight = new Map<string, Promise<Drawn>>();
 
-export async function drawImage(
-  code: string,
-  scheme: ColorScheme,
-  { diagram, images, drawing }: Drawing,
-  use: number,
-): Promise<Drawn> {
-  const key = `${scheme}:${code}`;
-  const cached = images.get(key, use);
-  if (cached !== undefined) return { image: cached, cached: false };
-  let pending = drawing.get(key);
-  if (!pending) {
-    const drawn = (async (): Promise<Drawn> => {
-      const svg = await diagram(code, scheme);
-      const image = svg === null ? null : diagramImage(svg);
-      if (image !== null) images.set(key, image, use);
-      return { image, cached: image !== null };
-    })();
-    const forget = (): void => {
-      if (drawing.get(key) === drawn) drawing.delete(key);
-    };
-    drawn.then(forget, forget);
-    drawing.set(key, drawn);
-    pending = drawn;
+  constructor(diagram: Diagram, cache: Lru<string, string>) {
+    this.#diagram = diagram;
+    this.#cache = cache;
   }
-  const drawn = await pending;
-  if (drawn.image !== null) images.get(key, use);
-  return drawn;
+
+  async draw(code: string, scheme: ColorScheme, use: number): Promise<Drawn> {
+    const key = `${scheme}:${code}`;
+    const cached = this.#cache.get(key, use);
+    if (cached !== undefined) return { image: cached, cached: false };
+    let pending = this.#inFlight.get(key);
+    if (!pending) {
+      const drawn = this.#drawOnce(key, code, scheme, use);
+      const forget = (): void => {
+        if (this.#inFlight.get(key) === drawn) this.#inFlight.delete(key);
+      };
+      void drawn.then(forget);
+      this.#inFlight.set(key, drawn);
+      pending = drawn;
+    }
+    const drawn = await pending;
+    if (drawn.image !== null) this.#cache.get(key, use);
+    return drawn;
+  }
+
+  async #drawOnce(key: string, code: string, scheme: ColorScheme, use: number): Promise<Drawn> {
+    try {
+      const svg = await this.#diagram(code, scheme);
+      const image = svg === null ? null : diagramImage(svg);
+      if (image !== null) this.#cache.set(key, image, use);
+      return { image, cached: image !== null };
+    } catch {
+      return { image: null, cached: false };
+    }
+  }
 }

@@ -7,59 +7,92 @@ export interface Span {
   end: number;
 }
 
-export type Highlight = (codes: readonly string[], signal?: AbortSignal) => Promise<readonly (readonly Span[])[]>;
+export type HighlightInput = string;
 
-export type Highlighting =
-  | { kind: "painted"; html: string; cached: boolean }
-  | { kind: "failed" }
-  | { kind: "unsent" };
+export type Highlight = (
+  codes: readonly HighlightInput[],
+  signal?: AbortSignal,
+) => Promise<readonly (readonly Span[])[]>;
 
-export interface CodePainters {
-  highlight: Highlight;
-  painted: Lru<string, string>;
-  inFlight: Map<string, Promise<Highlighting>>;
-  use: number;
+type Colouring = { kind: "painted"; html: string; cached: boolean } | { kind: "failed" } | { kind: "unsent" };
+
+export interface Asked {
+  painted: ReadonlyMap<HighlightInput, string>;
+  done: Promise<boolean>;
 }
 
-export async function highlightCodes(
-  codes: string[],
-  { highlight, painted, inFlight, use }: CodePainters,
-  signal: AbortSignal | undefined,
-  html: Map<string, string>,
-): Promise<boolean> {
-  let cached = false;
-  let wanted = codes;
-  while (wanted.length > 0 && !signal?.aborted) {
-    const waits = new Map<string, Promise<Highlighting>>();
-    const fresh: string[] = [];
-    for (const code of wanted) {
-      const shared = inFlight.get(code);
-      if (shared) waits.set(code, shared);
-      else fresh.push(code);
-    }
-    if (fresh.length > 0) {
-      const call = highlight(fresh, signal).catch(() => null);
-      fresh.forEach((code, index) => {
-        const result: Promise<Highlighting> = call.then((lists) => {
-          if (inFlight.get(code) === result) inFlight.delete(code);
-          return settleHighlighting(code, spansAt(lists, index), signal, painted, use);
-        });
-        inFlight.set(code, result);
-        waits.set(code, result);
-      });
-    }
-    const unsent: string[] = [];
-    for (const [code, result] of waits) {
-      const highlighting = await result;
-      if (highlighting.kind === "painted") {
-        html.set(code, highlighting.html);
-        cached ||= highlighting.cached;
-        painted.get(code, use);
-      } else if (highlighting.kind === "unsent") unsent.push(code);
-    }
-    wanted = unsent;
+export class CodeColours {
+  readonly #highlight: Highlight;
+  readonly #cache: Lru<HighlightInput, string>;
+  readonly #inFlight = new Map<HighlightInput, Promise<Colouring>>();
+
+  constructor(highlight: Highlight, cache: Lru<HighlightInput, string>) {
+    this.#highlight = highlight;
+    this.#cache = cache;
   }
-  return cached;
+
+  kept(code: HighlightInput, use: number): string | undefined {
+    return this.#cache.get(code, use);
+  }
+
+  paint(codes: readonly HighlightInput[], run: { use: number; signal: AbortSignal | undefined }): Asked {
+    const painted = new Map<HighlightInput, string>();
+    return { painted, done: this.#paintInto(painted, codes, run) };
+  }
+
+  async #paintInto(
+    painted: Map<HighlightInput, string>,
+    codes: readonly HighlightInput[],
+    { use, signal }: { use: number; signal: AbortSignal | undefined },
+  ): Promise<boolean> {
+    let cached = false;
+    let wanted = codes;
+    while (wanted.length > 0 && !signal?.aborted) {
+      const waits = new Map<HighlightInput, Promise<Colouring>>();
+      const fresh: HighlightInput[] = [];
+      for (const code of wanted) {
+        const shared = this.#inFlight.get(code);
+        if (shared) waits.set(code, shared);
+        else fresh.push(code);
+      }
+      if (fresh.length > 0) {
+        const call = this.#highlight(fresh, signal).catch(() => null);
+        fresh.forEach((code, index) => {
+          const result: Promise<Colouring> = call.then((lists) => {
+            if (this.#inFlight.get(code) === result) this.#inFlight.delete(code);
+            return this.#settle(code, spansAt(lists, index), signal, use);
+          });
+          this.#inFlight.set(code, result);
+          waits.set(code, result);
+        });
+      }
+      const unsent: HighlightInput[] = [];
+      for (const [code, result] of waits) {
+        const colouring = await result;
+        if (colouring.kind === "painted") {
+          painted.set(code, colouring.html);
+          cached ||= colouring.cached;
+          this.#cache.get(code, use);
+        } else if (colouring.kind === "unsent") unsent.push(code);
+      }
+      wanted = unsent;
+    }
+    return cached;
+  }
+
+  #settle(
+    code: HighlightInput,
+    spans: readonly Span[] | undefined,
+    signal: AbortSignal | undefined,
+    use: number,
+  ): Colouring {
+    if (spans === undefined) return { kind: "failed" };
+    if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
+    const html = paint(code, spans);
+    const cached = spans.length > 0;
+    if (cached) this.#cache.set(code, html, use);
+    return { kind: "painted", html, cached };
+  }
 }
 
 function spansAt(lists: unknown, index: number): Span[] | undefined {
@@ -81,19 +114,4 @@ function spansAt(lists: unknown, index: number): Span[] | undefined {
   } catch {
     return undefined;
   }
-}
-
-function settleHighlighting(
-  code: string,
-  spans: readonly Span[] | undefined,
-  signal: AbortSignal | undefined,
-  painted: Lru<string, string>,
-  use: number,
-): Highlighting {
-  if (spans === undefined) return { kind: "failed" };
-  if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
-  const html = paint(code, spans);
-  const cached = spans.length > 0;
-  if (cached) painted.set(code, html, use);
-  return { kind: "painted", html, cached };
 }

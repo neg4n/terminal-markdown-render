@@ -1,6 +1,6 @@
 import type { Token, Tokens } from "marked";
 
-import { highlightCodes, type Highlight, type Highlighting } from "./code-colours";
+import { CodeColours, type Highlight, type HighlightInput } from "./code-colours";
 import {
   DIFF_LANGUAGES,
   infoString,
@@ -10,11 +10,11 @@ import {
   MERMAID_LANGUAGE,
   PLAIN_LANGUAGES,
 } from "./code-fences";
-import { drawImage, type Diagram, type Drawn } from "./drawings";
+import { Drawings, type Diagram } from "./drawings";
 import { loadShortcodesFor } from "./emoji";
 import { escapeHtml } from "./html";
 import { ICON_SPRITE } from "./icons";
-import { createLru, Renders, textLength, type Lru } from "./lru";
+import { createLru, Renders, textLength } from "./lru";
 import { createMarkdown, DIAGRAMS, markLines, type Markdown, type Parsed } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
@@ -81,19 +81,18 @@ export function createRenderer(options: RendererOptions): Render {
 export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): RenderParts {
   let markdown: Markdown | undefined;
   const renders = new Renders();
-  const painted = createLru<string, string>({ budget: budgets.painted, measure: textLength, renders });
+  const painted = createLru<HighlightInput, string>({ budget: budgets.painted, measure: textLength, renders });
   const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
-  const inFlight = new Map<string, Promise<Highlighting>>();
-  const drawing = new Map<string, Promise<Drawn>>();
+  const colours = new CodeColours(highlight, painted);
+  const drawings = diagram === undefined ? undefined : new Drawings(diagram, images);
   return async (source, title, colors, signal, options) => {
     markdown ??= createMarkdown(budgets.formulas, renders);
     const use = renders.begin();
     let finished = false;
     try {
-      const draw = diagram && ((code: string) => drawImage(code, colors.scheme, { diagram, images, drawing }, use));
       const { prelude, blocks, tail, patchable, headings, math, later } = await toHtml(
         markdown,
-        { highlight, painted, inFlight, draw, use },
+        { colours, drawings, scheme: colors.scheme, use },
         source,
         signal,
         options ?? {},
@@ -123,7 +122,7 @@ interface Content {
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
 async function toHtml(
   { markdown, frontmatter, footnotes, parse }: Markdown,
-  { draw, ...painters }: BlockPainters,
+  painters: BlockPainters,
   source: string,
   signal: AbortSignal | undefined,
   { highlightWait, diagramWait }: RenderOptions,
@@ -165,7 +164,7 @@ async function toHtml(
   signal?.throwIfAborted();
   const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightWait);
   signal?.throwIfAborted();
-  const drawings = drawDiagrams(diagrams, draw, signal);
+  const drawings = drawDiagrams(diagrams, painters, signal);
   const undrawn = new Set(drawings);
   for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
   const drawn = Promise.all(drawings);
@@ -196,63 +195,56 @@ async function toHtml(
 }
 
 interface BlockPainters {
-  highlight: Highlight;
-  painted: Lru<string, string>;
-  inFlight: Map<string, Promise<Highlighting>>;
-  draw: ((code: string) => Promise<Drawn>) | undefined;
+  colours: CodeColours;
+  drawings: Drawings | undefined;
+  scheme: ColorScheme;
   use: number;
 }
 
 function drawDiagrams(
   tokens: Tokens.Code[],
-  draw: BlockPainters["draw"],
+  painters: BlockPainters,
   signal: AbortSignal | undefined,
 ): Promise<boolean>[] {
   let previous: Promise<unknown> = Promise.resolve();
   return tokens.map((token) => {
-    const drawing = previous.then(() => !signal?.aborted && drawDiagram(token, draw));
+    const drawing = previous.then(() => !signal?.aborted && drawDiagram(token, painters));
     previous = drawing;
     return drawing;
   });
 }
 
-async function drawDiagram(token: Tokens.Code, draw: BlockPainters["draw"]): Promise<boolean> {
-  if (!draw) return false;
-  try {
-    const { image, cached } = await draw(token.text);
-    if (image !== null) DIAGRAMS.set(token, image);
-    return cached;
-  } catch {
-    return false;
-  }
+async function drawDiagram(token: Tokens.Code, { drawings, scheme, use }: BlockPainters): Promise<boolean> {
+  if (!drawings) return false;
+  const { image, cached } = await drawings.draw(token.text, scheme, use);
+  if (image !== null) DIAGRAMS.set(token, image);
+  return cached;
 }
 
 async function highlightBlocks(
   tokens: Tokens.Code[],
-  painters: Omit<BlockPainters, "draw">,
+  { colours, use }: BlockPainters,
   signal: AbortSignal | undefined,
   wait: number | undefined,
 ): Promise<{ highlighting: Promise<boolean> | null }> {
-  const { painted, use } = painters;
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
     const language = languageOf(token);
     if (!language || PLAIN_LANGUAGES.has(language)) continue;
     if (DIFF_LANGUAGES.has(language)) setPainted(token, paintDiff(token.text));
     else {
-      const cached = painted.get(token.text, use);
+      const cached = colours.kept(token.text, use);
       if (cached === undefined) missed.push(token);
       else setPainted(token, cached);
     }
   }
-  const html = new Map<string, string>();
-  const highlighting = highlightCodes([...new Set(missed.map(({ text }) => text))], painters, signal, html);
-  const done = wait === undefined ? await highlighting.then(() => true) : await settlesWithin(highlighting, wait);
+  const asked = colours.paint([...new Set(missed.map(({ text }) => text))], { use, signal });
+  const done = wait === undefined ? await asked.done.then(() => true) : await settlesWithin(asked.done, wait);
   for (const token of missed) {
-    const painting = html.get(token.text);
+    const painting = asked.painted.get(token.text);
     if (painting !== undefined) setPainted(token, painting);
   }
-  return { highlighting: done ? null : highlighting };
+  return { highlighting: done ? null : asked.done };
 }
 
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
