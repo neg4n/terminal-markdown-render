@@ -29,6 +29,7 @@ import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer } from "./render";
 import type { Late, PageColors, RenderedParts } from "./render";
 import { colorScheme } from "./scheme";
+import { ServedAnswers } from "./served";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
 import { FileWatch, readSource } from "./watched-file";
@@ -103,8 +104,7 @@ interface Shown {
 }
 
 const rendering = new Map<string, Rendering>();
-const served = new Map<string, { navigation: number; first: Map<number, Answer>; latest: Map<number, Answer> }>();
-const SERVED_PER_FILE = 4;
+const served = new ServedAnswers<Answer>();
 let screen: Shown | null = null;
 let generations = 0;
 let navigations = 0;
@@ -390,16 +390,14 @@ function leaveScreen(): void {
 
 function takeServed(url: string): void {
   const target = localMarkdown(url);
-  const answers = target === null ? undefined : served.get(target);
-  served.clear();
+  const answers = served.take(target);
   leaveScreen();
   const navigation = (navigations += 1);
   void page.generation().then((generation) => {
     if (navigation !== navigations) return;
     const saved = updateAtLoad;
     updateAtLoad = false;
-    const answer =
-      generation === null ? undefined : (answers?.first.get(generation) ?? answers?.latest.get(generation));
+    const answer = generation === null ? undefined : answers.stamped(generation);
     if (target === null || generation === null || !answer) {
       if (saved) requestUpdate();
       return;
@@ -407,21 +405,6 @@ function takeServed(url: string): void {
     if (answer.page) onScreen(target, generation, answer.page);
     if (target === fileWatch.path) fileWatch.recheckSince(answer.stat);
   });
-}
-
-function remember(target: string, generation: number, answer: Answer, navigation: number): void {
-  const answers = served.get(target);
-  if (!answers || answers.navigation !== navigation) {
-    const first = answers?.first ?? new Map<number, Answer>();
-    first.set(generation, answer);
-    served.set(target, { navigation, first, latest: answers?.latest ?? new Map<number, Answer>() });
-    return;
-  }
-  answers.latest.set(generation, answer);
-  for (const oldest of answers.latest.keys()) {
-    if (answers.latest.size <= SERVED_PER_FILE) break;
-    answers.latest.delete(oldest);
-  }
 }
 
 function stamped(html: string, generation: number): string {
@@ -435,12 +418,12 @@ async function serve(target: string): Promise<Response> {
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
-      remember(target, generation, { page: reading.page, stat: reading.stat }, navigation);
+      served.remember(target, generation, { page: reading.page, stat: reading.stat }, navigation);
       return htmlResponse(stamped(joinParts(reading.page.parts), generation), 200);
     }
     case "notice": {
       const generation = ++generations;
-      remember(target, generation, { page: null, stat: reading.stat }, navigation);
+      served.remember(target, generation, { page: null, stat: reading.stat }, navigation);
       const { status, reason } = reading.notice;
       return htmlResponse(stamped(noticePage(target, reason, pageColors(root.info.colors)), generation), status);
     }
