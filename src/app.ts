@@ -8,6 +8,7 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
+import { anyRequest, Coalesced, newest } from "./coalesce";
 import { copyHref, parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
@@ -114,9 +115,6 @@ const SERVED_PER_FILE = 4;
 let screen: Shown | null = null;
 let generations = 0;
 let navigations = 0;
-let updating = false;
-let saveWaiting = false;
-let followUpWaiting = false;
 let reloadedAfterSave: string | null = null;
 let updateAtLoad = false;
 let page: WebViewHandle | null = null;
@@ -124,8 +122,6 @@ let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
 let shownFile: string | null = null;
 let lastStat = "";
-let checking = false;
-let checkAgain = false;
 const directories = new Map<string, fs.FSWatcher>();
 let lastInput = 0;
 let syncedTo = "";
@@ -133,8 +129,6 @@ let syncedTo = "";
 let clientLine: number | null = null;
 // Where the user had scrolled the preview before a reload, which would otherwise start at the top.
 let restoreLine: number | null = null;
-let pendingLine: number | null = null;
-let applying = false;
 let syncSoon: NodeJS.Timeout | undefined;
 let syncSettled: NodeJS.Timeout | undefined;
 
@@ -277,25 +271,17 @@ function followClient(line: number): void {
   scrollPreview(line);
 }
 
+const scrolls = new Coalesced<number>(scrollTo, newest);
+
 function scrollPreview(line: number): void {
-  pendingLine = line;
-  void applyPending();
+  scrolls.request(line);
 }
 
-async function applyPending(): Promise<void> {
-  if (applying) return;
-  applying = true;
-  try {
-    while (pendingLine !== null && shownFile) {
-      const shown = shownFile;
-      const line = pendingLine;
-      pendingLine = null;
-      const top = await evaluate(scrollToLine(line), CALL_MS);
-      if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
-    }
-  } finally {
-    applying = false;
-  }
+async function scrollTo(line: number): Promise<void> {
+  const shown = shownFile;
+  if (!shown) return;
+  const top = await evaluate(scrollToLine(line), CALL_MS);
+  if (top !== null && shown === shownFile) syncedTo = `${top}:${shown}`;
 }
 
 async function evaluate(expression: string, ms: number): Promise<number | null> {
@@ -345,7 +331,7 @@ function follow(url: string): void {
   syncedTo = `1:${shownFile}`;
   clientLine = null;
   restoreLine = null;
-  pendingLine = null;
+  scrolls.forget();
   fs.watchFile(shown, { interval: POLL_MS }, onFileChange);
   root.setTitle(path.basename(shown));
   sync.send({ file: shownFile });
@@ -412,26 +398,21 @@ function unwatchDirectories(): void {
 }
 process.on("exit", unwatchDirectories);
 
+const checks = new Coalesced<void>(checkOnce, anyRequest);
+
 function checkFile(): void {
-  if (checking) {
-    checkAgain = true;
-    return;
-  }
-  checking = true;
-  void (async () => {
-    do {
-      checkAgain = false;
-      const target = watched;
-      if (!target) break;
-      const stat = await statOf(target);
-      if (target !== watched || stat.key === lastStat) continue;
-      const settled = await settledStat(target, stat);
-      if (target !== watched || settled === lastStat) continue;
-      lastStat = settled;
-      requestUpdate();
-    } while (checkAgain);
-    checking = false;
-  })();
+  checks.request();
+}
+
+async function checkOnce(): Promise<void> {
+  const target = watched;
+  if (!target) return;
+  const stat = await statOf(target);
+  if (target !== watched || stat.key === lastStat) return;
+  const settled = await settledStat(target, stat);
+  if (target !== watched || settled === lastStat) return;
+  lastStat = settled;
+  requestUpdate();
 }
 
 async function settledStat(target: string, first: FileStat): Promise<string> {
@@ -488,28 +469,23 @@ async function reload(afterSave = false): Promise<void> {
   }
 }
 
+type Update = "save" | "follow-up";
+
+const updates = new Coalesced<Update>(runUpdate, (waiting, next) =>
+  waiting === "save" || next === "save" ? "save" : "follow-up",
+);
+
 function requestUpdate(): void {
-  saveWaiting = true;
-  runUpdates();
+  updates.request("save");
 }
 
 function requestFollowUp(): void {
-  followUpWaiting = true;
-  runUpdates();
+  updates.request("follow-up");
 }
 
-function runUpdates(): void {
-  if (updating) return;
-  updating = true;
-  void (async () => {
-    while (saveWaiting || followUpWaiting) {
-      const afterSave = saveWaiting;
-      saveWaiting = false;
-      followUpWaiting = false;
-      await (afterSave ? update() : followUp()).catch(() => reload(afterSave));
-    }
-    updating = false;
-  })();
+async function runUpdate(kind: Update): Promise<void> {
+  const afterSave = kind === "save";
+  await (afterSave ? update() : followUp()).catch(() => reload(afterSave));
 }
 
 async function update(): Promise<void> {
@@ -523,7 +499,7 @@ async function update(): Promise<void> {
   shown.controller.abort();
   const reading = await readPage(shown.file, true);
   if (stale(shown)) {
-    saveWaiting = true;
+    requestUpdate();
     return;
   }
   if (reading.kind !== "page") return reload(true);
@@ -544,7 +520,7 @@ async function followUp(): Promise<void> {
     if (controller.signal.aborted) return;
     throw error;
   }
-  if (stale(shown) || saveWaiting) return;
+  if (stale(shown) || updates.waiting === "save") return;
   const { later, ...parts } = rendered;
   return patchScreen(shown, { parts, source: shown.source, later, controller }, false);
 }
@@ -556,7 +532,7 @@ async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Pr
   const generation = ++generations;
   const applied = await callPage(applyPatch(plan.patch, shown.generation, generation), PATCH_MS);
   if (stale(shown)) {
-    saveWaiting ||= afterSave;
+    if (afterSave) requestUpdate();
     return;
   }
   if (applied !== true) return reload(afterSave);
