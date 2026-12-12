@@ -693,7 +693,7 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
     page: (async () => {
       const title = path.basename(target);
       const first = await render(source, title, colors, controller.signal, waits);
-      const done = first.patchable || first.later.length === 0;
+      const done = first.kind === "patchable" || first.later.length === 0;
       const { later, ...parts } = done ? first : await render(source, title, colors, controller.signal);
       return { parts, source, later, controller };
     })(),

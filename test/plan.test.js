@@ -14,7 +14,9 @@ const HTML = ["<p>a</p>\n", "<p>b</p>\n", "<h2>c</h2>\n", "<pre>d</pre>\n", ""];
 function parts(blocks, { tail = "", outline = null, shell = SHELL, patchable = true } = {}) {
   let line = 1;
   const numbered = blocks.map((html) => ({ line: (line += 1 + (html.length % 3)), html }));
-  return { shell, blocks: numbered, tail: { line: line + 1, html: tail }, outline, patchable };
+  return patchable
+    ? { kind: "patchable", shell, blocks: numbered, tail: { line: line + 1, html: tail }, outline }
+    : { kind: "whole", shell, html: blocksHtml(numbered) + tail, endLine: line + 1, outline };
 }
 
 const shownAs = ({ blocks, tail, outline }) => ({
@@ -86,11 +88,13 @@ test("a page with another shell, an outline that comes or goes, or blocks that d
   const shown = parts(["a"], { outline: "<li>a</li>" });
   assert.deepEqual(planUpdate(shown, parts(["b"], { outline: "<li>a</li>", shell: `${SHELL}<svg></svg>` })), {
     kind: "reload",
+    because: "the page shell differs",
   });
-  assert.deepEqual(planUpdate(shown, parts(["a"], { outline: null })), { kind: "reload" });
-  assert.deepEqual(planUpdate(parts(["a"]), parts(["a"], { outline: "<li>a</li>" })), { kind: "reload" });
-  assert.deepEqual(planUpdate(shown, parts(["b"], { outline: "<li>a</li>", patchable: false })), { kind: "reload" });
-  assert.deepEqual(planUpdate({ ...shown, patchable: false }, parts(["b"], { outline: "<li>a</li>" })), {
-    kind: "reload",
-  });
+  const outlineCameOrWent = { kind: "reload", because: "the outline came or went" };
+  assert.deepEqual(planUpdate(shown, parts(["a"], { outline: null })), outlineCameOrWent);
+  assert.deepEqual(planUpdate(parts(["a"]), parts(["a"], { outline: "<li>a</li>" })), outlineCameOrWent);
+  const whole = { kind: "reload", because: "a page is one whole document" };
+  assert.deepEqual(planUpdate(shown, parts(["b"], { outline: "<li>a</li>", patchable: false })), whole);
+  const shownWhole = parts(["a"], { outline: "<li>a</li>", patchable: false });
+  assert.deepEqual(planUpdate(shownWhole, parts(["b"], { outline: "<li>a</li>" })), whole);
 });

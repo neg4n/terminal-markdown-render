@@ -54,7 +54,7 @@ const rawTags = (chunk) => chunk.startsWith("<");
 
 async function patchesTurnPagesIntoFreshPages(source, render, seed, fixed) {
   let parts = await render(source, "doc.md", colors);
-  assert.equal(parts.patchable, true);
+  assert.equal(parts.kind, "patchable");
   let dom = pageOf(joinParts(parts));
   let generation = 1;
   dom.window.eval(setGeneration(generation));

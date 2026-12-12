@@ -32,7 +32,6 @@ export interface Markdown {
 }
 
 export interface Parsed {
-  prelude: string;
   blocks: PageBlock[];
   notes: string;
   endLine: number;
@@ -141,8 +140,8 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));
-    const { prelude, groups } = splitAtMarkers(document);
-    const [first, ...written] = parser.parseBlocks([prelude, ...groups.map(({ tokens }) => tokens)]);
+    const groups = splitAtMarkers(document);
+    const written = parser.parseBlocks(groups.map(({ tokens }) => tokens));
     const blocks: PageBlock[] = [];
     let holding = false;
     groups.forEach(({ line }, index) => {
@@ -154,7 +153,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     });
     const notes = section ? parser.parse([section]) : "";
     const endLine = end.map(markerLine).find((line) => line !== undefined) ?? 1;
-    return { prelude: first?.html ?? "", blocks, notes, endLine, balanced: elements.balanced, headings };
+    return { blocks, notes, endLine, balanced: elements.balanced, headings };
   }
   return { markdown, frontmatter: front, footnotes: notes, parse };
 }
@@ -248,15 +247,16 @@ function markerLine(token: Token): number | undefined {
   return typeof line === "number" ? line : undefined;
 }
 
-function splitAtMarkers(tokens: Token[]): { prelude: Token[]; groups: { line: number; tokens: Token[] }[] } {
-  const prelude: Token[] = [];
+// marked writes a space token as "", and markLines marks every other token, so the tokens before the first marker
+// write nothing.
+function splitAtMarkers(tokens: Token[]): { line: number; tokens: Token[] }[] {
   const groups: { line: number; tokens: Token[] }[] = [];
   for (const token of tokens) {
     const line = markerLine(token);
     if (line !== undefined) groups.push({ line, tokens: [] });
-    else (groups.at(-1)?.tokens ?? prelude).push(token);
+    else groups.at(-1)?.tokens.push(token);
   }
-  return { prelude, groups };
+  return groups;
 }
 
 const DISALLOWED_TAG =

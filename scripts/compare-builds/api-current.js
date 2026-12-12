@@ -10,10 +10,20 @@ module.exports = function currentApi(root) {
   const script = dist("page-script.js");
   const page = script.TOP_LINE.slice(0, -".topLine()".length);
 
-  const partsRecord = ({ shell, blocks, tail, outline, patchable, later }) =>
-    patchable
-      ? { patchable, shell, blocks, notes: tail.html, endLine: tail.line, outline, later: later.length }
-      : { patchable, shell, whole: tail.html, endLine: tail.line, outline, later: later.length };
+  const partsRecord = (parts) => {
+    const { shell, outline, later } = parts;
+    return parts.kind === "patchable"
+      ? {
+          patchable: true,
+          shell,
+          blocks: parts.blocks,
+          notes: parts.tail.html,
+          endLine: parts.tail.line,
+          outline,
+          later: later.length,
+        }
+      : { patchable: false, shell, whole: parts.html, endLine: parts.endLine, outline, later: later.length };
+  };
 
   const canonicalScript = (text) => {
     if (text === script.INSTALL) return { call: "install" };
@@ -41,7 +51,7 @@ module.exports = function currentApi(root) {
     },
     planUpdate(shown, next) {
       const plan = planUpdate(shown.parts, next.parts);
-      return { plan, record: plan };
+      return { plan, record: plan.kind === "reload" ? { kind: "reload" } : plan };
     },
     page: {
       stamped: (html, generation) => html.replace("<head>", () => `<head>${script.generationMeta(generation)}`),

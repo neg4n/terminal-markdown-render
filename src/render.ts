@@ -69,9 +69,9 @@ export interface RenderOptions {
   diagramWait?: number;
 }
 
-export interface RenderedParts extends PageParts {
+export type RenderedParts = PageParts & {
   later: Promise<boolean>[];
-}
+};
 
 export function createRenderer(options: RendererOptions): Render {
   const render = createPageRenderer(options);
@@ -90,7 +90,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
     const use = renders.begin();
     let finished = false;
     try {
-      const { prelude, blocks, tail, patchable, headings, math, later } = await toHtml(
+      const { content, headings, math, later } = await toHtml(
         markdown,
         { colours, drawings, scheme: colors.scheme, use },
         source,
@@ -102,21 +102,18 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
       const shell = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body>${ICON_SPRITE}<main>${prelude}${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
+<body>${ICON_SPRITE}<main>${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
       finished = true;
-      return { shell, blocks, tail, outline: entries, patchable, later };
+      return { ...content, shell, outline: entries, later };
     } finally {
       renders.end(use, finished);
     }
   };
 }
 
-interface Content {
-  prelude: string;
-  blocks: PageBlock[];
-  tail: PageBlock;
-  patchable: boolean;
-}
+type Content =
+  | { kind: "patchable"; blocks: PageBlock[]; tail: PageBlock }
+  | { kind: "whole"; html: string; endLine: number };
 
 // Runs marked's steps one by one instead of its async `parse`, which passes one entry per token to a single
 // Promise.all. V8's Promise.all never settles once that list reaches 2^21 - 1 entries, about 350,000 links.
@@ -126,9 +123,7 @@ async function toHtml(
   source: string,
   signal: AbortSignal | undefined,
   { highlightWait, diagramWait }: RenderOptions,
-): Promise<
-  Pick<Parsed, "headings"> & Content & Pick<RenderedParts, "later"> & { math: boolean }
-> {
+): Promise<{ content: Content; headings: Parsed["headings"]; math: boolean; later: RenderedParts["later"] }> {
   const text = source.replace(/\r\n?/g, "\n");
   await loadShortcodesFor(text);
   const { token: front, body } = await frontmatter.split(text);
@@ -171,7 +166,7 @@ async function toHtml(
   await (diagramWait === undefined ? drawn : settlesWithin(drawn, diagramWait));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
-  const { prelude, blocks, notes, endLine, balanced, ...parsed } = parse(
+  const { blocks, notes, endLine, balanced, headings } = parse(
     tokens,
     section,
     end,
@@ -179,19 +174,10 @@ async function toHtml(
     painters.use,
   );
   if (balanced) {
-    const patchable = prelude === "";
-    return { ...parsed, prelude, blocks, tail: { line: endLine, html: notes }, patchable, math, later };
+    return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };
   }
-  const settled = (await settle(prelude + blocksHtml(blocks))) + (await settle(notes));
-  return {
-    ...parsed,
-    prelude: "",
-    blocks: [],
-    tail: { line: endLine, html: settled },
-    patchable: false,
-    math,
-    later,
-  };
+  const settled = (await settle(blocksHtml(blocks))) + (await settle(notes));
+  return { content: { kind: "whole", html: settled, endLine }, headings, math, later };
 }
 
 interface BlockPainters {

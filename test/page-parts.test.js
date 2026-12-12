@@ -20,14 +20,14 @@ const partsOf = (source) => createPageRenderer({ highlight: fakeHighlighter().hi
 test("the parts of the mixed document join to the page captured before", async () => {
   const parts = await createPageRenderer({ highlight, diagram })(SOURCE, "mixed.md", colors);
   assert.equal(comparable(joinParts(parts)), EXPECTED);
-  assert.equal(parts.patchable, true);
+  assert.equal(parts.kind, "patchable");
 });
 
 test("the parts of the README join to the page the renderer gives", async () => {
   const { highlight } = fakeHighlighter();
   const parts = await createPageRenderer({ highlight })(README, "README.md", colors);
   assert.equal(joinParts(parts), await createRenderer({ highlight })(README, "README.md", colors));
-  assert.equal(parts.patchable, true);
+  assert.equal(parts.kind, "patchable");
   assert.ok(parts.blocks.length > 20);
   for (const { html } of parts.blocks) assert.doesNotMatch(html, /<!--line:/);
 });
@@ -47,12 +47,12 @@ test("each block holds what follows its marker, with the footnotes and the end m
 });
 
 test("a page whose raw HTML stays within its blocks is patchable", async () => {
-  assert.equal((await partsOf("Text\n\n<details><summary>S</summary>Body</details>\n\nMore\n")).patchable, true);
+  assert.equal((await partsOf("Text\n\n<details><summary>S</summary>Body</details>\n\nMore\n")).kind, "patchable");
 });
 
 test("the blocks a raw element spans are one block, from the one that opens it to the one that closes it", async () => {
   const parts = await partsOf("Before\n\n<details>\n\nInside\n\n</details>\n\nAfter\n");
-  assert.equal(parts.patchable, true);
+  assert.equal(parts.kind, "patchable");
   assert.deepEqual(
     parts.blocks.map(({ line }) => line),
     [1, 3, 9],
@@ -68,7 +68,7 @@ test("each block of a document with spanning raw elements reads on its own as it
   for (let round = 0; round < 60; round++) {
     const source = spanningDocument(next);
     const parts = await partsOf(source);
-    assert.equal(parts.patchable, true, source);
+    assert.equal(parts.kind, "patchable", source);
     const entries = [...parts.blocks.map((block) => blocksHtml([block])), parts.tail.html + markerHtml(parts.tail.line)];
     assert.equal(entries.map(inMain).join(""), inMain(entries.join("")), source);
   }
@@ -78,6 +78,6 @@ test("raw HTML that is not simply balanced makes the page not patchable, and its
   const source = pageThatCannotBePatched("Text\n");
   const { highlight } = fakeHighlighter();
   const parts = await createPageRenderer({ highlight })(source, "test", colors);
-  assert.equal(parts.patchable, false);
+  assert.equal(parts.kind, "whole");
   assert.equal(joinParts(parts), await createRenderer({ highlight })(source, "test", colors));
 });
