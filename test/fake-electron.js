@@ -75,11 +75,13 @@ const registered = { handler: null };
 // what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it; `go` for a
 // navigation to url that Electron reports only as a change of URL, such as going back in the history; `navigate`
 // for one the page starts, which Electron reports to will-navigate first. `loading` is what webContents.isLoading
-// gives: true from a reload, a navigation the app lets go on or a change of URL until the load finished.
+// gives: true from a reload, a navigation the app lets go on or a change of URL until the load finished. While
+// `loadingThrows` is set, asking whether the pane is loading throws, as any call to a page Electron destroyed does.
 const pane = {
   url: "",
   reloads: 0,
   loading: false,
+  loadingThrows: false,
   scripts: [],
   answer: () => null,
   throws: false,
@@ -122,7 +124,10 @@ const fakes = {
               pane.listeners.set(event, [...(pane.listeners.get(event) ?? []), listener]);
             },
             getURL: () => pane.url,
-            isLoading: () => pane.loading,
+            isLoading: () => {
+              if (pane.loadingThrows) throw new Error("object has been destroyed");
+              return pane.loading;
+            },
             // Throws at once, as Electron does for a destroyed page, while `pane.throws` is set.
             executeJavaScript: (script) => {
               pane.scripts.push(script);

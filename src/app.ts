@@ -472,7 +472,7 @@ process.on("exit", unwatchDirectories);
 
 // Updates the page when the stat of the watched file differs from the one last seen, once the file has settled.
 // One check at a time, so the events of one save and the poll that sees it too compare in order, and the save
-// updates the page once.
+// updates the page once. Nothing in a check rejects: a file that cannot be stat'ed has a stat key of its own.
 function checkFile(): void {
   if (checking) {
     checkAgain = true;
@@ -480,21 +480,18 @@ function checkFile(): void {
   }
   checking = true;
   void (async () => {
-    try {
-      do {
-        checkAgain = false;
-        const target = watched;
-        if (!target) break;
-        const stat = await statOf(target);
-        if (target !== watched || stat.key === lastStat) continue;
-        const settled = await settledStat(target, stat);
-        if (target !== watched || settled === lastStat) continue;
-        lastStat = settled;
-        requestUpdate();
-      } while (checkAgain);
-    } finally {
-      checking = false;
-    }
+    do {
+      checkAgain = false;
+      const target = watched;
+      if (!target) break;
+      const stat = await statOf(target);
+      if (target !== watched || stat.key === lastStat) continue;
+      const settled = await settledStat(target, stat);
+      if (target !== watched || settled === lastStat) continue;
+      lastStat = settled;
+      requestUpdate();
+    } while (checkAgain);
+    checking = false;
   })();
 }
 
@@ -570,21 +567,18 @@ function requestFollowUp(): void {
 
 // One update at a time. Saves that arrive meanwhile collapse into one more update, and so do follow-ups; an update
 // after a save takes the place of a follow-up waiting with it, as its render finds what the follow-up would add in
-// the caches. An update that throws reloads.
+// the caches. An update that throws reloads, and a reload never rejects.
 function runUpdates(): void {
   if (updating) return;
   updating = true;
   void (async () => {
-    try {
-      while (saveWaiting || followUpWaiting) {
-        const afterSave = saveWaiting;
-        saveWaiting = false;
-        followUpWaiting = false;
-        await (afterSave ? update() : followUp()).catch(() => reload(afterSave));
-      }
-    } finally {
-      updating = false;
+    while (saveWaiting || followUpWaiting) {
+      const afterSave = saveWaiting;
+      saveWaiting = false;
+      followUpWaiting = false;
+      await (afterSave ? update() : followUp()).catch(() => reload(afterSave));
     }
+    updating = false;
   })();
 }
 

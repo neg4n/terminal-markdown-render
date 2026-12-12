@@ -86,3 +86,29 @@ test("a symlink pointed at a file with the same shell is patched and followed as
     client.destroy();
   }
 });
+
+test("a symlink pointed elsewhere reloads at the reader's line, not at the line the editor gave the old target", async () => {
+  const third = path.join(folder("third"), "c.md");
+  // A formula changes the page's shell, so the retarget reloads.
+  fs.writeFileSync(third, "# Doc\n\nThis is C, with $x^2$.\n");
+  await app.show(link);
+  const { client } = await connect();
+  try {
+    const target = fs.realpathSync(link);
+    client.write(`${JSON.stringify({ file: target, line: 3 })}\n`);
+    assert.ok(await until(() => pane.scripts.some((script) => script.endsWith(".scrollToLine(3)"))));
+    app.answer = (script) => (script.endsWith(".topLine()") ? 7 : undefined);
+    const before = pane.reloads;
+    fs.unlinkSync(link);
+    fs.symlinkSync(third, link);
+    app.poll(link);
+    assert.ok(await until(() => pane.reloads === before + 1), "the retarget reloads");
+    app.answer = null;
+    const scrolled = pane.scripts.length;
+    await app.show(link);
+    const lines = pane.scripts.slice(scrolled).flatMap((script) => /\.scrollToLine\((\d+)\)$/.exec(script)?.[1] ?? []);
+    assert.deepEqual(lines, ["7"]);
+  } finally {
+    client.destroy();
+  }
+});

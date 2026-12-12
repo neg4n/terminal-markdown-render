@@ -35,7 +35,7 @@ export const INSTALL = `void (${PAGE} ??= (() => {
 
   // The generation the app stamped in the head, or 0 for a page it did not stamp.
   function stamp() {
-    const meta = document.head?.querySelector(':scope > meta[name="tmr.generation"]');
+    const meta = document.head?.querySelector('meta[name="tmr.generation"]');
     return meta ? Number(meta.content) : 0;
   }
 

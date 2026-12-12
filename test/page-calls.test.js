@@ -57,6 +57,19 @@ test("a top line read the page never answers still reloads, and later saves stil
   fs.writeFileSync(file, PLAIN);
 });
 
+test("an update that throws reloads the page, and later saves still show", async () => {
+  await app.show();
+  pane.loadingThrows = true;
+  try {
+    assert.deepEqual(await app.save(PLAIN.replace("One", "Sixth")), { reloads: 1, patches: 0 });
+  } finally {
+    pane.loadingThrows = false;
+  }
+  await app.show();
+  assert.deepEqual(await app.save(PLAIN.replace("One", "Seventh")), { reloads: 0, patches: 1 });
+  assert.match(app.text(), /Seventh paragraph/);
+});
+
 test("a page whose script calls throw at once reloads on a save", async () => {
   await app.show();
   pane.throws = true;

@@ -13,12 +13,15 @@ const text = (save) =>
   `# Title\n\nSave ${save}.\n\n` + Array.from({ length: PARAGRAPHS }, (_, k) => `Line ${k} of the text.\n\n`).join("");
 fs.writeFileSync(file, text(0));
 
-// The stats the app makes of the file.
+// The stats the app makes of the file, and what runs once the next of them has been taken.
 let stats = 0;
+let afterStat = null;
 const stat = fs.promises.stat;
-fs.promises.stat = (target, ...rest) => {
+fs.promises.stat = async (target, ...rest) => {
   if (target === file) stats += 1;
-  return stat(target, ...rest);
+  const result = await stat(target, ...rest);
+  if (target === file) afterStat?.();
+  return result;
 };
 
 // Each write is followed by a poll, as a watcher's event follows it.
@@ -66,6 +69,27 @@ test("an ordinary save waits for one more stat that agrees", async () => {
   // sees nothing changed while the file was read.
   assert.equal(stats, 4);
   assert.match(app.text(), /Save ordinary\./);
+});
+
+test("a file emptied after the stat that saw its save is not shown empty while it is written again", async () => {
+  await app.show();
+  const reloads = pane.reloads;
+  const seen = new Set();
+  const sample = setInterval(() => seen.add(paragraphs()), 1);
+  try {
+    afterStat = () => {
+      afterStat = null;
+      fs.writeFileSync(file, "");
+      setTimeout(() => fs.writeFileSync(file, text("refilled")), 25);
+    };
+    fs.writeFileSync(file, text("before emptied"));
+    app.poll();
+    assert.ok(await until(() => app.text().includes("Save refilled.")), "the refilled file is shown");
+  } finally {
+    clearInterval(sample);
+  }
+  assert.equal(pane.reloads, reloads);
+  assert.deepEqual([...seen], [PARAGRAPHS + 1]);
 });
 
 test("a file that is emptied is shown empty", async () => {

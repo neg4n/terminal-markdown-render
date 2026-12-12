@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const { userData } = require("./fake-electron");
-const { startApp } = require("./pane-page");
+const { startApp, until } = require("./pane-page");
 
 const file = path.join(userData, "README.md");
 // A document that shows itself as an image, so loading its page asks for the file a second time.
@@ -24,9 +24,11 @@ test("a page patched after its image request read a later save ends equal to a f
   // The save lands between the page's request and its image's request.
   fs.writeFileSync(file, v2);
   await app.request();
+  const before = app.counts();
   await app.load(page.html);
-  assert.match(app.text(), /One paragraph/);
-  assert.deepEqual(await app.save(v2), { reloads: 0, patches: 1 });
+  // The load checks the file against the stat the page's answer read, and patches in the save.
+  assert.ok(await until(() => /Uno paragraph/.test(app.text())), "the load shows the save");
+  assert.deepEqual(app.counts(), { reloads: before.reloads, patches: before.patches + 1 });
   assert.equal(shownMain(), mainOf((await app.request()).html));
   const v3 = v2.replace("Last", "Final");
   assert.deepEqual(await app.save(v3), { reloads: 0, patches: 1 });

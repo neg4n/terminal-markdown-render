@@ -91,6 +91,27 @@ test("a save that edits a diagram while the page waits for its colours never sho
   assert.equal(pane.reloads, 0);
 });
 
+test("a save's update does not take the render of an image request, which stops waiting for the diagram", async () => {
+  const doc = (version) =>
+    `# Self\n\n![me](self.md)\n\n\`\`\`js\ncode ${version}\n\`\`\`\n\n\`\`\`mermaid\ngraph ${version}\n\`\`\`\n`;
+  const target = await open("self.md", doc("H"));
+  assert.equal(diagram(), "<svg>graph H</svg>");
+  const held = [];
+  const seen = await seenDuring(diagram, async () => {
+    hidden.gate = () => new Promise((release) => held.push(release));
+    fs.writeFileSync(target, doc("I"));
+    app.poll(target);
+    // The page's image asks for the document while the save is being settled.
+    void app.request(target);
+    await wait(300);
+    hidden.gate = null;
+    for (const release of held) release();
+    assert.ok(await until(() => diagram() === "<svg>graph I</svg>"));
+  });
+  assert.deepEqual(seen, ["<svg>graph H</svg>", "<svg>graph I</svg>"]);
+  assert.equal(pane.reloads, 0);
+});
+
 test("a save written in two parts while the page waits for its colours never shows the first part alone", async () => {
   const PARAGRAPHS = 200;
   const text = (save, code) =>

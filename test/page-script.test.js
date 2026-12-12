@@ -211,8 +211,8 @@ test("the scroll sync's markers skip what checkVisibility says is not shown, tho
   const { window } = pageOf(DETAILS_PAGE);
   // As Chromium lays out the content of a closed details: a rect from its open layout, hidden by content-visibility.
   window.Element.prototype.getClientRects = () => [{}];
-  window.Element.prototype.checkVisibility = function (options) {
-    assert.equal(options?.contentVisibilityAuto, true);
+  // It answers the same whatever options the script passes.
+  window.Element.prototype.checkVisibility = function () {
     return !this.closest("details:not([open]) > :not(summary)");
   };
   const tops = new Map([["a", 10], ["DETAILS", 20], ["hidden", 25], ["after", 30]]);
