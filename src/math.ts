@@ -91,11 +91,11 @@ interface InlineForm {
   display: boolean;
 }
 
-const INLINE_FORMS: readonly InlineForm[] = [
-  { open: /^\$`/, length: 2, close: /`\$/g, display: false },
-  { open: /^\$\$(?!\$)/, length: 2, close: /\$\$/g, display: true },
-  { open: /^\$(?![\s$])/, length: 1, close: /(?<![\s\\])\$(?!\d)/g, display: false },
-];
+const CODE_MATH: InlineForm = { open: /^\$`/, length: 2, close: /`\$/g, display: false };
+const DISPLAY_MATH: InlineForm = { open: /^\$\$(?!\$)/, length: 2, close: /\$\$/g, display: true };
+const DOLLAR_MATH: InlineForm = { open: /^\$(?![\s$])/, length: 1, close: /(?<![\s\\])\$(?!\d)/g, display: false };
+
+const INLINE_FORMS: readonly InlineForm[] = [CODE_MATH, DISPLAY_MATH, DOLLAR_MATH];
 
 interface Found {
   index: number;
@@ -104,26 +104,34 @@ interface Found {
 
 type Search = (src: string, from: number, tokens: Token[], pattern: RegExp) => Found | undefined;
 
+// marked offers a tokenizer the suffixes of one text with one tokens array, so a distance from the end of `src`
+// names the same place in every call for that array.
+type FromEnd = number;
+
 interface Searched {
-  from: number;
-  found: Found | null;
+  searchedFrom: FromEnd;
+  found: { index: FromEnd; end: FromEnd } | null;
 }
 
 function searcher(): Search {
   const memo = new WeakMap<Token[], Map<RegExp, Searched>>();
   return (src, from, tokens, pattern) => {
+    const fromEnd = (offset: number): FromEnd => src.length - offset;
+    const offsetOf = (distance: FromEnd): number => src.length - distance;
     const byPattern = memo.get(tokens) ?? new Map<RegExp, Searched>();
     memo.set(tokens, byPattern);
-    const start = src.length - from;
+    const start = fromEnd(from);
     const known = byPattern.get(pattern);
-    if (known && known.from >= start && (known.found === null || known.found.index <= start)) {
-      return known.found ? { index: src.length - known.found.index, end: src.length - known.found.end } : undefined;
+    if (known && known.searchedFrom >= start && (known.found === null || known.found.index <= start)) {
+      return known.found ? { index: offsetOf(known.found.index), end: offsetOf(known.found.end) } : undefined;
     }
     pattern.lastIndex = from;
     const match = pattern.exec(src);
     const found = match ? { index: match.index, end: match.index + match[0].length } : undefined;
-    const fromEnd = found ? { index: src.length - found.index, end: src.length - found.end } : null;
-    byPattern.set(pattern, { from: start, found: fromEnd });
+    byPattern.set(pattern, {
+      searchedFrom: start,
+      found: found ? { index: fromEnd(found.index), end: fromEnd(found.end) } : null,
+    });
     return found;
   };
 }
