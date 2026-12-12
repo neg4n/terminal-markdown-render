@@ -1,10 +1,21 @@
 export type ColorScheme = "dark" | "light";
 
-export function colorScheme([r, g, b]: readonly [number, number, number, ...number[]]): ColorScheme {
-  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  const onWhite = 1.05 / (luminance + 0.05);
-  const onBlack = (luminance + 0.05) / 0.05;
-  return onWhite > onBlack ? "dark" : "light";
+type Rgb = readonly [number, number, number, ...number[]];
+
+const WHITE = 1;
+const BLACK = 0;
+
+export function colorScheme(background: Rgb): ColorScheme {
+  const luminance = relativeLuminance(background);
+  return contrast(WHITE, luminance) > contrast(luminance, BLACK) ? "dark" : "light";
+}
+
+function relativeLuminance([r, g, b]: Rgb): number {
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrast(lighter: number, darker: number): number {
+  return (lighter + 0.05) / (darker + 0.05);
 }
 
 function linear(channel: number): number {
