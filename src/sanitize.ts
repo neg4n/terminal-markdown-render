@@ -52,7 +52,7 @@ function loadedHtml(): Html {
 
 const html = lazy<Html>(async () => {
   const { Tokenizer, QuoteType } = await import("htmlparser2");
-  const decodeAttribute = (value: string): string => {
+  const decodedAsAttributeValue = (value: string): string => {
     const source = `<a x="${value.replace(/"/g, "&quot;")}">`;
     let decoded = "";
     const ignore = (): void => {};
@@ -94,7 +94,7 @@ const html = lazy<Html>(async () => {
     const openTagEnd = (end: number): void => {
       if (tag && ALLOWED_ELEMENTS.has(tag.name)) {
         elements.start(tag.name);
-        out += openTagHtml(tag, decodeAttribute);
+        out += openTagHtml(tag, decodedAsAttributeValue);
       }
       tag = undefined;
       consumed = end + 1;
@@ -155,7 +155,7 @@ const html = lazy<Html>(async () => {
     tokenizer.end();
     return out + escapeOpeningBrackets(html.slice(consumed));
   };
-  return { filter, decode: decodeAttribute };
+  return { filter, decode: decodedAsAttributeValue };
 });
 
 function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => string): string {
@@ -174,9 +174,18 @@ function isAllowed(element: string, { name, value }: Attribute, decode: (value: 
   if (DROPPED_GLOBAL_ATTRIBUTES.get(element)?.has(name)) return false;
   if (value === undefined) return true;
   if ((name === "id" || name === "name") && isPageId(decode(value))) return false;
-  if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);
-  if (name === "srcset") return !value.split(",").some((candidate) => isDroppedUrl(candidate.trim()));
-  return true;
+  return !urlsIn(name, value).some((url) => isDroppedUrl(url));
+}
+
+function urlsIn(attribute: string, value: string): string[] {
+  switch (URL_ATTRIBUTES.get(attribute)) {
+    case undefined:
+      return [];
+    case "one URL":
+      return [value];
+    case "a comma-separated list":
+      return value.split(",").map((candidate) => candidate.trim());
+  }
 }
 
 function attributeHtml({ name, value }: Attribute): string {

@@ -177,4 +177,13 @@ export const GLOBAL_ATTRIBUTES: ReadonlySet<string> = new Set([
 // element whose name does so.
 export const DROPPED_GLOBAL_ATTRIBUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map([["img", new Set(["name"])]]);
 
-export const URL_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "src", "cite", "longdesc", "poster"]);
+type UrlsInValue = "one URL" | "a comma-separated list";
+
+export const URL_ATTRIBUTES: ReadonlyMap<string, UrlsInValue> = new Map<string, UrlsInValue>([
+  ["href", "one URL"],
+  ["src", "one URL"],
+  ["cite", "one URL"],
+  ["longdesc", "one URL"],
+  ["poster", "one URL"],
+  ["srcset", "a comma-separated list"],
+]);
