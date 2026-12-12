@@ -30,27 +30,48 @@ function holdPatch() {
   };
 }
 
-test("a save while the page navigates to another document reloads instead of patching", async () => {
+// Writes target and lets the poll see it; gives how many reloads and patches followed within 100 ms.
+async function quietSave(content, target = file) {
+  const before = app.counts();
+  fs.writeFileSync(target, content);
+  app.poll(target);
+  await until(() => false, 100);
+  const after = app.counts();
+  return { reloads: after.reloads - before.reloads, patches: after.patches - before.patches };
+}
+
+test("a save while the page navigates to another document neither patches nor reloads", async () => {
   await app.save(PLAIN);
   await app.show();
   pane.navigate(urlOf(other));
-  assert.deepEqual(await app.save(PLAIN.replace("One", "Uno")), { reloads: 1, patches: 0 });
+  assert.deepEqual(await quietSave(PLAIN.replace("One", "Uno")), { reloads: 0, patches: 0 });
+  pane.navigate(urlOf(file));
+  await app.show();
 });
 
-test("a save after a reload was asked for, before the page loaded again, reloads instead of patching", async () => {
+test("a save while a reload loads is shown by the page that loads, without another reload", async () => {
   await app.save(PLAIN);
   await app.show();
   // The first formula changes the page's shell.
   assert.deepEqual(await app.save(`${PLAIN}\nA formula $x^2$.\n`), { reloads: 1, patches: 0 });
-  assert.deepEqual(await app.save(PLAIN.replace("One", "Eins")), { reloads: 1, patches: 0 });
+  assert.deepEqual(await quietSave(PLAIN.replace("One", "Eins")), { reloads: 0, patches: 0 });
+  const before = app.counts();
+  await app.show();
+  await until(() => false, 100);
+  assert.match(app.text(), /Eins paragraph/);
+  assert.deepEqual(app.counts(), before);
 });
 
-test("a save of a document the pane went to through the history reloads, as the app has no parts for it", async () => {
+test("a save of a document the pane went to through the history reloads it once it loaded", async () => {
   await app.save(PLAIN);
   await app.show();
   pane.go(urlOf(other));
-  assert.deepEqual(await app.save(PLAIN.replace("One", "Una"), other), { reloads: 1, patches: 0 });
-  pane.go(urlOf(file));
+  assert.deepEqual(await quietSave(PLAIN.replace("One", "Una"), other), { reloads: 0, patches: 0 });
+  const { reloads } = app.counts();
+  pane.load(urlOf(other));
+  assert.ok(await until(() => pane.reloads === reloads + 1), "the page that loaded is reloaded");
+  pane.navigate(urlOf(file));
+  await app.show();
 });
 
 test("a page that loads while a save renders is planned against again, and patched once", async () => {

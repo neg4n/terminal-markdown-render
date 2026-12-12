@@ -44,9 +44,10 @@ require("../dist/app.js");
 const url = (target) => "md://local" + pathToFileURL(target).pathname;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Waits up to two seconds for the pane to have reloaded `count` times.
+// Waits up to two seconds for the pane to have reloaded `count` times, and lets the reload finish.
 async function reloaded(count) {
   for (let waited = 0; pane.reloads < count && waited < 2000; waited += 10) await wait(10);
+  pane.load(pane.url);
   return pane.reloads;
 }
 

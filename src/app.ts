@@ -144,6 +144,8 @@ let saveWaiting = false;
 let followUpWaiting = false;
 // The file a reload that follows a save reloads: its render waits for diagrams.
 let reloadedAfterSave: string | null = null;
+// Whether an update found a page loading and left it to the load.
+let updateAtLoad = false;
 let page: WebViewHandle | null = null;
 let watched: string | null = null;
 // watched as a realpath, the name editors know the file by
@@ -342,6 +344,16 @@ async function evaluate(expression: string, ms: number): Promise<number | null> 
 
 const NO_ANSWER: unique symbol = Symbol("no answer");
 
+// Whether the pane is loading a page. A call made now reaches that page once it has loaded, if it is answered.
+function loading(): boolean {
+  return page?.webContents.isLoading() ?? false;
+}
+
+// Whether `shown` is no longer the page a call to the page reaches.
+function stale(shown: Shown): boolean {
+  return screen !== shown || loading();
+}
+
 // What the page gives for script, or NO_ANSWER when there is no page, the call throws or rejects, as it does for a
 // page that is gone, or no answer comes within ms. An answer that comes later is dropped. Never rejects.
 function callPage(script: string, ms: number): Promise<unknown> {
@@ -531,7 +543,8 @@ async function reload(afterSave = false): Promise<void> {
   screen = null;
   navigations += 1;
   reloadedAfterSave = afterSave ? watched : null;
-  restoreLine = clientLine === null ? await evaluate(TOP_LINE, CALL_MS) : null;
+  // A page still loading has no top line yet, and the line read before its load is kept.
+  if (clientLine === null) restoreLine = (await evaluate(TOP_LINE, CALL_MS)) ?? restoreLine;
   try {
     page?.reload();
   } catch {
@@ -573,13 +586,17 @@ function runUpdates(): void {
 // on screen has no parts, as a notice has none; the file has no page now; the new page has another shell or a
 // block that does not stand on its own; the page refuses the patch. A page that changed meanwhile is planned
 // against again. A symlink pointed elsewhere is followed first, as a load follows it, so that the file announced,
-// synced and watched is the one the page shows.
+// synced and watched is the one the page shows. While a page loads, the load shows the change; see takeServed.
 async function update(): Promise<void> {
   retarget();
+  if (loading()) {
+    updateAtLoad = true;
+    return;
+  }
   const shown = screen;
   if (!shown || !page || shown.file !== watched) return reload(true);
   const reading = await readPage(shown.file, true);
-  if (screen !== shown) {
+  if (stale(shown)) {
     saveWaiting = true;
     return;
   }
@@ -599,20 +616,20 @@ async function followUp(): Promise<void> {
     undefined,
     FIRST_PAGE_WAITS,
   );
-  if (screen !== shown || saveWaiting) return;
+  if (stale(shown) || saveWaiting) return;
   return patchScreen(shown, { parts, source: shown.source, later }, false);
 }
 
 // Patches the page on screen into `next`, or reloads when it cannot. A `next` that is the page on screen as it is
-// takes its place without a patch. When the page was replaced meanwhile, an update after a save runs again against
-// the new page.
+// takes its place without a patch. When the page was replaced or another started loading meanwhile, an update after
+// a save runs again.
 async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Promise<void> {
   const plan = planUpdate(shown.parts, next.parts);
   if (plan.kind === "reload") return reload(afterSave);
   if (changesNothing(plan.patch)) return onScreen(shown.file, shown.generation, next);
   const generation = ++generations;
   const applied = await callPage(applyPatch(plan.patch, shown.generation, generation), PATCH_MS);
-  if (screen !== shown) {
+  if (stale(shown)) {
     saveWaiting ||= afterSave;
     return;
   }
@@ -638,18 +655,24 @@ function onScreen(file: string, generation: number, { parts, source, later }: Re
 }
 
 // The page that finished loading can be patched when the app knows the parts of the answer it was built from, which
-// the page tells by the generation stamped in it. A page with no stamp the app knows is reloaded on the next save.
+// the page tells by the generation stamped in it. A page with no stamp the app knows is reloaded on the next save, or
+// now when a save came while it loaded.
 function takeServed(url: string): void {
   const target = localMarkdown(url);
   const answers = target === null ? undefined : served.get(target);
   served.clear();
   screen = null;
   const navigation = (navigations += 1);
-  if (target === null || !answers) return;
+  // The page answers once it stopped loading, after the updates that found it loading.
   void callPage(GENERATION, CALL_MS).then((generation) => {
-    if (typeof generation !== "number" || navigation !== navigations) return;
-    const answer = answers.get(generation);
-    if (!answer) return;
+    if (navigation !== navigations) return;
+    const saved = updateAtLoad;
+    updateAtLoad = false;
+    const answer = typeof generation === "number" ? answers?.get(generation) : undefined;
+    if (target === null || typeof generation !== "number" || !answer) {
+      if (saved) requestUpdate();
+      return;
+    }
     onScreen(target, generation, answer);
     // The file was watched only from the load on, so a write since the answer read it is checked for now. The stat
     // is the one from before the read, so a write during the read counts too.

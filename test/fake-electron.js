@@ -74,10 +74,12 @@ const registered = { handler: null };
 // The pane the app loads its page into. `scripts` holds what the app evaluated in the page, and `answer` gives
 // what an evaluation returns. `load` stands for the page finishing a load of url, as Electron reports it; `go` for a
 // navigation to url that Electron reports only as a change of URL, such as going back in the history; `navigate`
-// for one the page starts, which Electron reports to will-navigate first.
+// for one the page starts, which Electron reports to will-navigate first. `loading` is what webContents.isLoading
+// gives: true from a reload, a navigation the app lets go on or a change of URL until the load finished.
 const pane = {
   url: "",
   reloads: 0,
+  loading: false,
   scripts: [],
   answer: () => null,
   throws: false,
@@ -85,13 +87,23 @@ const pane = {
   load(url) {
     pane.url = url;
     for (const listener of pane.listeners.get("did-finish-load") ?? []) listener();
+    pane.loading = false;
   },
   go(url) {
     pane.url = url;
+    pane.loading = true;
     for (const listener of pane.listeners.get("change") ?? []) listener({ url });
   },
   navigate(url) {
-    for (const listener of pane.listeners.get("will-navigate") ?? []) listener({ url, preventDefault() {} });
+    let prevented = false;
+    const event = {
+      url,
+      preventDefault() {
+        prevented = true;
+      },
+    };
+    for (const listener of pane.listeners.get("will-navigate") ?? []) listener(event);
+    if (!prevented) pane.loading = true;
   },
 };
 
@@ -110,6 +122,7 @@ const fakes = {
               pane.listeners.set(event, [...(pane.listeners.get(event) ?? []), listener]);
             },
             getURL: () => pane.url,
+            isLoading: () => pane.loading,
             // Throws at once, as Electron does for a destroyed page, while `pane.throws` is set.
             executeJavaScript: (script) => {
               pane.scripts.push(script);
@@ -126,6 +139,7 @@ const fakes = {
           },
           reload() {
             pane.reloads += 1;
+            pane.loading = true;
           },
         };
       },
