@@ -16,11 +16,10 @@ import { nestingLimit } from "./nesting";
 import type { OutlineHeading } from "./outline";
 import { markerHtml, type PageBlock } from "./page-parts";
 import { RawElements } from "./raw-elements";
+import type { PreparedCode } from "./render";
 import { filterHtml } from "./sanitize";
 import { textRuns } from "./text-runs";
 import { inPageHref, isBareFtpLink, isDroppedUrl } from "./urls";
-
-export const DIAGRAMS = new WeakMap<Tokens.Code, string>();
 
 type Writing = "html" | "slug" | "text";
 
@@ -28,7 +27,14 @@ export interface Markdown {
   markdown: Marked;
   frontmatter: Frontmatter;
   footnotes: Footnotes;
-  parse(document: Token[], section: Token | undefined, end: Token[], reserved: readonly string[], use: number): Parsed;
+  parse(
+    document: Token[],
+    section: Token | undefined,
+    end: Token[],
+    reserved: readonly string[],
+    use: number,
+    code: PreparedCode,
+  ): Parsed;
 }
 
 export interface Parsed {
@@ -51,6 +57,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
   let parsing = 0;
+  let prepared: PreparedCode = { painted: new Map(), images: new Map() };
   const renderFormula = formulaRenderer(formulaBudget, renders, () => parsing);
   const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {
@@ -116,13 +123,15 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
       code(token) {
         const formula = isMathBlock(token) ? renderFormula(token.text, true) : null;
         if (formula !== null) return `<div class="math-block">${formula}</div>\n`;
-        const image = DIAGRAMS.get(token);
+        const image = prepared.images.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
         const block = (codeBlocksByParser.get(this.parser) ?? 0) + 1;
         codeBlocksByParser.set(this.parser, block);
         // marked writes the info string's first word as written, where a character reference in it can add classes.
         const word = infoWord(token);
-        const plainPre = Renderer.prototype.code.call(this, { ...token, lang: "" }).replace(/\n$/, "");
+        const painted = prepared.painted.get(token);
+        const written = painted === undefined ? token : { ...token, text: painted, escaped: true };
+        const plainPre = Renderer.prototype.code.call(this, { ...written, lang: "" }).replace(/\n$/, "");
         const pre = word ? plainPre.replace(/^<pre><code>/, `<pre><code class="language-${escapeHtml(word)}">`) : plainPre;
         return `<div class="code-block">${pre}${copyButton(block)}</div>\n`;
       },
@@ -134,9 +143,11 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     end: Token[],
     reserved: readonly string[],
     use: number,
+    code: PreparedCode,
   ): Parsed {
     headings = [];
     parsing = use;
+    prepared = code;
     elements.reset();
     const parser = new ScopedParser(markdown.defaults, elements);
     slugsByParser.set(parser, new Map(reserved.map((id) => [id, 0])));

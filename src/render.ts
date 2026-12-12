@@ -15,7 +15,7 @@ import { loadShortcodesFor } from "./emoji";
 import { escapeHtml } from "./html";
 import { ICON_SPRITE } from "./icons";
 import { createRenderCache, Renders, textLength } from "./lru";
-import { createMarkdown, DIAGRAMS, markLines, type Markdown, type Parsed } from "./markdown";
+import { createMarkdown, markLines, type Markdown, type Parsed } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
@@ -80,6 +80,11 @@ export type RenderParts = (
 export type RenderedParts = PageParts & {
   later: Promise<Late>[];
 };
+
+export interface PreparedCode {
+  painted: ReadonlyMap<Tokens.Code, string>;
+  images: ReadonlyMap<Tokens.Code, string>;
+}
 
 export function createRenderer(options: RendererOptions): Render {
   const render = createPageRenderer(options);
@@ -165,9 +170,9 @@ async function toHtml(
   }
   if (math) await loadMath();
   signal?.throwIfAborted();
-  const { highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightMs);
+  const { painted, highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightMs);
   signal?.throwIfAborted();
-  const drawings = drawDiagrams(diagrams, painters, signal);
+  const { images, drawings } = drawDiagrams(diagrams, painters, signal);
   const undrawn = new Set(drawings);
   for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
   const drawn = Promise.all(drawings);
@@ -180,6 +185,7 @@ async function toHtml(
     end,
     section ? footnotes.ids(section) : [],
     painters.use,
+    { painted, images },
   );
   if (balanced) {
     return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };
@@ -199,19 +205,27 @@ function drawDiagrams(
   tokens: Tokens.Code[],
   painters: BlockPainters,
   signal: AbortSignal | undefined,
-): Promise<Late>[] {
+): { images: PreparedCode["images"]; drawings: Promise<Late>[] } {
+  const images = new Map<Tokens.Code, string>();
   let previous: Promise<unknown> = Promise.resolve();
-  return tokens.map((token) => {
-    const drawing = previous.then(() => (signal?.aborted ? { cached: false } : drawDiagram(token, painters)));
+  const drawings = tokens.map((token) => {
+    const drawing = previous.then(() =>
+      signal?.aborted ? { cached: false } : drawDiagram(token, images, painters),
+    );
     previous = drawing;
     return drawing;
   });
+  return { images, drawings };
 }
 
-async function drawDiagram(token: Tokens.Code, { drawings, scheme, use }: BlockPainters): Promise<Late> {
+async function drawDiagram(
+  token: Tokens.Code,
+  images: Map<Tokens.Code, string>,
+  { drawings, scheme, use }: BlockPainters,
+): Promise<Late> {
   if (!drawings) return { cached: false };
   const { image, late } = await drawings.draw(token.text, scheme, use);
-  if (image !== null) DIAGRAMS.set(token, image);
+  if (image !== null) images.set(token, image);
   return late;
 }
 
@@ -220,25 +234,26 @@ async function highlightBlocks(
   { colours, use }: BlockPainters,
   signal: AbortSignal | undefined,
   wait: number | undefined,
-): Promise<{ highlighting: Promise<Late> | null }> {
+): Promise<{ painted: PreparedCode["painted"]; highlighting: Promise<Late> | null }> {
+  const painted = new Map<Tokens.Code, string>();
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {
     const language = languageOf(token);
     if (!language || PLAIN_LANGUAGES.has(language)) continue;
-    if (DIFF_LANGUAGES.has(language)) setPainted(token, paintDiff(token.text));
+    if (DIFF_LANGUAGES.has(language)) painted.set(token, paintDiff(token.text));
     else {
       const cached = colours.kept(token.text, use);
       if (cached === undefined) missed.push(token);
-      else setPainted(token, cached);
+      else painted.set(token, cached);
     }
   }
   const asked = colours.paint([...new Set(missed.map(({ text }) => text))], { use, signal });
   const done = wait === undefined ? await asked.done.then(() => true) : await settlesWithin(asked.done, wait);
   for (const token of missed) {
     const painting = asked.painted.get(token.text);
-    if (painting !== undefined) setPainted(token, painting);
+    if (painting !== undefined) painted.set(token, painting);
   }
-  return { highlighting: done ? null : asked.done };
+  return { painted, highlighting: done ? null : asked.done };
 }
 
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
@@ -249,9 +264,4 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
   const settled = await Promise.race([promise.then(() => true), late]);
   clearTimeout(timer);
   return settled;
-}
-
-function setPainted(token: Tokens.Code, html: string): void {
-  token.text = html;
-  token.escaped = true;
 }
