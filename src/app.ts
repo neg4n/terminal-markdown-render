@@ -25,7 +25,7 @@ import { applyPatch, GENERATION, generationMeta, INSTALL, scrollToLine, TOP_LINE
 import { joinParts, type PageParts } from "./page-parts";
 import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer, likelyNeeds } from "./render";
-import type { PageColors } from "./render";
+import type { PageColors, RenderedParts } from "./render";
 import { colorScheme } from "./scheme";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
@@ -97,6 +97,8 @@ interface Rendered {
   source: string;
   // See RenderedParts.
   later: Promise<boolean>[];
+  // Aborting it stops what `later` has not sent yet.
+  controller: AbortController;
 }
 // A page served, with the stat key its file had before the page read it, and the page's parts, or null for a notice.
 interface Answer {
@@ -118,12 +120,14 @@ type Reading =
   | { kind: "notice"; notice: Notice; stat: string }
   | { kind: "stopped" };
 
-// A page served or patched, with the Markdown it was rendered from and the generation the app gave it.
+// A page served or patched, with the Markdown it was rendered from, the generation the app gave it, and the
+// controller that stops its late highlighting and drawing.
 interface Shown {
   file: string;
   parts: PageParts;
   source: string;
   generation: number;
+  controller: AbortController;
 }
 
 // The render in progress for each file, so a request for the same content can share it and a request for other
@@ -213,7 +217,7 @@ page = root.loadURL(documentUrl(mainFile), {
 page.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
   else {
-    screen = null;
+    leaveScreen();
     navigations += 1;
   }
 });
@@ -542,7 +546,7 @@ function keyOf({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }
 
 // Never rejects.
 async function reload(afterSave = false): Promise<void> {
-  screen = null;
+  leaveScreen();
   navigations += 1;
   reloadedAfterSave = afterSave ? watched : null;
   // A page still loading has no top line yet, and the line read before its load is kept.
@@ -597,6 +601,8 @@ async function update(): Promise<void> {
   }
   const shown = screen;
   if (!shown || !page || shown.file !== watched) return reload(true);
+  // What the page has still to highlight or draw is out of date; the new render sends what it needs itself.
+  shown.controller.abort();
   const reading = await readPage(shown.file, true);
   if (stale(shown)) {
     saveWaiting = true;
@@ -611,15 +617,23 @@ async function update(): Promise<void> {
 async function followUp(): Promise<void> {
   const shown = screen;
   if (!shown || !page) return;
-  const { later, ...parts } = await render(
-    shown.source,
-    path.basename(shown.file),
-    pageColors(root.info.colors),
-    undefined,
-    FIRST_PAGE_WAITS,
-  );
+  const { controller } = shown;
+  let rendered: RenderedParts;
+  try {
+    rendered = await render(
+      shown.source,
+      path.basename(shown.file),
+      pageColors(root.info.colors),
+      controller.signal,
+      FIRST_PAGE_WAITS,
+    );
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    throw error;
+  }
   if (stale(shown) || saveWaiting) return;
-  return patchScreen(shown, { parts, source: shown.source, later }, false);
+  const { later, ...parts } = rendered;
+  return patchScreen(shown, { parts, source: shown.source, later, controller }, false);
 }
 
 // Patches the page on screen into `next`, or reloads when it cannot. A `next` that is the page on screen as it is
@@ -643,8 +657,9 @@ async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Pr
 // Each of them that puts something there while the page is still on screen brings a follow-up, which renders the page
 // again and patches it. That render waits for the rest as briefly as the first page did, so what comes in together
 // shows in one patch. Only a page that can be patched has any.
-function onScreen(file: string, generation: number, { parts, source, later }: Rendered): void {
-  const shown: Shown = { file, parts, source, generation };
+function onScreen(file: string, generation: number, { parts, source, later, controller }: Rendered): void {
+  if (screen?.controller !== controller) screen?.controller.abort();
+  const shown: Shown = { file, parts, source, generation, controller };
   screen = shown;
   for (const pending of later) {
     pending.then(
@@ -656,6 +671,12 @@ function onScreen(file: string, generation: number, { parts, source, later }: Re
   }
 }
 
+// The page on screen is gone, or about to be, and stops its late highlighting and drawing.
+function leaveScreen(): void {
+  screen?.controller.abort();
+  screen = null;
+}
+
 // The page that finished loading can be patched when the app knows the parts of the answer it was built from, which
 // the page tells by the generation stamped in it. A page with no stamp the app knows is reloaded on the next save, or
 // now when a save came while it loaded.
@@ -663,7 +684,7 @@ function takeServed(url: string): void {
   const target = localMarkdown(url);
   const answers = target === null ? undefined : served.get(target);
   served.clear();
-  screen = null;
+  leaveScreen();
   const navigation = (navigations += 1);
   // The page answers once it stopped loading, after the updates that found it loading.
   void callPage(GENERATION, CALL_MS).then((generation) => {
@@ -784,7 +805,7 @@ function renderingOf(target: string, source: string, colors: PageColors, waitsFo
       const first = await render(source, title, colors, controller.signal, waits);
       const done = first.patchable || first.later.length === 0;
       const { later, ...parts } = done ? first : await render(source, title, colors, controller.signal);
-      return { parts, source, later };
+      return { parts, source, later, controller };
     })(),
   };
   rendering.set(target, job);
