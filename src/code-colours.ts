@@ -10,6 +10,8 @@ export interface Span {
 
 export type HighlightInput = string;
 
+type Lexed = readonly Span[];
+
 export type Highlight = (
   codes: readonly HighlightInput[],
   signal?: AbortSignal,
@@ -59,9 +61,9 @@ export class CodeColours {
       if (fresh.length > 0) {
         const call = this.#highlight(fresh, signal).catch(() => null);
         fresh.forEach((code, index) => {
-          const result: Promise<Colouring> = call.then((lists) => {
+          const result: Promise<Colouring> = call.then((answered) => {
             if (this.#inFlight.get(code) === result) this.#inFlight.delete(code);
-            return this.#settle(code, spansAt(lists, index), signal, use);
+            return this.#settle(code, readLexed(answered, index), signal, use);
           });
           this.#inFlight.set(code, result);
           waits.set(code, result);
@@ -81,38 +83,36 @@ export class CodeColours {
     return { cached };
   }
 
-  #settle(
-    code: HighlightInput,
-    spans: readonly Span[] | undefined,
-    signal: AbortSignal | undefined,
-    use: number,
-  ): Colouring {
-    if (spans === undefined) return { kind: "failed" };
-    if (spans.length === 0 && signal?.aborted) return { kind: "unsent" };
-    const html = paint(code, spans);
-    const cached = spans.length > 0;
+  #settle(code: HighlightInput, lexed: Lexed | "invalid", signal: AbortSignal | undefined, use: number): Colouring {
+    if (lexed === "invalid") return { kind: "failed" };
+    if (lexed.length === 0 && signal?.aborted) return { kind: "unsent" };
+    const html = paint(code, lexed);
+    const cached = lexed.length > 0;
     if (cached) this.#cache.set(code, html, use);
     return { kind: "painted", html, cached };
   }
 }
 
-function spansAt(lists: unknown, index: number): Span[] | undefined {
+function readLexed(answered: unknown, index: number): Lexed | "invalid" {
   try {
-    if (!Array.isArray(lists)) return undefined;
-    const list: unknown = lists[index];
-    if (!Array.isArray(list)) return undefined;
-    const items: readonly unknown[] = list;
-    const spans: Span[] = [];
-    for (const item of items) {
-      if (typeof item !== "object" || item === null || !("type" in item && "start" in item && "end" in item)) {
-        return undefined;
-      }
-      const { type, start, end } = item;
-      if (typeof type !== "string" || typeof start !== "number" || typeof end !== "number") return undefined;
-      spans.push({ type, start, end });
-    }
-    return spans;
+    return lexedAt(answered, index);
   } catch {
-    return undefined;
+    return "invalid";
   }
+}
+
+function lexedAt(answered: unknown, index: number): Lexed | "invalid" {
+  if (!Array.isArray(answered)) return "invalid";
+  const entry: unknown = answered[index];
+  if (!Array.isArray(entry)) return "invalid";
+  const items: readonly unknown[] = entry;
+  const spans: Span[] = [];
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) return "invalid";
+    if (!("type" in item && "start" in item && "end" in item)) return "invalid";
+    const { type, start, end } = item;
+    if (typeof type !== "string" || typeof start !== "number" || typeof end !== "number") return "invalid";
+    spans.push({ type, start, end });
+  }
+  return spans;
 }
