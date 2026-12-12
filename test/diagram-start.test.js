@@ -5,9 +5,10 @@ const { test } = require("node:test");
 
 const { hidden, holdCalls, pane, userData } = require("./fake-electron");
 const { startApp, until, wait } = require("./pane-page");
+const { pageThatCannotBePatched } = require("./renderer");
 
 const file = path.join(userData, "README.md");
-fs.writeFileSync(file, "<div>\n\n*a*</b>\n\n# Title\n\n```js\nfirst\n```\n\n```mermaid\ngraph A\n```\n");
+fs.writeFileSync(file, pageThatCannotBePatched("# Title\n\n```js\nfirst\n```\n\n```mermaid\ngraph A\n```\n"));
 const releases = holdCalls();
 const app = startApp(file);
 

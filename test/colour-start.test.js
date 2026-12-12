@@ -5,12 +5,13 @@ const { test } = require("node:test");
 
 const { answerAll, hidden, holdCalls, pane, userData } = require("./fake-electron");
 const { startApp, until, urlOf, wait } = require("./pane-page");
+const { pageThatCannotBePatched } = require("./renderer");
 
 const file = path.join(userData, "README.md");
 const other = path.join(userData, "OTHER.md");
-const unbalanced = (code) => `<div>\n\n*a*</b>\n\n# Title\n\n\`\`\`js\n${code}\n\`\`\`\n`;
-fs.writeFileSync(file, unbalanced("first"));
-fs.writeFileSync(other, unbalanced("other"));
+const unpatchable = (code) => pageThatCannotBePatched(`# Title\n\n\`\`\`js\n${code}\n\`\`\`\n`);
+fs.writeFileSync(file, unpatchable("first"));
+fs.writeFileSync(other, unpatchable("other"));
 const app = startApp(file);
 
 const code = () => app.dom.window.document.querySelector("main pre code").innerHTML;
@@ -48,7 +49,7 @@ test("a save of a page that cannot be patched reloads once, to a page with its n
     return hidden.defaultLex(text);
   });
   try {
-    fs.writeFileSync(file, unbalanced("edited"));
+    fs.writeFileSync(file, unpatchable("edited"));
     app.poll();
     assert.ok(await until(() => pane.reloads === 1), "the save reloads");
     await app.show(file);

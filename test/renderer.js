@@ -42,4 +42,8 @@ function withoutButtons(html) {
     .replace(/<div class="code-block">(<pre>[\s\S]*?<\/pre>)<a class="copy" [^>]*>[\s\S]*?<\/a><\/div>/g, "$1");
 }
 
-module.exports = { colors, fakeHighlighter, renderBody, withoutButtons };
+function pageThatCannotBePatched(body) {
+  return `<div>\n\n*a*</b>\n\n${body}`;
+}
+
+module.exports = { colors, fakeHighlighter, pageThatCannotBePatched, renderBody, withoutButtons };

@@ -10,7 +10,7 @@ const { createPageRenderer, createRenderer } = require("../dist/render.js");
 const { comparable, diagram, highlight, SOURCE } = require("./mixed");
 const { spanningDocument } = require("./page-edits");
 const { random } = require("./random");
-const { colors, fakeHighlighter } = require("./renderer");
+const { colors, fakeHighlighter, pageThatCannotBePatched } = require("./renderer");
 
 const EXPECTED = fs.readFileSync(path.join(__dirname, "fixtures", "mixed.html"), "utf8");
 const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
@@ -75,7 +75,7 @@ test("each block of a document with spanning raw elements reads on its own as it
 });
 
 test("raw HTML that is not simply balanced makes the page not patchable, and its parts still join", async () => {
-  const source = "<div>\n\n*a*</b>\n\nText\n";
+  const source = pageThatCannotBePatched("Text\n");
   const { highlight } = fakeHighlighter();
   const parts = await createPageRenderer({ highlight })(source, "test", colors);
   assert.equal(parts.patchable, false);

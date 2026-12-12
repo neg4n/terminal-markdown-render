@@ -7,12 +7,15 @@ const { JSDOM } = require("jsdom");
 
 const { answerAll, hidden, holdCalls, pane, settle, userData } = require("./fake-electron");
 const { startApp, until, urlOf, wait } = require("./pane-page");
+const { pageThatCannotBePatched } = require("./renderer");
 
 const file = path.join(userData, "README.md");
 const other = path.join(userData, "OTHER.md");
-const unbalanced = (word) =>
-  "<div>\n\n*a*</b>\n\n# Project\n\n" + Array.from({ length: 80 }, (_, index) => `${word} paragraph ${index}.\n\n`).join("");
-fs.writeFileSync(file, unbalanced("First"));
+const unpatchable = (word) =>
+  pageThatCannotBePatched(
+    "# Project\n\n" + Array.from({ length: 80 }, (_, index) => `${word} paragraph ${index}.\n\n`).join(""),
+  );
+fs.writeFileSync(file, unpatchable("First"));
 fs.writeFileSync(other, "# Other\n\n```js\nsecond\n```\n");
 const app = startApp(file);
 
@@ -38,12 +41,12 @@ test("two quick saves of a page that reloads reload it twice at most, and the re
   };
   await app.show();
   line = 40;
-  fs.writeFileSync(file, unbalanced("Second"));
+  fs.writeFileSync(file, unpatchable("Second"));
   app.poll();
   assert.ok(await until(() => pane.reloads === 1), "the first save reloads");
   commit((await app.request()).html);
   line = 1;
-  fs.writeFileSync(file, unbalanced("Third"));
+  fs.writeFileSync(file, unpatchable("Third"));
   app.poll();
   await wait(30);
   pane.finishLoad(urlOf(file));
