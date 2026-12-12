@@ -1,107 +1,148 @@
+import { OUTLINE_ID } from "./page-ids";
+import { LINE_MARKER } from "./page-parts";
 import type { Patch } from "./plan";
 
+export interface Mark {
+  line: number;
+  top: number;
+  hidesNext: boolean;
+}
+
+export interface PatchCall extends Patch {
+  generation: number;
+  next: number;
+}
+
+interface PageApi {
+  generation: number;
+  marks(): Mark[];
+  topLine(): number;
+  scrollToLine(line: number): number;
+  patch(change: PatchCall): boolean;
+}
+
+interface PageIds {
+  outline: string;
+  generationMeta: string;
+  lineMarker: string;
+}
+
 const PAGE = `globalThis[Symbol.for("terminal-markdown-render")]`;
+const GENERATION_META = "tmr.generation";
 
-// Chromium keeps a layout box, with the rects of the open layout, for the content of a closed <details> and hides it
-// with content-visibility, so checkVisibility tells whether a block is shown.
-export const INSTALL = `void (${PAGE} ??= (() => {
-  const api = { generation: stamp(), marks, topLine, scrollToLine, patch };
+// Sent to the page as its source text: it may use only its parameter, what it declares and the page's globals.
+function pageApi(ids: PageIds): PageApi {
+  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch };
 
-  // The generation the app stamped in the head, or 0 for a page it did not stamp.
-  function stamp() {
-    const meta = document.head?.querySelector('meta[name="tmr.generation"]');
-    return meta ? Number(meta.content) : 0;
+  function stamp(): number {
+    const meta = document.head?.querySelector(`meta[name="${ids.generationMeta}"]`);
+    return meta ? Number(meta.getAttribute("content")) : 0;
   }
 
-  function marks() {
+  function isComment(node: Node): node is Comment {
+    return node.nodeType === Node.COMMENT_NODE;
+  }
+
+  function isElement(node: Node): node is Element {
+    return node.nodeType === Node.ELEMENT_NODE;
+  }
+
+  function lineOf(text: string): number | null {
+    if (!text.startsWith(ids.lineMarker)) return null;
+    const digits = text.slice(ids.lineMarker.length);
+    return /^\d+$/.test(digits) ? Number(digits) : null;
+  }
+
+  function marks(): Mark[] {
     const main = document.querySelector("main");
     if (!main) return [];
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_COMMENT);
-    const marks = [];
+    const marks: Mark[] = [];
     let last = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const match = /^line:(\\d+)$/.exec(node.data);
-      if (!match || Number(match[1]) <= last) continue;
+      if (!isComment(node)) continue;
+      const line = lineOf(node.data);
+      if (line === null || line <= last) continue;
       let next = node.nextElementSibling;
       for (let parent = node.parentElement; !next && parent && parent !== main; parent = parent.parentElement) {
         next = parent.nextElementSibling;
       }
       if (next && !isShown(next)) {
-        if (marks.length > 0) marks[marks.length - 1][2] = true;
+        const previous = marks.at(-1);
+        if (previous) previous.hidesNext = true;
         continue;
       }
       const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
-      last = Number(match[1]);
-      marks.push([last, top]);
+      last = line;
+      marks.push({ line, top, hidesNext: false });
     }
     return marks;
   }
 
-  function isShown(element) {
+  // Chromium keeps a layout box, with the rects of the open layout, for the content of a closed <details> and hides
+  // it with content-visibility, so checkVisibility tells whether a block is shown.
+  function isShown(element: Element): boolean {
     if (typeof element.checkVisibility === "function") return element.checkVisibility({ contentVisibilityAuto: true });
     return element.getClientRects().length > 0;
   }
 
-  function topLine() {
+  function topLine(): number {
     if (scrollY === 0) return 1;
     const all = marks();
-    const at = all.findLastIndex(([, top]) => top <= 0);
-    if (at < 0) return 1;
-    const [line, top, hides] = all[at];
+    const at = all.findLastIndex((mark) => mark.top <= 0);
+    const mark = all[at];
+    if (mark === undefined) return 1;
     const next = all[at + 1];
-    if (!next || hides) return line;
-    return Math.floor(line + ((next[0] - line) * -top) / (next[1] - top));
+    if (!next || mark.hidesNext) return mark.line;
+    return Math.floor(mark.line + ((next.line - mark.line) * -mark.top) / (next.top - mark.top));
   }
 
-  function scrollToLine(line) {
+  function scrollToLine(line: number): number {
     const all = marks();
-    const at = all.findLastIndex(([mark]) => mark <= line);
+    const at = all.findLastIndex((mark) => mark.line <= line);
+    const mark = all[at];
     let y = 0;
-    if (line > 1 && at >= 0) {
-      const [mark, top, hides] = all[at];
+    if (line > 1 && mark !== undefined) {
       const next = all[at + 1];
-      const within = next && !hides ? ((line - mark) * (next[1] - top)) / (next[0] - mark) : 0;
-      y = Math.ceil(scrollY + top + within);
+      const within =
+        next && !mark.hidesNext ? ((line - mark.line) * (next.top - mark.top)) / (next.line - mark.line) : 0;
+      y = Math.ceil(scrollY + mark.top + within);
     }
     scrollTo({ top: y, behavior: "instant" });
     return topLine();
   }
 
-  // The markers among main's children: one before each top-level block, and the end marker last.
-  function topMarkers(main) {
-    const markers = [];
+  function topMarkers(main: Element): Comment[] {
+    const markers: Comment[] = [];
     for (const node of main.childNodes) {
-      if (node.nodeType === Node.COMMENT_NODE && /^line:\\d+$/.test(node.data)) markers.push(node);
+      if (isComment(node) && lineOf(node.data) !== null) markers.push(node);
     }
     return markers;
   }
 
-  // The footnotes section, the last thing before the end marker, or null. Raw HTML cannot write its attribute.
-  function notesOf(main, after, end) {
+  function notesOf(after: Node | null, end: Node): Element | null {
     for (let node = end.previousSibling; node && node !== after; node = node.previousSibling) {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        return node.localName === "section" && node.hasAttribute("data-footnotes") ? node : null;
-      }
+      if (isElement(node)) return node.localName === "section" && node.hasAttribute("data-footnotes") ? node : null;
     }
     return null;
   }
 
-  // The nodes html makes as children of main, parsed as the page's own HTML was.
-  function fragment(main, html) {
+  function fragment(main: Element, html: string): DocumentFragment {
     const range = document.createRange();
     range.selectNodeContents(main);
     return range.createContextualFragment(html);
   }
 
-  function removeUntil(start, stop) {
-    for (let node = start; node !== stop; ) {
-      const next = node.nextSibling;
+  function removeUntil(start: ChildNode, stop: ChildNode): void {
+    for (let node: ChildNode | null = start; node !== stop; ) {
+      if (node === null) throw new RangeError("the stop node does not follow the start node");
+      const next: ChildNode | null = node.nextSibling;
       node.remove();
       node = next;
     }
   }
 
-  function patch(change) {
+  function patch(change: PatchCall): boolean {
     try {
       if (change.generation !== api.generation) return false;
       const main = document.querySelector("main");
@@ -109,28 +150,30 @@ export const INSTALL = `void (${PAGE} ??= (() => {
       const markers = topMarkers(main);
       const { before } = change;
       if (markers.length !== before.length) return false;
-      if (markers.some((marker, index) => marker.data !== "line:" + before[index])) return false;
+      if (markers.some((marker, index) => marker.data !== ids.lineMarker + before[index])) return false;
       const count = markers.length - 1;
       if (change.from < 0 || change.remove < 0 || change.from + change.remove > count) return false;
       const end = markers[count];
-      const notes = notesOf(main, markers[count - 1] ?? null, end);
+      if (end === undefined) return false;
+      const notes = notesOf(markers[count - 1] ?? null, end);
       if ((notes !== null) !== change.notes) return false;
-      const entries = change.outline === null ? null : document.getElementById("tmr.outline")?.querySelector("ul");
+      const entries = change.outline === null ? null : document.getElementById(ids.outline)?.querySelector("ul");
       if (change.outline !== null && !entries) return false;
       const blocksEnd = notes ?? end;
       const start = change.from < count ? markers[change.from] : blocksEnd;
       const stop = change.from + change.remove < count ? markers[change.from + change.remove] : blocksEnd;
+      if (start === undefined || stop === undefined) return false;
       removeUntil(start, stop);
       main.insertBefore(fragment(main, change.html), stop);
       if (change.tail !== null) {
         removeUntil(notes ?? end, end);
         main.insertBefore(fragment(main, change.tail), end);
       }
-      if (entries) entries.innerHTML = change.outline;
+      if (entries && change.outline !== null) entries.innerHTML = change.outline;
       const after = topMarkers(main);
       if (after.length !== change.lines.length) return false;
       after.forEach((marker, index) => {
-        marker.data = "line:" + change.lines[index];
+        marker.data = ids.lineMarker + change.lines[index];
       });
       api.generation = change.next;
       return true;
@@ -140,7 +183,11 @@ export const INSTALL = `void (${PAGE} ??= (() => {
   }
 
   return api;
-})())`;
+}
+
+const PAGE_IDS: PageIds = { outline: OUTLINE_ID, generationMeta: GENERATION_META, lineMarker: LINE_MARKER };
+
+export const INSTALL = `void (${PAGE} ??= (${String(pageApi)})(${JSON.stringify(PAGE_IDS)}))`;
 
 export const TOP_LINE = `${PAGE}.topLine()`;
 
@@ -151,7 +198,7 @@ export function scrollToLine(line: number): string {
 export const GENERATION = `${PAGE}.generation`;
 
 export function generationMeta(generation: number): string {
-  return `<meta name="tmr.generation" content="${generation}">`;
+  return `<meta name="${GENERATION_META}" content="${generation}">`;
 }
 
 export function setGeneration(generation: number): string {
@@ -159,7 +206,8 @@ export function setGeneration(generation: number): string {
 }
 
 export function applyPatch(patch: Patch, generation: number, next: number): string {
-  return `${PAGE}.patch(${JSON.stringify({ ...patch, generation, next })})`;
+  const call: PatchCall = { ...patch, generation, next };
+  return `${PAGE}.patch(${JSON.stringify(call)})`;
 }
 
 export const MARKS = `${PAGE}.marks()`;

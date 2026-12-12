@@ -64,7 +64,7 @@ module.exports = function currentApi(root) {
       marks: script.MARKS,
       scrollToLine: script.scrollToLine,
       patch: ({ plan }, generation, next) => script.applyPatch(plan.patch, generation, next),
-      readMarks: (marks) => marks.map(([line, top, hides = false]) => ({ line, top, hides })),
+      readMarks: (marks) => marks.map(({ line, top, hidesNext }) => ({ line, top, hides: hidesNext })),
     },
     canonicalScript,
     canonicalAnswer(call, value) {

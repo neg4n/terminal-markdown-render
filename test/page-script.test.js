@@ -231,10 +231,10 @@ test("the scroll sync's markers skip what checkVisibility says is not shown, tho
   layOutAsChromium(window, "by checkVisibility", new Map([["a", 10], ["DETAILS", 20], ["hidden", 25], ["after", 30]]));
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
-    [1, 10],
-    [3, 20, true],
-    [6, 30],
-    [9, 500],
+    { line: 1, top: 10, hidesNext: false },
+    { line: 3, top: 20, hidesNext: true },
+    { line: 6, top: 30, hidesNext: false },
+    { line: 9, top: 500, hidesNext: false },
   ]);
 });
 
@@ -280,10 +280,10 @@ test("the scroll sync's markers skip the content of a closed details and lines t
   layOutAsChromium(window, "by client rects", new Map([["a", 10], ["DETAILS", 20], ["shown", 30], ["back", 40]]));
   Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 500 });
   assert.deepEqual(JSON.parse(window.eval(`JSON.stringify(${MARKS})`)), [
-    [1, 10],
-    [3, 20, true],
-    [6, 20],
-    [7, 30],
-    [9, 500],
+    { line: 1, top: 10, hidesNext: false },
+    { line: 3, top: 20, hidesNext: true },
+    { line: 6, top: 20, hidesNext: false },
+    { line: 7, top: 30, hidesNext: false },
+    { line: 9, top: 500, hidesNext: false },
   ]);
 });
