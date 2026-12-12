@@ -114,16 +114,20 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
       );
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
       const entries = outlineEntries(headings);
-      const shell = `<!doctype html>
-<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>${style}</style></head>
-<body>${ICON_SPRITE}<main>${BLOCKS}${TAIL}</main>${entries === null ? "" : outlineAround(OUTLINE)}</body></html>`;
+      const shell = pageShell(title, style, entries !== null);
       finished = true;
       return { ...content, shell, outline: entries, later };
     } finally {
       renders.end(use, finished);
     }
   };
+}
+
+function pageShell(title: string, style: string, hasOutline: boolean): string {
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>${style}</style></head>
+<body>${ICON_SPRITE}<main>${BLOCKS}${TAIL}</main>${hasOutline ? outlineAround(OUTLINE) : ""}</body></html>`;
 }
 
 type Content =
@@ -183,8 +187,12 @@ async function toHtml(
   if (balanced) {
     return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };
   }
-  const settled = (await settle(blocksHtml(blocks))) + (await settle(notes));
+  const settled = await settledWithNotesApart(blocksHtml(blocks), notes);
   return { content: { kind: "whole", html: settled, endLine }, headings, math, later };
+}
+
+async function settledWithNotesApart(body: string, notes: string): Promise<string> {
+  return (await settle(body)) + (await settle(notes));
 }
 
 interface BlockPainters {

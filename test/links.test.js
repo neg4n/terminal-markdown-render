@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const { Renderer } = require("marked");
 
 const { renderBody } = require("./renderer");
 
@@ -37,6 +38,11 @@ test("an autolink to a javascript: URL shows as text", async () => {
 test("an image with a javascript: or data: URL keeps its alt text and loses its source", async () => {
   const body = await renderBody('![img data](data:image/png;base64,iVBORw0KGgo= "A title") ![x](JavaScript:alert(2))\n');
   assert.deepEqual(paragraphs(body), ['<img alt="img data" title="A title"> <img alt="x">']);
+});
+
+test("marked writes an image given an empty URL with its src first, which the renderer takes off", () => {
+  const image = new Renderer().image({ type: "image", raw: "", href: "", title: "A title", text: "x" });
+  assert.equal(image, '<img src="" alt="x" title="A title">');
 });
 
 test("a bare ftp:// URL is plain text", async () => {

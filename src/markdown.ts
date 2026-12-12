@@ -60,12 +60,12 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     gfm: true,
     renderer: {
       html(token) {
-        return filterHtml(filterTags(token.text), pageOf(this.parser).elements);
+        return filterHtml(gfmTagfilter(token.text), pageOf(this.parser).elements);
       },
       text(token) {
         // After an inline <pre>, <code>, <kbd> or <script> tag, marked passes text on as raw HTML.
         if (token.type === "text" && token.escaped === true && !token.tokens) {
-          return filterHtml(filterTags(token.text), pageOf(this.parser).elements);
+          return filterHtml(gfmTagfilter(token.text), pageOf(this.parser).elements);
         }
         return false;
       },
@@ -79,7 +79,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
         const html = pageOf(this.parser).as("text", () =>
           Renderer.prototype.image.call(this, dropped ? { ...token, href: "" } : token),
         );
-        return dropped ? html.replace(/^<img src=""/, "<img") : html;
+        return dropped ? withoutSrc(html) : html;
       },
       heading({ tokens, depth }) {
         const page = pageOf(this.parser);
@@ -142,14 +142,20 @@ function copyButton(block: number): string {
   return `<a class="copy" href="${copyHref(block)}" role="button" aria-label="Copy">${icons}</a>`;
 }
 
-const DISALLOWED_TAG =
-  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\v\f\r>]|\/>|$))/gi;
-
-function filterTags(html: string): string {
-  return html.replace(DISALLOWED_TAG, "&lt;");
+// marked exports neither its escape nor its cleanUrl, so its image tag is written by marked and the empty
+// `src` it was given for a dropped URL is taken off again.
+function withoutSrc(imgTag: string): string {
+  return imgTag.replace(/^<img src=""/, "<img");
 }
 
-function slugify(text: string): string {
+const GFM_TAGFILTER =
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[ \t\n\v\f\r>]|\/>|$))/gi;
+
+function gfmTagfilter(html: string): string {
+  return html.replace(GFM_TAGFILTER, "&lt;");
+}
+
+export function slugify(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
