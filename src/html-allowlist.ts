@@ -172,5 +172,10 @@ export const GLOBAL_ATTRIBUTES: ReadonlySet<string> = new Set([
   "width",
 ]);
 
+// Global attributes an element does not keep. The `name` of an <img> makes the image a property of `document`, named
+// access that wins over the document's own properties, such as document.head or document.querySelector, which the
+// page script reads; it is the only allowed element whose name does so.
+export const DROPPED_GLOBAL_ATTRIBUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map([["img", new Set(["name"])]]);
+
 // Attributes whose value is a URL, and `srcset`, whose value is a list of them.
 export const URL_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "src", "cite", "longdesc", "poster"]);

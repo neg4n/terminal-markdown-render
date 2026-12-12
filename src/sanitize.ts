@@ -1,4 +1,10 @@
-import { ALLOWED_ELEMENTS, ELEMENT_ATTRIBUTES, GLOBAL_ATTRIBUTES, URL_ATTRIBUTES } from "./html-allowlist";
+import {
+  ALLOWED_ELEMENTS,
+  DROPPED_GLOBAL_ATTRIBUTES,
+  ELEMENT_ATTRIBUTES,
+  GLOBAL_ATTRIBUTES,
+  URL_ATTRIBUTES,
+} from "./html-allowlist";
 import { lazy } from "./lazy";
 import { PAGE_ID_PREFIX } from "./outline";
 import type { RawElements } from "./raw-elements";
@@ -179,6 +185,7 @@ function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => s
 // An id or name is compared as the browser decodes it, so a character reference cannot spell a page's own id.
 function isAllowed(element: string, { name, value }: Attribute, decode: (value: string) => string): boolean {
   if (!GLOBAL_ATTRIBUTES.has(name) && !ELEMENT_ATTRIBUTES.get(element)?.has(name)) return false;
+  if (DROPPED_GLOBAL_ATTRIBUTES.get(element)?.has(name)) return false;
   if (value === undefined) return true;
   if ((name === "id" || name === "name") && decode(value).startsWith(PAGE_ID_PREFIX)) return false;
   if (URL_ATTRIBUTES.has(name)) return !isDroppedUrl(value);

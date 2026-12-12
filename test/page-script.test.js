@@ -6,7 +6,16 @@ const { test } = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const { joinParts } = require("../dist/page-parts.js");
-const { applyPatch, INSTALL, MARKS, scrollToLine, setGeneration, TOP_LINE } = require("../dist/page-script.js");
+const {
+  applyPatch,
+  GENERATION,
+  generationMeta,
+  INSTALL,
+  MARKS,
+  scrollToLine,
+  setGeneration,
+  TOP_LINE,
+} = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
 const { diagram, highlight, SOURCE } = require("./mixed");
@@ -171,6 +180,27 @@ test("a patch whose blocks give other markers than it numbers is refused", async
   const { patch } = planUpdate(shown, await render("One\n\nTwo more\n", "doc.md", colors));
   assert.equal(dom.window.eval(applyPatch({ ...patch, lines: [...patch.lines, 9] }), 1, 2), false);
   assert.equal(dom.window.eval(applyPatch({ ...patch, html: `${patch.html}<!--line:3-->` }, 1, 2)), false);
+});
+
+test("raw images named after what the page script reads on document leave its functions working", async () => {
+  const render = createPageRenderer({ highlight });
+  const images = ["head", "querySelector", "createTreeWalker", "documentElement", "getElementById"]
+    .map((name) => `<img name="${name}" src="${name}.png">`)
+    .join("\n");
+  const source = `# Title\n\n${images}\n\n## Part\n\ntext\n`;
+  const shown = await render(source, "doc.md", colors);
+  const { window } = new JSDOM(joinParts(shown).replace("<head>", `<head>${generationMeta(7)}`), {
+    runScripts: "outside-only",
+  });
+  window.scrollTo = () => {};
+  Object.defineProperty(window, "scrollY", { value: 100 });
+  window.eval(INSTALL);
+  assert.equal(window.eval(GENERATION), 7);
+  assert.equal(typeof window.eval(TOP_LINE), "number");
+  assert.equal(typeof window.eval(scrollToLine(5)), "number");
+  const { patch } = planUpdate(shown, await render(source.replace("text", "more text"), "doc.md", colors));
+  assert.equal(window.eval(applyPatch(patch, 7, 8)), true);
+  assert.match(window.document.querySelector("main").innerHTML, /more text/);
 });
 
 const DETAILS_PAGE =

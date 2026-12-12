@@ -2,7 +2,9 @@ import type { Patch } from "./plan";
 
 // The functions the app calls in the page. The page's own scripts are blocked, so the app evaluates INSTALL with
 // executeJavaScript once a page has loaded, which defines them under a symbol on window, which no element id can
-// shadow; each later script calls one of them by that name, and throws in a page that has none. `generation` is the
+// shadow; each later script calls one of them by that name, and throws in a page that has none. What they read on
+// `document`, such as document.head, the named images of a page would shadow, so raw HTML keeps no name on an <img>;
+// see html-allowlist.ts. `generation` is the
 // number the app gave the page it served or patched last: the app stamps it in the head of each page it serves, and
 // each patch sets the next.
 //
