@@ -1,5 +1,12 @@
-const SVG_ROOT = /^<svg((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/;
-const ATTRIBUTE = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
+const NAME = /[^\s"'>/=]+/.source;
+const VALUE = /"[^"]*"|'[^']*'|[^\s"'=<>`]+/.source;
+
+function attribute(name: string, value: string): string {
+  return String.raw`\s+${name}(?:\s*=\s*${value})?`;
+}
+
+const SVG_ROOT = new RegExp(String.raw`^<svg((?:${attribute(NAME, `(?:${VALUE})`)})*)\s*(\/?)>`);
+const ATTRIBUTE = new RegExp(attribute(`(${NAME})`, `(${VALUE})`), "g");
 
 export function diagramImage(svg: string): string | null {
   const root = SVG_ROOT.exec(svg);
@@ -24,12 +31,17 @@ function sizedRoot(attributes: string, selfClosing: string): string | null {
   return `<svg${kept} width="${size.width}" height="${size.height}"${selfClosing}>`;
 }
 
-const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// Number() alone would also read "0x10", "Infinity" and "" (as 0).
+const SVG_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function svgNumber(written: string): number | null {
+  return SVG_NUMBER.test(written) ? Number(written) : null;
+}
 
 function viewBoxSize(viewBox: string): { width: number; height: number } | null {
-  const written = viewBox.trim().split(/[\s,]+/);
-  if (written.length !== 4 || !written.every((number) => DECIMAL.test(number))) return null;
-  const [, , width, height] = written.map(Number);
+  const numbers = viewBox.trim().split(/[\s,]+/).map(svgNumber);
+  if (numbers.length !== 4 || !numbers.every((number) => number !== null)) return null;
+  const [, , width, height] = numbers;
   if (width === undefined || height === undefined) return null;
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   return { width, height };
