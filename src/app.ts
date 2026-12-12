@@ -8,7 +8,7 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
-import { Coalesced, newest } from "./coalesce";
+import { Coalesced } from "./coalesce";
 import { parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
@@ -30,6 +30,7 @@ import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer } from "./render";
 import type { PageColors } from "./render";
 import { colorScheme } from "./scheme";
+import { ScrollSync } from "./scroll-sync";
 import { ServedAnswers } from "./served";
 import { decodeSource } from "./source";
 import { startSync } from "./sync";
@@ -39,8 +40,6 @@ const SCHEME = "md";
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
-const SYNC_EVERY_MS = 50;
-const SYNC_SETTLE_MS = 150;
 
 const CSP = [
   "default-src 'none'",
@@ -97,13 +96,6 @@ let navigations = 0;
 let reloadedAfterSave: string | null = null;
 let updateAtLoad = false;
 let lastInput = 0;
-let syncedTo = "";
-// The line an editor last asked for, until the user scrolls the preview. A reload goes back to it.
-let clientLine: number | null = null;
-// Where the user had scrolled the preview before a reload, which would otherwise start at the top.
-let restoreLine: number | null = null;
-let syncSoon: NodeJS.Timeout | undefined;
-let syncSettled: NodeJS.Timeout | undefined;
 
 const root = createRoot({
   onKey(event) {
@@ -124,14 +116,9 @@ followTerminalScheme();
 const cliPid = parsePid(process.env[CLI_PID_ENV]);
 whenAnyExits(cliPid === null ? [process.ppid] : [process.ppid, cliPid], () => root.stop());
 
-const sync = startSync({
-  onConnect(reply) {
-    const shown = fileWatch.real;
-    if (shown) reply({ file: shown });
-  },
-  onPosition({ file: target, line }) {
-    if (target === fileWatch.real) followClient(line);
-  },
+const editors = startSync({
+  onConnect: (reply) => scroll.connected(reply),
+  onPosition: (position) => scroll.editorMoved(position),
 });
 
 protocol.handle(SCHEME, (request) => {
@@ -146,6 +133,7 @@ const view = root.loadURL(documentUrl(mainFile), {
 });
 const page = new PageCalls(view);
 const fileWatch = new FileWatch(requestUpdate);
+const scroll = new ScrollSync(page, editors, () => fileWatch.real);
 view.webContents.on("will-navigate", (event) => {
   if (!keepInPane(event.url)) event.preventDefault();
   else {
@@ -155,7 +143,7 @@ view.webContents.on("will-navigate", (event) => {
 });
 view.webContents.on("input-event", (_event, input) => {
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
-  if (SCROLL_INPUTS.has(input.type)) scheduleSync();
+  if (SCROLL_INPUTS.has(input.type)) scroll.userScrolled();
 });
 view.webContents.on("did-finish-load", () => {
   reloadedAfterSave = null;
@@ -164,9 +152,7 @@ view.webContents.on("did-finish-load", () => {
   page.install();
   follow(view.webContents.getURL());
   takeServed(view.webContents.getURL());
-  const line = clientLine ?? restoreLine;
-  restoreLine = null;
-  if (line !== null) scrollPreview(line);
+  scroll.restore();
 });
 view.onChange((state) => follow(state.url));
 
@@ -198,56 +184,6 @@ async function copyBlock(block: number): Promise<void> {
   if (text !== null) clipboard.writeText(text);
 }
 
-// Syncs at most every SYNC_EVERY_MS while input keeps coming, and again SYNC_SETTLE_MS after it stops, until
-// the position stops changing, so editors get where smooth scrolling comes to rest. Only input in the pane
-// syncs, so a scroll an editor asked for never goes back to the editors.
-function scheduleSync(): void {
-  syncSoon ??= setTimeout(() => {
-    syncSoon = undefined;
-    void syncClients();
-  }, SYNC_EVERY_MS);
-  settleSync();
-}
-
-function settleSync(): void {
-  clearTimeout(syncSettled);
-  syncSettled = setTimeout(async () => {
-    if (await syncClients()) settleSync();
-  }, SYNC_SETTLE_MS);
-}
-
-// Sends the line at the top of the page to every editor when it changed; returns whether it sent.
-async function syncClients(): Promise<boolean> {
-  const shown = fileWatch.real;
-  if (!shown || !sync.hasClients()) return false;
-  const line = await page.topLine();
-  if (line === null) return false;
-  const target = `${line}:${shown}`;
-  if (target === syncedTo) return false;
-  syncedTo = target;
-  clientLine = null;
-  sync.send({ file: shown, line });
-  return true;
-}
-
-function followClient(line: number): void {
-  clientLine = line;
-  scrollPreview(line);
-}
-
-const scrolls = new Coalesced<number>(scrollTo, newest);
-
-function scrollPreview(line: number): void {
-  scrolls.request(line);
-}
-
-async function scrollTo(line: number): Promise<void> {
-  const shown = fileWatch.real;
-  if (!shown) return;
-  const top = await page.scrollToLine(line);
-  if (top !== null && shown === fileWatch.real) syncedTo = `${top}:${shown}`;
-}
-
 function stale(shown: Shown): boolean {
   return screen !== shown || page.isLoading();
 }
@@ -256,32 +192,23 @@ function follow(url: string): void {
   const shown = localMarkdown(url);
   if (!shown) return;
   const followed = fileWatch.follow(shown);
-  if (followed.kind === "retargeted") retargeted(followed.real);
+  if (followed.kind === "retargeted") scroll.retargeted(followed.real);
   if (followed.kind !== "opened") return;
-  // A document opens at its top, so a click or key press that scrolls nothing sends nothing.
-  syncedTo = `1:${followed.real}`;
-  clientLine = null;
-  restoreLine = null;
-  scrolls.forget();
   root.setTitle(path.basename(shown));
-  sync.send({ file: followed.real });
+  scroll.opened(followed.real);
 }
 
 function retarget(): void {
   const followed = fileWatch.retarget();
-  if (followed.kind === "retargeted") retargeted(followed.real);
-}
-
-function retargeted(real: string): void {
-  clientLine = null;
-  sync.send({ file: real });
+  if (followed.kind === "retargeted") scroll.retargeted(followed.real);
 }
 
 async function reload(afterSave = false): Promise<void> {
   leaveScreen();
   navigations += 1;
   reloadedAfterSave = afterSave ? fileWatch.path : null;
-  if (clientLine === null) restoreLine = (await page.topLine()) ?? restoreLine;
+  const remembering = scroll.rememberTop();
+  if (remembering) await remembering;
   page.reload();
 }
 
