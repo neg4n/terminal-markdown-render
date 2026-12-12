@@ -1,4 +1,4 @@
-import type { Lru } from "./lru";
+import type { RenderCache } from "./lru";
 import { paint } from "./paint";
 
 export interface Span {
@@ -23,10 +23,10 @@ export interface Asked {
 
 export class CodeColours {
   readonly #highlight: Highlight;
-  readonly #cache: Lru<HighlightInput, string>;
+  readonly #cache: RenderCache<HighlightInput, string>;
   readonly #inFlight = new Map<HighlightInput, Promise<Colouring>>();
 
-  constructor(highlight: Highlight, cache: Lru<HighlightInput, string>) {
+  constructor(highlight: Highlight, cache: RenderCache<HighlightInput, string>) {
     this.#highlight = highlight;
     this.#cache = cache;
   }

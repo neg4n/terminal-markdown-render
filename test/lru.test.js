@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { createLru, createTextSet, Renders } = require("../dist/lru.js");
+const { createLru, createRenderCache, createTextSet, Renders } = require("../dist/lru.js");
 
 function lengthLru(budget) {
   return createLru({ budget, measure: (_key, value) => value.length });
@@ -72,13 +72,14 @@ test("a text set keeps the texts most recently used within its budget of charact
 
 test("a render that fails keeps nothing, and leaves kept what the last finished render used", () => {
   const renders = new Renders();
-  const lru = createLru({ budget: 0, measure: (_key, value) => value.length, renders });
+  const cache = createRenderCache({ budget: 0, measure: (_key, value) => value.length, renders });
   const finished = renders.begin();
-  lru.set("a", "used", finished);
+  cache.set("a", "used", finished);
   renders.end(finished, true);
   const failed = renders.begin();
-  lru.set("b", "tried", failed);
+  cache.set("b", "tried", failed);
   renders.end(failed, false);
-  assert.equal(lru.get("a"), "used");
-  assert.equal(lru.get("b"), undefined);
+  const reading = renders.begin();
+  assert.equal(cache.get("a", reading), "used");
+  assert.equal(cache.get("b", reading), undefined);
 });

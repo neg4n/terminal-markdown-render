@@ -14,7 +14,7 @@ import { Drawings, type Diagram } from "./drawings";
 import { loadShortcodesFor } from "./emoji";
 import { escapeHtml } from "./html";
 import { ICON_SPRITE } from "./icons";
-import { createLru, Renders, textLength } from "./lru";
+import { createRenderCache, Renders, textLength } from "./lru";
 import { createMarkdown, DIAGRAMS, markLines, type Markdown, type Parsed } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
@@ -81,8 +81,8 @@ export function createRenderer(options: RendererOptions): Render {
 export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGETS }: RendererOptions): RenderParts {
   let markdown: Markdown | undefined;
   const renders = new Renders();
-  const painted = createLru<HighlightInput, string>({ budget: budgets.painted, measure: textLength, renders });
-  const images = createLru<string, string>({ budget: budgets.images, measure: textLength, renders });
+  const painted = createRenderCache<HighlightInput, string>({ budget: budgets.painted, measure: textLength, renders });
+  const images = createRenderCache<string, string>({ budget: budgets.images, measure: textLength, renders });
   const colours = new CodeColours(highlight, painted);
   const drawings = diagram === undefined ? undefined : new Drawings(diagram, images);
   return async (source, title, colors, signal, options) => {

@@ -51,7 +51,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
   const notes = footnotes(plain, nesting.level);
   const front = frontmatter();
   const emoji = emojiExtension(() => writing === "slug");
-  let parsing: number | undefined;
+  let parsing = 0;
   const renderFormula = formulaRenderer(formulaBudget, renders, () => parsing);
   const math = mathExtension(plain, renderFormula);
   const writingAs = <T>(mode: Writing, write: () => T): T => {

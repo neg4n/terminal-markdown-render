@@ -1,5 +1,5 @@
 import { diagramImage } from "./diagram-image";
-import type { Lru } from "./lru";
+import type { RenderCache } from "./lru";
 import type { ColorScheme } from "./scheme";
 
 export type Diagram = (code: string, scheme: ColorScheme) => Promise<string | null>;
@@ -11,10 +11,10 @@ export interface Drawn {
 
 export class Drawings {
   readonly #diagram: Diagram;
-  readonly #cache: Lru<string, string>;
+  readonly #cache: RenderCache<string, string>;
   readonly #inFlight = new Map<string, Promise<Drawn>>();
 
-  constructor(diagram: Diagram, cache: Lru<string, string>) {
+  constructor(diagram: Diagram, cache: RenderCache<string, string>) {
     this.#diagram = diagram;
     this.#cache = cache;
   }

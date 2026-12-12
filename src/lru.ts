@@ -1,16 +1,50 @@
 export interface Lru<Key, Value> {
-  get(key: Key, use?: number): Value | undefined;
-  set(key: Key, value: Value, use?: number): void;
+  get(key: Key): Value | undefined;
+  set(key: Key, value: Value): void;
+  delete(key: Key): boolean;
 }
 
 interface LruOptions<Key, Value> {
   budget: number;
   measure(key: Key, value: Value): number;
-  renders?: Renders;
 }
 
 export function textLength(key: string, value: string): number {
   return key.length + value.length;
+}
+
+export function createLru<Key, Value>({ budget, measure }: LruOptions<Key, Value>): Lru<Key, Value> {
+  const entries = new Map<Key, { value: Value; size: number }>();
+  let total = 0;
+  const remove = (key: Key): boolean => {
+    const entry = entries.get(key);
+    if (!entry) return false;
+    entries.delete(key);
+    total -= entry.size;
+    return true;
+  };
+  return {
+    get(key) {
+      const entry = entries.get(key);
+      if (!entry) return undefined;
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry.value;
+    },
+    set(key, value) {
+      remove(key);
+      const size = measure(key, value);
+      if (size > budget) return;
+      entries.set(key, { value, size });
+      total += size;
+      for (const [oldest, entry] of entries) {
+        if (total <= budget) break;
+        entries.delete(oldest);
+        total -= entry.size;
+      }
+    },
+    delete: remove,
+  };
 }
 
 export class Renders {
@@ -40,68 +74,51 @@ export class Renders {
   }
 }
 
-interface Entry<Value> {
+export interface RenderCache<Key, Value> {
+  get(key: Key, use: number): Value | undefined;
+  set(key: Key, value: Value, use: number): void;
+}
+
+interface Pinnable<Value> {
   value: Value;
   size: number;
   users: number[];
 }
 
-export function createLru<Key, Value>({ budget, measure, renders }: LruOptions<Key, Value>): Lru<Key, Value> {
-  const entries = new Map<Key, Entry<Value>>();
-  const kept = new Map<Key, Entry<Value>>();
-  let total = 0;
-  const remove = (key: Key): void => {
-    const entry = entries.get(key);
-    if (entry) {
-      entries.delete(key);
-      total -= entry.size;
-    }
-    kept.delete(key);
-  };
-  const add = (key: Key, entry: Entry<Value>): void => {
-    entries.set(key, entry);
-    total += entry.size;
-  };
-  const trim = (): void => {
-    for (const [oldest, { size }] of entries) {
-      if (total <= budget) break;
-      entries.delete(oldest);
-      total -= size;
-    }
-  };
-  const keep = (key: Key, entry: Entry<Value>, use: number): void => {
-    if (entries.delete(key)) total -= entry.size;
-    entry.users = entry.users.filter((user) => user !== use && renders?.keeps(user));
+export function createRenderCache<Key, Value>({
+  budget,
+  measure,
+  renders,
+}: LruOptions<Key, Value> & { renders: Renders }): RenderCache<Key, Value> {
+  const unpinned = createLru<Key, Pinnable<Value>>({ budget, measure: (_key, { size }) => size });
+  const pinned = new Map<Key, Pinnable<Value>>();
+  const pin = (key: Key, entry: Pinnable<Value>, use: number): void => {
+    unpinned.delete(key);
+    entry.users = entry.users.filter((user) => user !== use && renders.keeps(user));
     entry.users.push(use);
-    kept.set(key, entry);
+    pinned.set(key, entry);
   };
-  renders?.watch(() => {
-    for (const [key, entry] of kept) {
+  renders.watch(() => {
+    for (const [key, entry] of pinned) {
       entry.users = entry.users.filter((user) => renders.keeps(user));
       if (entry.users.length > 0) continue;
-      kept.delete(key);
-      if (entry.size <= budget) add(key, entry);
+      pinned.delete(key);
+      unpinned.set(key, entry);
     }
-    trim();
   });
   return {
     get(key, use) {
-      const entry = kept.get(key) ?? entries.get(key);
+      const entry = pinned.get(key) ?? unpinned.get(key);
       if (!entry) return undefined;
-      if (use !== undefined && renders?.keeps(use)) keep(key, entry, use);
-      else if (entries.delete(key)) entries.set(key, entry);
+      if (renders.keeps(use)) pin(key, entry, use);
       return entry.value;
     },
     set(key, value, use) {
-      remove(key);
+      unpinned.delete(key);
+      pinned.delete(key);
       const entry = { value, size: measure(key, value), users: [] };
-      if (use !== undefined && renders?.keeps(use)) {
-        keep(key, entry, use);
-        return;
-      }
-      if (entry.size > budget) return;
-      add(key, entry);
-      trim();
+      if (renders.keeps(use)) pin(key, entry, use);
+      else unpinned.set(key, entry);
     },
   };
 }

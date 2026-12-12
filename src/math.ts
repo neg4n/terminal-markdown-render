@@ -5,7 +5,7 @@ import type { MarkedExtension, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
 import { lazy } from "./lazy";
-import { createLru, textLength, type Renders } from "./lru";
+import { createRenderCache, textLength, type Renders } from "./lru";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -137,8 +137,8 @@ export type FormulaRenderer = (tex: string, display: boolean) => string | null;
 
 // KaTeX shows a formula it cannot parse as an error, but it can still throw, as a stack overflow does for a few
 // thousand nested square roots; such a formula is not kept, since that can depend on the stack it was rendered on.
-export function formulaRenderer(budget: number, renders: Renders, use: () => number | undefined): FormulaRenderer {
-  const rendered = createLru<string, string>({ budget, measure: textLength, renders });
+export function formulaRenderer(budget: number, renders: Renders, use: () => number): FormulaRenderer {
+  const rendered = createRenderCache<string, string>({ budget, measure: textLength, renders });
   return (tex, display) => {
     const key = `${display ? "display" : "inline"}:${tex}`;
     const cached = rendered.get(key, use());
