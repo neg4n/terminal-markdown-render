@@ -46,3 +46,6 @@ jobs:
 
       - name: Build package
         run: pnpm build
+
+      - name: Run tests
+        run: pnpm test

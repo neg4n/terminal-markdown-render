@@ -1,0 +1,23 @@
+import { CHECK_PATHS, COPY_PATHS, LINK_PATHS } from "./octicons";
+import { PAGE_ID_PREFIX } from "./outline";
+
+export type Icon = "link" | "copy" | "check";
+
+const ICON_PATHS: ReadonlyMap<Icon, string> = new Map([
+  ["link", LINK_PATHS],
+  ["copy", COPY_PATHS],
+  ["check", CHECK_PATHS],
+]);
+
+function iconId(icon: Icon): string {
+  return `${PAGE_ID_PREFIX}icon-${icon}`;
+}
+
+export function iconUse(icon: Icon): string {
+  return `<svg aria-hidden="true" width="16" height="16"><use href="#${iconId(icon)}"/></svg>`;
+}
+
+const SYMBOLS = [...ICON_PATHS]
+  .map(([icon, paths]) => `<symbol id="${iconId(icon)}" viewBox="0 0 16 16">${paths}</symbol>`)
+  .join("");
+export const ICON_SPRITE = `<svg aria-hidden="true" width="0" height="0" style="position: absolute">${SYMBOLS}</svg>`;

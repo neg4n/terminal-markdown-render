@@ -7,15 +7,27 @@ import { parseArgs } from "node:util";
 import { callerTty, cannotOpenPanes, detect } from "@zenbu-labs/pixel/terminal";
 import type { Direction } from "@zenbu-labs/pixel/terminal";
 
+import { CLI_PID_ENV } from "./alive";
+import { fileProblem, placement } from "./args";
+import { forwardSignals } from "./signals";
+
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
+       terminal-markdown-render --skill
 
 Previews a Markdown file in this terminal pane. With --split, or when stdout is
 not a terminal, the preview opens in a new pane next to this one.
 
+AI agents: run terminal-markdown-render --skill to print the usage guidelines.
+
 Keys: q or ctrl+c quits.
 `;
 
+const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
+
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
+
+const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
+const KILL_AFTER_MS = 3000;
 
 interface Options {
   file: string;
@@ -26,16 +38,22 @@ interface Options {
 main().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
 
 async function main(): Promise<void> {
-  const options = parseOptions(process.argv.slice(2));
-  if (options.split || !process.stdout.isTTY) {
+  const commandLine = parseCommandLine(process.argv.slice(2));
+  if (commandLine.values.skill) {
+    process.stdout.write(fs.readFileSync(SKILL));
+    return;
+  }
+  const options = parseOptions(commandLine);
+  const where = placement(options, process.stdout.isTTY);
+  if (where.kind === "invalid") fail(where.reason);
+  if (where.kind === "pane") {
     await openPane(options);
     return;
   }
   process.exit(await preview(options.file));
 }
 
-function parseOptions(argv: string[]): Options {
-  const { values, positionals } = parseCommandLine(argv);
+function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLine>): Options {
   if (values.help) {
     process.stdout.write(USAGE);
     process.exit(0);
@@ -43,7 +61,8 @@ function parseOptions(argv: string[]): Options {
   const [input, ...extra] = positionals;
   if (!input || extra.length > 0) fail(USAGE.trimEnd());
   const file = path.resolve(input);
-  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) fail(`no such file: ${file}`);
+  const problem = fileProblem(file);
+  if (problem) fail(problem);
   return { file, split: parseDirection(values.split), size: parseSize(values.size) };
 }
 
@@ -56,6 +75,7 @@ function parseCommandLine(argv: string[]) {
         split: { type: "string" },
         size: { type: "string" },
         help: { type: "boolean", short: "h" },
+        skill: { type: "boolean" },
       },
     });
   } catch (error) {
@@ -109,7 +129,11 @@ function withRexSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 function preview(file: string): Promise<number> {
   const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
   const app = path.join(__dirname, "app.js");
-  const child = spawn(process.execPath, [pixel, app, "--", file], { stdio: "inherit" });
+  const child = spawn(process.execPath, [pixel, app, "--", file], {
+    stdio: "inherit",
+    env: { ...process.env, [CLI_PID_ENV]: String(process.pid) },
+  });
+  forwardSignals({ child, signals: FORWARDED_SIGNALS, source: process, graceMs: KILL_AFTER_MS });
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code ?? 1));

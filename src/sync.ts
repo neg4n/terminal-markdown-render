@@ -3,6 +3,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { isAlive } from "./alive";
+
 // Scroll sync with editors. Each preview listens on <state dir>/terminal-markdown-render/<pid>.sock and speaks
 // JSON lines: {"file"} says which file the preview shows, {"file", "line"} says which source line is at the top
 // of a view of that file. Sync is optional, so no failure here reaches the app.
@@ -28,6 +30,10 @@ interface SyncOptions {
 }
 
 const SOCKET = /^(\d+)\.sock$/;
+const MAX_LINE_BYTES = 64 * 1024;
+const MAX_CLIENTS = 64;
+const MAX_QUEUED_BYTES = 1024 * 1024;
+const NEWLINE = 0x0a;
 
 export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
   const dir = socketDir();
@@ -43,6 +49,7 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
     });
     onConnect((message) => write(client, message));
   });
+  server.maxConnections = MAX_CLIENTS;
   server.on("error", () => {});
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -55,6 +62,7 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    process.off("exit", close);
     for (const client of clients) client.destroy();
     server.close();
     try {
@@ -96,22 +104,22 @@ function entries(dir: string): string[] {
   }
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-}
-
 function readLines(socket: net.Socket, onLine: (line: string) => void): void {
-  let buffered = "";
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk: string) => {
-    const lines = (buffered + chunk).split("\n");
-    buffered = lines.pop() ?? "";
-    for (const line of lines) onLine(line);
+  let pending: Buffer[] = [];
+  let pendingBytes = 0;
+  socket.on("data", (chunk: Buffer) => {
+    let start = 0;
+    for (let end = chunk.indexOf(NEWLINE); end >= 0; end = chunk.indexOf(NEWLINE, start)) {
+      if (pendingBytes + end - start > MAX_LINE_BYTES) break;
+      pending.push(chunk.subarray(start, end));
+      onLine(Buffer.concat(pending).toString("utf8"));
+      pending = [];
+      pendingBytes = 0;
+      start = end + 1;
+    }
+    pending.push(chunk.subarray(start));
+    pendingBytes += chunk.length - start;
+    if (pendingBytes > MAX_LINE_BYTES) socket.destroy();
   });
 }
 
@@ -129,5 +137,7 @@ function parsePosition(line: string): Position | null {
 }
 
 function write(client: net.Socket, message: Shown | Position): void {
-  if (client.writable) client.write(`${JSON.stringify(message)}\n`);
+  if (!client.writable) return;
+  client.write(`${JSON.stringify(message)}\n`);
+  if (client.writableLength > MAX_QUEUED_BYTES) client.destroy();
 }
