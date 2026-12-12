@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
 import type { Diagram } from "./drawings";
+import { logLine } from "./log";
 import { createTextSet } from "./lru";
 import { queueCalls, retryOnce, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
 import type { ColorScheme } from "./scheme";
@@ -39,9 +40,6 @@ export function createDiagrams(): Diagrams {
     if (drawer && !drawer.window.isDestroyed()) drawer.window.destroy();
     drawer = null;
   };
-  const log = (line: string): void => {
-    fs.writeSync(2, `terminal-markdown-render: ${line}\n`);
-  };
   const drawOnce = async ({ code, scheme }: DiagramCall): Promise<string | null> => {
     const { ready } = (drawer ??= openDrawer());
     const page = await timeLimit(() => ready, START_UP_MS, discard, "starting the diagram window").catch(
@@ -72,11 +70,13 @@ export function createDiagrams(): Diagrams {
       return await draw({ code, scheme });
     } catch (error) {
       if (error instanceof TimedOut) {
-        log(`a Mermaid diagram timed out: ${error.message}`);
+        logLine(`a Mermaid diagram timed out: ${error.message}`);
         tooSlow.add(code);
         return null;
       }
-      if (!failed) log(`Mermaid diagrams are off: ${error instanceof StartUpTimedOut ? error.message : String(error)}`);
+      if (!failed) {
+        logLine(`Mermaid diagrams are off: ${error instanceof StartUpTimedOut ? error.message : String(error)}`);
+      }
       failed = true;
       discard();
       return null;

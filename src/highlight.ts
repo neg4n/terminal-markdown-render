@@ -4,6 +4,7 @@ import path from "node:path";
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
 import type { Highlight, Span } from "./code-colours";
+import { logLine } from "./log";
 import { createTextSet } from "./lru";
 import { queueCalls, retryOnce, splitByLength, TimedOut, timeLimit, TOO_SLOW_BUDGET } from "./queue";
 
@@ -34,11 +35,8 @@ export function createHighlighter(): Highlighter {
     if (lexer && !lexer.window.isDestroyed()) lexer.window.destroy();
     lexer = null;
   };
-  const log = (line: string): void => {
-    fs.writeSync(2, `terminal-markdown-render: ${line}\n`);
-  };
   const turnOff = (reason: string): void => {
-    if (!failed) log(`code highlighting is off: ${reason}`);
+    if (!failed) logLine(`code highlighting is off: ${reason}`);
     failed = true;
     discard();
   };
@@ -66,7 +64,7 @@ export function createHighlighter(): Highlighter {
       if (error instanceof StartUpTimedOut) {
         turnOff(error.message);
       } else if (error instanceof TimedOut) {
-        log(`code highlighting timed out: ${error.message}`);
+        logLine(`code highlighting timed out: ${error.message}`);
         return "timed out";
       } else {
         turnOff(String(error));
