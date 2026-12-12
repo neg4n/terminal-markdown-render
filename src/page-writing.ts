@@ -1,6 +1,7 @@
 import { Parser } from "marked";
 import type { MarkedOptions, Renderer, TextRenderer, Token } from "marked";
 
+import type { Citations } from "./footnotes";
 import type { OutlineHeading } from "./outline";
 import { RawElements } from "./raw-elements";
 import type { PreparedCode } from "./render";
@@ -10,16 +11,18 @@ export type Writing = "html" | "slug" | "text";
 export class PageWriting {
   readonly use: number;
   readonly code: PreparedCode;
+  readonly citations: Citations | undefined;
   readonly headings: OutlineHeading[] = [];
   readonly slugs: Map<string, number>;
   readonly elements = new RawElements();
   codeBlocks = 0;
   #writing: Writing = "html";
 
-  constructor({ use, code, reserved }: { use: number; code: PreparedCode; reserved: readonly string[] }) {
+  constructor({ use, code, citations }: { use: number; code: PreparedCode; citations: Citations | undefined }) {
     this.use = use;
     this.code = code;
-    this.slugs = new Map(reserved.map((id) => [id, 0]));
+    this.citations = citations;
+    this.slugs = new Map((citations?.reservedIds() ?? []).map((id) => [id, 0]));
   }
 
   get writing(): Writing {

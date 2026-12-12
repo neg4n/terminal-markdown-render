@@ -180,11 +180,7 @@ async function toHtml(
   await (diagramMs === undefined ? drawn : settlesWithin(drawn, diagramMs));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
-  const page = new PageWriting({
-    use: painters.use,
-    code: { painted, images },
-    reserved: section ? footnotes.ids(section) : [],
-  });
+  const page = new PageWriting({ use: painters.use, code: { painted, images }, citations });
   const { blocks, notes, endLine, balanced, headings } = parse(tokens, section, end, page);
   if (balanced) {
     return { content: { kind: "patchable", blocks, tail: { line: endLine, html: notes } }, headings, math, later };

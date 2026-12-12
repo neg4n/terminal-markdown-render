@@ -7,8 +7,6 @@ import { pageOf } from "./page-writing";
 interface Definition {
   readonly label: string;
   readonly content: Token[];
-  references: string[];
-  number: number;
 }
 
 interface Reference {
@@ -17,21 +15,31 @@ interface Reference {
   readonly id: string;
 }
 
+export interface CitedNote {
+  readonly definition: Definition;
+  readonly number: number;
+  readonly references: readonly string[];
+}
+
 export interface Citations {
   cite(token: Token): void;
   section(walk: (content: Token[]) => void): Tokens.Generic | undefined;
+  reference(token: Token): Reference | undefined;
+  cited(): readonly CitedNote[];
+  reservedIds(): string[];
 }
 
 export interface Footnotes {
   extension: MarkedExtension;
   citations(tokens: Token[]): Citations | undefined;
-  ids(section: Tokens.Generic): string[];
 }
 
 const SECTION_ID = "footnote-label";
 
-const DEFINITION = /^ {0,3}\[\^([^\]\s]{1,200})\]:[ \t]*/;
-const REFERENCE = /^\[\^([^\]\s]{1,200})\]/;
+const MAX_LABEL_LENGTH = 200;
+const LABEL = `[^\\]\\s]{1,${MAX_LABEL_LENGTH}}`;
+const DEFINITION = new RegExp(`^ {0,3}\\[\\^(${LABEL})\\]:[ \\t]*`);
+const REFERENCE = new RegExp(`^\\[\\^(${LABEL})\\]`);
 const INDENTED = /^(?: {4}|\t)/;
 const BLANK = /^[ \t]*$/;
 const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\||(?:[-*_][ \t]*){3,}$)/;
@@ -39,8 +47,6 @@ const INTERRUPT = /^ {0,3}(?:[-*+] |\d{1,9}[.)] |#{1,6}(?:[ \t]|$)|>|```|~~~|<|\
 export function footnotes(level: NestingLimit["level"]): Footnotes {
   const definitionsByDocument = new WeakMap<Token[], Map<string, Definition>>();
   const targets = new WeakMap<object, Definition>();
-  const references = new WeakMap<object, Reference>();
-  const sections = new WeakMap<Tokens.Generic, readonly Definition[]>();
 
   function definitionsFor(document: Token[]): Map<string, Definition> {
     const definitions = definitionsByDocument.get(document) ?? new Map<string, Definition>();
@@ -59,7 +65,7 @@ export function footnotes(level: NestingLimit["level"]): Footnotes {
           const definitions = definitionsFor(this.lexer.tokens);
           const key = normalize(definition.label);
           const content = level(this.lexer, () => this.lexer.blockTokens(definition.text, []));
-          if (!definitions.has(key)) definitions.set(key, { label: definition.label, content, references: [], number: 0 });
+          if (!definitions.has(key)) definitions.set(key, { label: definition.label, content });
           return { type: "footnoteDefinition", raw: definition.raw };
         },
         renderer: () => "",
@@ -80,9 +86,10 @@ export function footnotes(level: NestingLimit["level"]): Footnotes {
           return token;
         },
         renderer(token) {
-          const reference = references.get(token);
+          const page = pageOf(this.parser);
+          const reference = page.citations?.reference(token);
           if (!reference) return false;
-          if (pageOf(this.parser).writing !== "html") return String(reference.number);
+          if (page.writing !== "html") return String(reference.number);
           return (
             `<sup><a href="#fn-${escapeHtml(reference.label)}" id="${escapeHtml(reference.id)}" data-footnote-ref ` +
             `aria-describedby="footnote-label">${reference.number}</a></sup>`
@@ -91,10 +98,10 @@ export function footnotes(level: NestingLimit["level"]): Footnotes {
       },
       {
         name: "footnotes",
-        renderer(token) {
-          const cited = sections.get(token);
+        renderer() {
+          const cited = pageOf(this.parser).citations?.cited();
           if (!cited) return false;
-          const items = cited.map((definition, index) => item(definition, index + 1, this.parser.parse(definition.content)));
+          const items = cited.map((note) => item(note, this.parser.parse(note.definition.content)));
           return (
             `<section data-footnotes class="footnotes"><h2 id="${SECTION_ID}" class="sr-only">Footnotes</h2>\n` +
             `<ol>\n${items.join("")}</ol>\n</section>\n`
@@ -106,37 +113,51 @@ export function footnotes(level: NestingLimit["level"]): Footnotes {
 
   function citations(tokens: Token[]): Citations | undefined {
     if ((definitionsByDocument.get(tokens)?.size ?? 0) === 0) return undefined;
-    const cited: Definition[] = [];
-    const used = new Set<string>();
-    const cite = (token: Token): void => {
+    return documentCitations(targets);
+  }
+
+  return { extension, citations };
+}
+
+function documentCitations(targets: WeakMap<object, Definition>): Citations {
+  const cited: (CitedNote & { readonly references: string[] })[] = [];
+  const notes = new Map<Definition, CitedNote & { readonly references: string[] }>();
+  const references = new Map<Token, Reference>();
+  const used = new Set<string>();
+  return {
+    cite(token) {
       const definition = targets.get(token);
       if (!definition) return;
-      if (definition.number === 0) definition.number = cited.push(definition);
-      const occurrence = definition.references.length + 1;
+      let note = notes.get(definition);
+      if (!note) {
+        note = { definition, number: cited.length + 1, references: [] };
+        cited.push(note);
+        notes.set(definition, note);
+      }
+      const occurrence = note.references.length + 1;
       const id = uniqueId(used, `fnref-${definition.label}${occurrence > 1 ? `-${occurrence}` : ""}`);
-      definition.references.push(id);
-      references.set(token, { label: definition.label, number: definition.number, id });
-    };
-    const section = (walk: (content: Token[]) => void): Tokens.Generic | undefined => {
+      note.references.push(id);
+      references.set(token, { label: definition.label, number: note.number, id });
+    },
+    section(walk) {
       for (let index = 0; index < cited.length; index++) {
-        const definition = cited[index];
-        if (definition) walk(definition.content);
+        const note = cited[index];
+        if (note) walk(note.definition.content);
       }
       if (cited.length === 0) return undefined;
-      const token = { type: "footnotes", raw: "", tokens: cited.flatMap((definition) => definition.content) };
-      sections.set(token, cited);
-      return token;
-    };
-    return { cite, section };
-  }
-
-  function ids(section: Tokens.Generic): string[] {
-    const reserved = [SECTION_ID];
-    for (const { label, references } of sections.get(section) ?? []) reserved.push(`fn-${label}`, ...references);
-    return reserved;
-  }
-
-  return { extension, citations, ids };
+      return { type: "footnotes", raw: "", tokens: cited.flatMap(({ definition }) => definition.content) };
+    },
+    reference(token) {
+      return references.get(token);
+    },
+    cited() {
+      return cited;
+    },
+    reservedIds() {
+      if (cited.length === 0) return [];
+      return [SECTION_ID, ...cited.flatMap((note) => [`fn-${note.definition.label}`, ...note.references])];
+    },
+  };
 }
 
 function uniqueId(used: Set<string>, base: string): string {
@@ -146,9 +167,9 @@ function uniqueId(used: Set<string>, base: string): string {
   return id;
 }
 
-function item(definition: Definition, number: number, html: string): string {
+function item({ definition, number, references }: CitedNote, html: string): string {
   const label = escapeHtml(definition.label);
-  const backLinks = definition.references.map((id, index) => {
+  const backLinks = references.map((id, index) => {
     const suffix = index === 0 ? "" : `-${index + 1}`;
     const mark = index === 0 ? "↩" : `↩<sup>${index + 1}</sup>`;
     return (
