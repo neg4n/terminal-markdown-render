@@ -25,9 +25,10 @@ import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
 import { PageCalls } from "./page-calls";
 import { generationMeta } from "./page-script";
 import { joinParts, type PageParts } from "./page-parts";
+import { PageRenders, type Purpose, type Rendered } from "./page-renders";
 import { changesNothing, planUpdate } from "./plan";
 import { createPageRenderer } from "./render";
-import type { Late, PageColors, RenderedParts } from "./render";
+import type { PageColors } from "./render";
 import { colorScheme } from "./scheme";
 import { ServedAnswers } from "./served";
 import { decodeSource } from "./source";
@@ -40,9 +41,6 @@ const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
 const SYNC_EVERY_MS = 50;
 const SYNC_SETTLE_MS = 150;
-const HIGHLIGHT_WAIT_MS = 30;
-const DIAGRAM_WAIT_MS = 30;
-const FIRST_PAGE_WAITS = { highlightMs: HIGHLIGHT_WAIT_MS, diagramMs: DIAGRAM_WAIT_MS };
 
 const CSP = [
   "default-src 'none'",
@@ -62,7 +60,9 @@ const mainFile = path.resolve(file);
 
 const highlighter = createHighlighter();
 const diagrams = createDiagrams();
-const render = createPageRenderer({ highlight: highlighter, diagram: diagrams });
+const renders = new PageRenders(createPageRenderer({ highlight: highlighter, diagram: diagrams }), () =>
+  pageColors(root.info.colors),
+);
 // The hidden windows take most of a second to start.
 void startWindowsFor(mainFile).catch(() => {});
 
@@ -72,22 +72,9 @@ async function startWindowsFor(target: string): Promise<void> {
   if (needs.highlight) highlighter.start();
   if (needs.diagram) diagrams.start();
 }
-interface Rendered {
-  parts: PageParts;
-  source: string;
-  later: Promise<Late>[];
-  controller: AbortController;
-}
 interface Answer {
   stat: string;
   page: Rendered | null;
-}
-interface Rendering {
-  source: string;
-  colorsKey: string;
-  waitsForDiagrams: boolean;
-  controller: AbortController;
-  page: Promise<Rendered>;
 }
 
 type Reading =
@@ -103,7 +90,6 @@ interface Shown {
   controller: AbortController;
 }
 
-const rendering = new Map<string, Rendering>();
 const served = new ServedAnswers<Answer>();
 let screen: Shown | null = null;
 let generations = 0;
@@ -327,7 +313,7 @@ async function update(): Promise<void> {
   const shown = screen;
   if (!shown || shown.file !== fileWatch.path) return reload(true);
   shown.controller.abort();
-  const reading = await readPage(shown.file, true);
+  const reading = await readPage(shown.file, "saved page");
   if (stale(shown)) {
     requestUpdate();
     return;
@@ -339,20 +325,15 @@ async function update(): Promise<void> {
 async function followUp(): Promise<void> {
   const shown = screen;
   if (!shown) return;
-  const { controller } = shown;
-  let rendered: RenderedParts;
+  let rendered: Rendered;
   try {
-    rendered = await render(shown.source, path.basename(shown.file), pageColors(root.info.colors), {
-      signal: controller.signal,
-      waits: FIRST_PAGE_WAITS,
-    });
+    rendered = await renders.again(shown);
   } catch (error) {
-    if (controller.signal.aborted) return;
+    if (shown.controller.signal.aborted) return;
     throw error;
   }
   if (stale(shown) || updates.waiting === "save") return;
-  const { later, ...parts } = rendered;
-  return patchScreen(shown, { parts, source: shown.source, later, controller }, false);
+  return patchScreen(shown, rendered, false);
 }
 
 async function patchScreen(shown: Shown, next: Rendered, afterSave: boolean): Promise<void> {
@@ -414,7 +395,7 @@ function stamped(html: string, generation: number): string {
 async function serve(target: string): Promise<Response> {
   if (!isMarkdown(target)) return serveFile(target);
   const navigation = navigations;
-  const reading = await readPage(target, target === reloadedAfterSave);
+  const reading = await readPage(target, target === reloadedAfterSave ? "saved page" : "first page");
   switch (reading.kind) {
     case "page": {
       const generation = ++generations;
@@ -432,45 +413,16 @@ async function serve(target: string): Promise<Response> {
   }
 }
 
-async function readPage(target: string, waitsForDiagrams: boolean): Promise<Reading> {
+async function readPage(target: string, purpose: Purpose): Promise<Reading> {
   const read = await readSource(target);
   if (read.kind === "notice") return read;
-  const job = renderingOf(target, read.source, pageColors(root.info.colors), waitsForDiagrams);
+  const job = renders.of(target, read.source, purpose);
   try {
     return { kind: "page", page: await job.page, stat: read.stat };
   } catch (error) {
     if (job.controller.signal.aborted) return { kind: "stopped" };
     return { kind: "notice", notice: renderFailure(error), stat: read.stat };
   }
-}
-
-function renderingOf(target: string, source: string, colors: PageColors, waitsForDiagrams: boolean): Rendering {
-  const colorsKey = JSON.stringify(colors);
-  const current = rendering.get(target);
-  if (current?.source === source && current.colorsKey === colorsKey) {
-    if (current.waitsForDiagrams || !waitsForDiagrams) return current;
-  } else current?.controller.abort();
-  const controller = new AbortController();
-  const waits = waitsForDiagrams ? { highlightMs: HIGHLIGHT_WAIT_MS } : FIRST_PAGE_WAITS;
-  const job: Rendering = {
-    source,
-    colorsKey,
-    waitsForDiagrams,
-    controller,
-    page: (async () => {
-      const title = path.basename(target);
-      const first = await render(source, title, colors, { signal: controller.signal, waits });
-      const done = first.kind === "patchable" || first.later.length === 0;
-      const { later, ...parts } = done ? first : await render(source, title, colors, { signal: controller.signal });
-      return { parts, source, later, controller };
-    })(),
-  };
-  rendering.set(target, job);
-  const forget = (): void => {
-    if (rendering.get(target) === job) rendering.delete(target);
-  };
-  job.page.then(forget, forget);
-  return job;
 }
 
 async function serveFile(target: string): Promise<Response> {
