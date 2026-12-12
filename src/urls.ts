@@ -15,13 +15,26 @@ export function inPageHref(href: string): string {
 }
 
 function schemeOf(href: string): string {
-  const url = href
+  return schemeAtStart(trimLeadingControls(stripTabsAndNewlines(decodeCharacterReferences(href))));
+}
+
+function decodeCharacterReferences(value: string): string {
+  return value
     .replace(/&#(?:[xX]([0-9a-fA-F]+)|(\d+));?/g, (_reference, hex: string | undefined, decimal: string | undefined) =>
       characterAt(hex === undefined ? Number(decimal) : Number.parseInt(hex, 16)),
     )
-    .replace(/&(colon|Tab|NewLine);/g, (_reference, name: string) => NAMED_CHARACTERS[name] ?? "")
-    .replace(/[\t\n\r]/g, "")
-    .replace(/^[\0-\x20]+/, "");
+    .replace(/&(colon|Tab|NewLine);/g, (_reference, name: string) => NAMED_CHARACTERS[name] ?? "");
+}
+
+function stripTabsAndNewlines(url: string): string {
+  return url.replace(/[\t\n\r]/g, "");
+}
+
+function trimLeadingControls(url: string): string {
+  return url.replace(/^[\0-\x20]+/, "");
+}
+
+function schemeAtStart(url: string): string {
   return /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url)?.[1]?.toLowerCase() ?? "";
 }
 
