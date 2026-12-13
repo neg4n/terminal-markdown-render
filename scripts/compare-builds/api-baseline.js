@@ -1,6 +1,8 @@
 const path = require("node:path");
 
-module.exports = function baselineApi(root) {
+const BASELINE_COMMIT = "4cc733a";
+
+function baselineApi(root) {
   const dist = (name) => require(path.join(root, "dist", name));
   const render = dist("render.js");
   const { joinParts } = dist("page-parts.js");
@@ -62,7 +64,9 @@ module.exports = function baselineApi(root) {
       return { createHighlighter, createDiagrams, canonicalScript: (text) => text };
     },
   };
-};
+}
+
+module.exports = Object.assign(baselineApi, { BASELINE_COMMIT });
 
 function between(text, start, end) {
   return text.startsWith(start) && text.endsWith(end) ? text.slice(start.length, -end.length) : "";

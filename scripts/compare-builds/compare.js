@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+const { BASELINE_COMMIT } = require("./api-baseline");
 const { largeCorpus, smallCorpus } = require("./corpus");
 const { compareChains, rendererRun } = require("./renderer-matrix");
 
@@ -31,7 +32,23 @@ function parseArgs(argv) {
   for (const root of [options.baseline, options.current]) {
     if (!fs.existsSync(path.join(root, "dist", "render.js"))) usage(`${root} has no build: run pnpm build there`);
   }
+  if (options.current !== options.baseline) refuseOtherBaselineCommit(options.baseline);
   return options;
+}
+
+function refuseOtherBaselineCommit(root) {
+  let commit;
+  try {
+    commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  } catch {
+    usage(`${root} is not a git checkout: --baseline must be a checkout of commit ${BASELINE_COMMIT}`);
+  }
+  if (!commit.startsWith(BASELINE_COMMIT)) {
+    usage(
+      `${root} is at commit ${commit.slice(0, 7)}, but api-baseline.js reads the build of commit ` +
+        `${BASELINE_COMMIT}: check out ${BASELINE_COMMIT} there and run pnpm build`,
+    );
+  }
 }
 
 function usage(problem) {
