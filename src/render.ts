@@ -43,8 +43,8 @@ export interface PageColors {
 }
 
 export interface Waits {
-  highlightMs?: number;
-  diagramMs?: number;
+  highlightMs: number;
+  diagramMs: number;
 }
 
 export interface RenderOptions {
@@ -100,7 +100,7 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
   const images = createRenderCache<string, string>({ budget: budgets.images, measure: textLength, renders });
   const colours = new CodeColours(highlight, painted);
   const drawings = diagram === undefined ? undefined : new Drawings(diagram, images);
-  return async (source, title, colors, { signal, waits = {} } = {}) => {
+  return async (source, title, colors, { signal, waits = { highlightMs: Infinity, diagramMs: Infinity } } = {}) => {
     markdown ??= createMarkdown(budgets.formulas, renders);
     const use = renders.begin();
     let finished = false;
@@ -178,7 +178,7 @@ async function toHtml(
   const undrawn = new Set(drawings);
   for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
   const drawn = Promise.all(drawings);
-  await (diagramMs === undefined ? drawn : settlesWithin(drawn, diagramMs));
+  await (diagramMs === Infinity ? drawn : settlesWithin(drawn, diagramMs));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
   const page = new PageWriting({ use: painters.use, code: { painted, images }, citations });
@@ -234,7 +234,7 @@ async function highlightBlocks(
   tokens: Tokens.Code[],
   { colours, use }: BlockPainters,
   signal: AbortSignal | undefined,
-  wait: number | undefined,
+  wait: number,
 ): Promise<{ painted: PreparedCode["painted"]; highlighting: Promise<Late> | null }> {
   const painted = new Map<Tokens.Code, string>();
   const missed: Tokens.Code[] = [];
@@ -249,7 +249,7 @@ async function highlightBlocks(
     }
   }
   const asked = colours.paint([...new Set(missed.map(({ text }) => text))], { use, signal });
-  const done = wait === undefined ? await asked.done.then(() => true) : await settlesWithin(asked.done, wait);
+  const done = wait === Infinity ? await asked.done.then(() => true) : await settlesWithin(asked.done, wait);
   for (const token of missed) {
     const painting = asked.painted.get(token.text);
     if (painting !== undefined) painted.set(token, painting);

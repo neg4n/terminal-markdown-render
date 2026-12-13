@@ -12,12 +12,14 @@ export interface Rendered {
 
 export type Purpose = "first page" | "saved page";
 
-const WAITS: Record<Purpose, Waits> = {
-  "first page": { highlightMs: 30, diagramMs: 30 },
-  "saved page": { highlightMs: 30 },
-};
+type Pass = Purpose | "follow-up" | "complete page";
 
-const UNTIL_COMPLETE: Waits = {};
+const WAITS: Record<Pass, Waits> = {
+  "first page": { highlightMs: 30, diagramMs: 30 },
+  "saved page": { highlightMs: 30, diagramMs: Infinity },
+  "follow-up": { highlightMs: 30, diagramMs: 30 },
+  "complete page": { highlightMs: Infinity, diagramMs: Infinity },
+};
 
 export interface RenderJob {
   readonly page: Promise<Rendered>;
@@ -80,7 +82,7 @@ export class PageRenders {
     const { file, source, controller } = shown;
     const { later, ...parts } = await this.#render(source, path.basename(file), this.#colors(), {
       signal: controller.signal,
-      waits: WAITS["first page"],
+      waits: WAITS["follow-up"],
     });
     return { parts, source, later, controller };
   }
@@ -96,7 +98,9 @@ export class PageRenders {
     const signal = controller.signal;
     const quick = await this.#render(source, title, colors, { signal, waits: WAITS[purpose] });
     const complete = quick.kind === "patchable" || quick.later.length === 0;
-    const { later, ...parts } = complete ? quick : await this.#render(source, title, colors, { signal, waits: UNTIL_COMPLETE });
+    const { later, ...parts } = complete
+      ? quick
+      : await this.#render(source, title, colors, { signal, waits: WAITS["complete page"] });
     return { parts, source, later, controller };
   }
 }
