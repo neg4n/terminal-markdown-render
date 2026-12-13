@@ -8,6 +8,7 @@ export interface WindowJob<Input, Output> {
   doing: { startingUp: string; calling: string };
   open(): BrowserWindow;
   load(window: BrowserWindow): Promise<Electron.WebContents>;
+  startUpMs: number;
   callMs: number;
   script(input: Input): string;
   read(answered: unknown, input: Input): Output;
@@ -29,9 +30,6 @@ interface Opened {
   ready: Promise<Electron.WebContents>;
 }
 
-// A fresh lexer sets up its GPU pipeline on its first lex, which on a software adapter takes about 8 seconds.
-const START_UP_MS = 15_000;
-
 class StartUpTimedOut extends Error {
   override name = "StartUpTimedOut";
 }
@@ -49,7 +47,8 @@ export function hiddenWindow<Input, Output>(job: WindowJob<Input, Output>): Hidd
   };
   const once = async (input: Input): Promise<Output> => {
     const { ready } = (opened ??= open());
-    const page = await timeLimit(() => ready, START_UP_MS, discard, job.doing.startingUp).catch((error: unknown) => {
+    const startingUp = timeLimit(() => ready, job.startUpMs, discard, job.doing.startingUp);
+    const page = await startingUp.catch((error: unknown) => {
       throw error instanceof TimedOut ? new StartUpTimedOut(error.message) : error;
     });
     const script = job.script(input);

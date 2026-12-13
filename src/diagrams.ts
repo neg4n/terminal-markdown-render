@@ -20,6 +20,7 @@ interface DiagramCall {
 }
 
 const MAX_DIAGRAM_LENGTH = 50_000;
+const START_UP_MS = 15_000;
 const DRAW_MS = 10_000;
 
 export function createDiagrams(): Diagrams {
@@ -30,6 +31,7 @@ export function createDiagrams(): Diagrams {
     doing: { startingUp: "starting the diagram window", calling: "drawing a diagram" },
     open: openDrawer,
     load: loadDrawer,
+    startUpMs: START_UP_MS,
     callMs: DRAW_MS,
     script: ({ code, scheme }) => {
       drawn += 1;

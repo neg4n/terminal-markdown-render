@@ -14,6 +14,8 @@ export interface Highlighter extends Highlight {
 
 const MAX_CODE_LENGTH = 100_000;
 const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
+// A fresh lexer sets up its GPU pipeline on its first lex, which on a software adapter takes about 8 seconds.
+const START_UP_MS = 15_000;
 const LEX_MS = 10_000;
 
 export function createHighlighter(): Highlighter {
@@ -23,6 +25,7 @@ export function createHighlighter(): Highlighter {
     doing: { startingUp: "starting the lexer", calling: "lexing" },
     open: openLexer,
     load: loadLexer,
+    startUpMs: START_UP_MS,
     callMs: LEX_MS,
     script: lexScript,
     read: toSpanLists,
