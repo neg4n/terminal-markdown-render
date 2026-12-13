@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const { BASELINE_COMMIT } = require("./api-baseline");
 const { largeCorpus, smallCorpus } = require("./corpus");
-const { compareChains, rendererRun } = require("./renderer-matrix");
+const { compareChains, rendererRunForWholeCorpus } = require("./renderer-matrix");
 
 const PARTS = ["windows", "app", "renderer"];
 
@@ -125,8 +125,8 @@ async function compareRenderer(options) {
   const light = { ...colors, bg: "#ffffff", fg: "#000000", muted: "#666666", field: "#eeeeee", scheme: "light" };
   const colorsOf = (scheme) => (scheme === "dark" ? colors : light);
   const runs = [
-    rendererRun(require("./api-baseline")(options.baseline), fakes),
-    rendererRun(require("./api-current")(options.current), fakes),
+    rendererRunForWholeCorpus(require("./api-baseline")(options.baseline), fakes),
+    rendererRunForWholeCorpus(require("./api-current")(options.current), fakes),
   ];
   const groups = (options.corpus === "small" ? smallCorpus : largeCorpus)(options.baseline);
   const chains = groups.flatMap(({ chains }) => chains(options.limit).slice(0, options.limit));

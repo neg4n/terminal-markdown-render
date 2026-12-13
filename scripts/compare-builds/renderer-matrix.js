@@ -6,7 +6,7 @@ const { plain, stubLayout } = require("./sandbox");
 
 const SCHEMES = ["dark", "light"];
 
-function rendererRun(api, fakes) {
+function rendererRunForWholeCorpus(api, fakes) {
   const calls = [];
   const highlight = async (codes) => {
     calls.push(["highlight", [...codes]]);
@@ -173,4 +173,4 @@ async function* compareChains(runs, chains, colorsOf) {
   }
 }
 
-module.exports = { compareChains, rendererRun };
+module.exports = { compareChains, rendererRunForWholeCorpus };
