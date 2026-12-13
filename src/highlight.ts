@@ -4,7 +4,7 @@ import path from "node:path";
 import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
 
 import type { Highlight, Span } from "./code-colours";
-import { hiddenWindow, type WindowAnswer } from "./hidden-window";
+import { hiddenWindow } from "./hidden-window";
 import { createTextSet } from "./lru";
 import { splitByLength, TOO_SLOW_BUDGET } from "./queue";
 
@@ -18,7 +18,7 @@ const LEX_MS = 10_000;
 
 export function createHighlighter(): Highlighter {
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
-  const lexer = hiddenWindow<readonly string[], Span[][], WindowAnswer<Span[][]>>({
+  const lexer = hiddenWindow<readonly string[], Span[][]>({
     says: { off: "code highlighting is off", timedOut: "code highlighting timed out" },
     doing: { startingUp: "starting the lexer", calling: "lexing" },
     open: openLexer,
@@ -29,20 +29,18 @@ export function createHighlighter(): Highlighter {
     retriesTimedOutCall: true,
     lengthOf: totalLength,
     maxLength: MAX_CALL_LENGTH,
-    answer: (outcome) => outcome,
+    timedOut: (codes) => {
+      for (const code of codes) tooSlow.add(code);
+    },
   });
   const highlight: Highlight = async (codes, signal) => {
     const sent = [...new Set(codes)].filter((code) => code.length <= MAX_CODE_LENGTH && !tooSlow.has(code));
     const spans = new Map<string, readonly Span[]>();
     for (const batch of splitByLength(sent, (code) => code.length, MAX_CALL_LENGTH)) {
       if (signal?.aborted || lexer.off) break;
-      const answer = await lexer.call(batch);
-      if (answer.kind === "timed out") {
-        for (const code of batch) tooSlow.add(code);
-        break;
-      }
-      if (answer.kind !== "answered") break;
-      batch.forEach((code, index) => spans.set(code, answer.output[index] ?? []));
+      const lists = await lexer.call(batch);
+      if (lists === null) break;
+      batch.forEach((code, index) => spans.set(code, lists[index] ?? []));
     }
     return codes.map((code) => spans.get(code) ?? null);
   };

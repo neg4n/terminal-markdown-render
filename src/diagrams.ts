@@ -25,7 +25,7 @@ const DRAW_MS = 10_000;
 export function createDiagrams(): Diagrams {
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
   let drawn = 0;
-  const drawer = hiddenWindow<DiagramCall, string | null, string | null>({
+  const drawer = hiddenWindow<DiagramCall, string | null>({
     says: { off: "Mermaid diagrams are off", timedOut: "a Mermaid diagram timed out" },
     doing: { startingUp: "starting the diagram window", calling: "drawing a diagram" },
     open: openDrawer,
@@ -40,10 +40,7 @@ export function createDiagrams(): Diagrams {
     lengthOf: ({ code }) => code.length,
     maxLength: MAX_DIAGRAM_LENGTH,
     skips: ({ code }) => tooSlow.has(code),
-    answer: (outcome, { code }) => {
-      if (outcome.kind === "timed out") tooSlow.add(code);
-      return outcome.kind === "answered" ? outcome.output : null;
-    },
+    timedOut: ({ code }) => tooSlow.add(code),
   });
   const diagram: Diagram = (code, scheme) => drawer.call({ code, scheme });
   return Object.assign(diagram, { start: drawer.start });
