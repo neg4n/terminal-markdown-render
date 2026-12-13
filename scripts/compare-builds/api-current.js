@@ -46,7 +46,7 @@ module.exports = function currentApi(root) {
         const parts = await renderParts(source, title, colors, {
           waits: waits && { highlightMs: waits.highlightWait, diagramMs: waits.diagramWait },
         });
-        const later = parts.later.map((late) => late.then(({ cached }) => cached));
+        const later = parts.later.map((late) => late.then((cached) => cached));
         return { parts, record: partsRecord(parts), page: joinParts(parts), later };
       };
     },

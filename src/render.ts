@@ -19,7 +19,7 @@ import { createMarkdown, type Markdown, type Written } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
 import { outlineAround, outlineEntries } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
-import { PageWriting } from "./page-writing";
+import { PageWriting, type PreparedCode } from "./page-writing";
 import { paintDiff } from "./paint";
 import { loadHtmlFilter } from "./sanitize";
 import type { ColorScheme } from "./scheme";
@@ -52,10 +52,6 @@ export interface RenderOptions {
   waits?: Waits;
 }
 
-export interface Late {
-  cached: boolean;
-}
-
 export type Render = (source: string, title: string, colors: PageColors, options?: RenderOptions) => Promise<string>;
 
 export interface RendererOptions {
@@ -80,13 +76,8 @@ export type RenderParts = (
 ) => Promise<RenderedParts>;
 
 export type RenderedParts = PageParts & {
-  later: Promise<Late>[];
+  later: Promise<boolean>[];
 };
-
-export interface PreparedCode {
-  painted: ReadonlyMap<Tokens.Code, string>;
-  images: ReadonlyMap<Tokens.Code, string>;
-}
 
 export function createRenderer(options: RendererOptions): Render {
   const render = createPageRenderer(options);
@@ -206,13 +197,11 @@ function drawDiagrams(
   tokens: Tokens.Code[],
   painters: BlockPainters,
   signal: AbortSignal | undefined,
-): { images: PreparedCode["images"]; drawings: Promise<Late>[] } {
+): { images: PreparedCode["images"]; drawings: Promise<boolean>[] } {
   const images = new Map<Tokens.Code, string>();
   let previous: Promise<unknown> = Promise.resolve();
   const drawings = tokens.map((token) => {
-    const drawing = previous.then(() =>
-      signal?.aborted ? { cached: false } : drawDiagram(token, images, painters),
-    );
+    const drawing = previous.then(() => (signal?.aborted ? false : drawDiagram(token, images, painters)));
     previous = drawing;
     return drawing;
   });
@@ -223,11 +212,11 @@ async function drawDiagram(
   token: Tokens.Code,
   images: Map<Tokens.Code, string>,
   { drawings, scheme, use }: BlockPainters,
-): Promise<Late> {
-  if (!drawings) return { cached: false };
-  const { image, late } = await drawings.draw(token.text, scheme, use);
+): Promise<boolean> {
+  if (!drawings) return false;
+  const { image, cached } = await drawings.draw(token.text, scheme, use);
   if (image !== null) images.set(token, image);
-  return late;
+  return cached;
 }
 
 async function highlightBlocks(
@@ -235,7 +224,7 @@ async function highlightBlocks(
   { colours, use }: BlockPainters,
   signal: AbortSignal | undefined,
   wait: number,
-): Promise<{ painted: PreparedCode["painted"]; highlighting: Promise<Late> | null }> {
+): Promise<{ painted: PreparedCode["painted"]; highlighting: Promise<boolean> | null }> {
   const painted = new Map<Tokens.Code, string>();
   const missed: Tokens.Code[] = [];
   for (const token of tokens) {

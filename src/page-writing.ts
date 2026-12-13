@@ -1,12 +1,16 @@
 import { Parser } from "marked";
-import type { MarkedOptions, Renderer, TextRenderer, Token } from "marked";
+import type { MarkedOptions, Renderer, TextRenderer, Token, Tokens } from "marked";
 
 import type { Citations } from "./footnotes";
 import type { OutlineHeading } from "./outline";
 import { RawElements } from "./raw-elements";
-import type { PreparedCode } from "./render";
 
 export type Writing = "html" | "slug" | "text";
+
+export interface PreparedCode {
+  painted: ReadonlyMap<Tokens.Code, string>;
+  images: ReadonlyMap<Tokens.Code, string>;
+}
 
 export class PageWriting {
   readonly use: number;

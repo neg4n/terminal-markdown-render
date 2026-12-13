@@ -156,7 +156,7 @@ export class Preview {
     this.#put(shown);
     for (const pending of later) {
       pending.then(
-        ({ cached }) => {
+        (cached) => {
           if (cached && this.#screen === shown) this.#updates.request("follow-up");
         },
         () => {},

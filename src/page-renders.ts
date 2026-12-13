@@ -1,12 +1,12 @@
 import path from "node:path";
 
 import type { PageParts } from "./page-parts";
-import type { Late, PageColors, RenderParts, Waits } from "./render";
+import type { PageColors, RenderParts, Waits } from "./render";
 
 export interface Rendered {
   parts: PageParts;
   source: string;
-  later: Promise<Late>[];
+  later: Promise<boolean>[];
   controller: AbortController;
 }
 
