@@ -77,18 +77,18 @@ module.exports = function currentApi(root) {
       const { createDiagrams } = dist("diagrams.js");
       const createHighlighter = () => {
         const highlight = highlighter();
-        const lexed = (codes, signal) => {
-          const answer = highlight(codes, signal);
-          return {
-            then: (onAnswer, onError) => answer.then((lists) => onAnswer(lists.map((spans) => spans ?? [])), onError),
-          };
-        };
+        const lexed = (codes, signal) =>
+          mapInSameTick(highlight(codes, signal), (lists) => lists.map((spans) => spans ?? []));
         return Object.assign(lexed, { start: highlight.start });
       };
       return { createHighlighter, createDiagrams, canonicalScript: (text) => text };
     },
   };
 };
+
+function mapInSameTick(promise, map) {
+  return { then: (onValue, onError) => promise.then((value) => onValue(map(value)), onError) };
+}
 
 function baselinePatch(patch) {
   return {
