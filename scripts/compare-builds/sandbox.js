@@ -12,13 +12,14 @@ function delayOf(ms) {
   return after >= 1 && after <= TIMEOUT_MAX ? after : 1;
 }
 
-function installClock() {
+function installClock({ onTimer = () => {} } = {}) {
   let now = 0;
   let order = 0;
   const timers = new Map();
   class Timer {
     constructor(callback, ms, args, every) {
       this.id = ++order;
+      this.ms = ms ?? null;
       this.callback = callback;
       this.args = args;
       this.every = every === null ? null : delayOf(every);
@@ -43,11 +44,20 @@ function installClock() {
     }
   }
   const clear = (timer) => {
-    if (timer instanceof Timer) timers.delete(timer.id);
-    else if (typeof timer === "number") timers.delete(timer);
+    const id = timer instanceof Timer ? timer.id : typeof timer === "number" ? timer : null;
+    const pending = timers.get(id);
+    if (!pending) return;
+    timers.delete(id);
+    onTimer("cleared", pending.every === null ? "timeout" : "interval", pending.ms);
   };
-  globalThis.setTimeout = (callback, ms, ...args) => new Timer(callback, ms, args, null);
-  globalThis.setInterval = (callback, ms, ...args) => new Timer(callback, ms, args, ms);
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    onTimer("set", "timeout", ms ?? null);
+    return new Timer(callback, ms, args, null);
+  };
+  globalThis.setInterval = (callback, ms, ...args) => {
+    onTimer("set", "interval", ms ?? null);
+    return new Timer(callback, ms, args, ms);
+  };
   globalThis.clearTimeout = clear;
   globalThis.clearInterval = clear;
   const start = Date.UTC(2026, 0, 1);
@@ -65,6 +75,7 @@ function installClock() {
     now = timer.due;
     if (timer.every === null) timers.delete(timer.id);
     else timer.due = now + timer.every;
+    onTimer("fired", timer.every === null ? "timeout" : "interval", timer.ms);
     timer.callback(...timer.args);
   };
   return {

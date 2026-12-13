@@ -139,10 +139,10 @@ async function compareRenderer(options) {
   return `renderer: ${chains.length} chains, ${documents} documents, 2 colour schemes, ${entries} entries the same`;
 }
 
-function traceInItsOwnProcess(script, root, adapter) {
+function traceInItsOwnProcess([script, ...args], root, adapter) {
   const output = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tmr-compare-")), "trace.json");
   try {
-    execFileSync(process.execPath, [path.join(__dirname, script), root, adapter, output], {
+    execFileSync(process.execPath, [path.join(__dirname, script), root, adapter, output, ...args], {
       stdio: ["ignore", "ignore", "inherit"],
       timeout: 60_000,
     });
@@ -152,9 +152,9 @@ function traceInItsOwnProcess(script, root, adapter) {
   }
 }
 
-function compareTraces(name, script, options) {
-  const base = traceInItsOwnProcess(script, options.baseline, path.join(__dirname, "api-baseline.js"));
-  const current = traceInItsOwnProcess(script, options.current, path.join(__dirname, "api-current.js"));
+function compareTraces(name, command, options) {
+  const base = traceInItsOwnProcess(command, options.baseline, path.join(__dirname, "api-baseline.js"));
+  const current = traceInItsOwnProcess(command, options.current, path.join(__dirname, "api-current.js"));
   for (let index = 0; index < Math.max(base.length, current.length); index++) {
     const a = base[index];
     const b = current[index];
@@ -183,8 +183,11 @@ async function main() {
   const wanted = (part) => options.only === null || options.only === part;
   const reports = [];
   try {
-    if (wanted("windows")) reports.push(compareTraces("windows", "windows-trace.js", options));
-    if (wanted("app")) reports.push(compareTraces("app", "app-trace.js", options));
+    if (wanted("windows")) reports.push(compareTraces("windows", ["windows-trace.js"], options));
+    if (wanted("app")) {
+      reports.push(compareTraces("app", ["app-trace.js", "main"], options));
+      reports.push(compareTraces("app edges", ["app-trace.js", "edges"], options));
+    }
     if (wanted("renderer")) reports.push(await compareRenderer(options));
   } catch (error) {
     if (!(error instanceof Difference)) throw error;
