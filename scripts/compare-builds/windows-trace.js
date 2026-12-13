@@ -1,6 +1,14 @@
 const fs = require("node:fs");
 
-const { installClock, normaliser, orderFileCalls, plain, recordWindows } = require("./sandbox");
+const {
+  captureStderr,
+  installClock,
+  normaliser,
+  plain,
+  recordWatchedFileCalls,
+  recordWindows,
+  settleAsyncFileCallsInCallOrder,
+} = require("./sandbox");
 
 const [root, adapterPath, output] = process.argv.slice(2);
 const clock = installClock();
@@ -10,7 +18,9 @@ const record = (...event) => trace.push({ step, event: [clock.now(), ...event] }
 
 const { hidden, userData } = require("./fake-electron");
 const realUserData = fs.realpathSync(userData);
-orderFileCalls(record, (target) => target.startsWith(userData) || target.startsWith(realUserData));
+settleAsyncFileCallsInCallOrder();
+recordWatchedFileCalls(record, (target) => target.startsWith(userData) || target.startsWith(realUserData));
+captureStderr(record);
 const { BrowserWindow } = require("@zenbu-labs/pixel/electron");
 const api = require(adapterPath)(root);
 const { createDiagrams, createHighlighter, canonicalScript } = api.windows();

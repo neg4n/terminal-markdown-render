@@ -113,10 +113,7 @@ async function flush(rounds = 50) {
   for (let round = 0; round < rounds; round++) await new Promise((resolve) => realSetImmediate(resolve));
 }
 
-function orderFileCalls(record, watched) {
-  const call = (name, target) => {
-    if (watched(String(target))) record("fs", name, String(target));
-  };
+function settleAsyncFileCallsInCallOrder() {
   const { readFileSync, statSync } = fs;
   const settled = (work) => {
     try {
@@ -125,27 +122,25 @@ function orderFileCalls(record, watched) {
       return Promise.reject(error);
     }
   };
-  fs.promises.stat = (target, options) => {
-    call("stat", target);
-    return settled(() => statSync(target, options));
-  };
-  fs.promises.readFile = (target, options) => {
-    call("readFile", target);
-    return settled(() => readFileSync(target, options));
-  };
-  const { realpathSync, writeFileSync } = fs;
-  fs.statSync = (target, options) => {
-    call("statSync", target);
-    return statSync(target, options);
-  };
-  fs.realpathSync = Object.assign((target, options) => {
-    call("realpathSync", target);
-    return realpathSync(target, options);
-  }, realpathSync);
-  fs.writeFileSync = (target, ...rest) => {
-    call("writeFileSync", target);
-    return writeFileSync(target, ...rest);
-  };
+  fs.promises.stat = (target, options) => settled(() => statSync(target, options));
+  fs.promises.readFile = (target, options) => settled(() => readFileSync(target, options));
+}
+
+function recordWatchedFileCalls(record, watched) {
+  const recorded =
+    (name, call) =>
+    (target, ...rest) => {
+      if (watched(String(target))) record("fs", name, String(target));
+      return call(target, ...rest);
+    };
+  fs.promises.stat = recorded("stat", fs.promises.stat);
+  fs.promises.readFile = recorded("readFile", fs.promises.readFile);
+  fs.statSync = recorded("statSync", fs.statSync);
+  fs.realpathSync = Object.assign(recorded("realpathSync", fs.realpathSync), fs.realpathSync);
+  fs.writeFileSync = recorded("writeFileSync", fs.writeFileSync);
+}
+
+function captureStderr(record) {
   const { writeSync } = fs;
   fs.writeSync = (fd, text, ...rest) => {
     if (fd !== 2) return writeSync(fd, text, ...rest);
@@ -240,11 +235,13 @@ module.exports = {
   digest,
   flush,
   installClock,
+  captureStderr,
   normaliser,
-  orderFileCalls,
   plain,
+  recordWatchedFileCalls,
   recordWindows,
   resolveDistFrom,
+  settleAsyncFileCallsInCallOrder,
   shortened,
   stubLayout,
 };

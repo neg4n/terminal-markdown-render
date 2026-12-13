@@ -6,12 +6,14 @@ const os = require("node:os");
 const path = require("node:path");
 
 const {
+  captureStderr,
   installClock,
   normaliser,
-  orderFileCalls,
   plain,
+  recordWatchedFileCalls,
   recordWindows,
   resolveDistFrom,
+  settleAsyncFileCallsInCallOrder,
   shortened,
   stubLayout,
 } = require("./sandbox");
@@ -118,7 +120,9 @@ net.createServer = (listener) => {
   return server;
 };
 
-orderFileCalls(record, (target) => [dir, userData, realUserData].some((prefix) => target.startsWith(prefix)));
+settleAsyncFileCallsInCallOrder();
+recordWatchedFileCalls(record, (target) => [dir, userData, realUserData].some((prefix) => target.startsWith(prefix)));
+captureStderr(record);
 const api = require(adapterPath)(root);
 recordWindows(hidden, BrowserWindow, record, api.windows().canonicalScript);
 
