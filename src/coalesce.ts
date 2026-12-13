@@ -2,7 +2,7 @@ export class Coalesced<Request> {
   readonly #run: (request: Request) => Promise<void>;
   readonly #merge: (waiting: Request, next: Request) => Request;
   #waiting: { request: Request } | null = null;
-  #running = false;
+  #running: { request: Request } | null = null;
 
   constructor(run: (request: Request) => Promise<void>, merge: (waiting: Request, next: Request) => Request) {
     this.#run = run;
@@ -11,11 +11,13 @@ export class Coalesced<Request> {
 
   request(request: Request): void {
     this.#waiting = { request: this.#waiting === null ? request : this.#merge(this.#waiting.request, request) };
-    if (!this.#running) void this.#drain();
+    if (this.#running === null) void this.#drain();
   }
 
-  get waiting(): Request | undefined {
-    return this.#waiting?.request;
+  get superseded(): boolean {
+    const running = this.#running;
+    const waiting = this.#waiting;
+    return running !== null && waiting !== null && this.#merge(running.request, waiting.request) !== running.request;
   }
 
   forget(): void {
@@ -23,14 +25,14 @@ export class Coalesced<Request> {
   }
 
   async #drain(): Promise<void> {
-    this.#running = true;
     try {
       for (let next = this.#waiting; next !== null; next = this.#waiting) {
         this.#waiting = null;
+        this.#running = next;
         await this.#run(next.request);
       }
     } finally {
-      this.#running = false;
+      this.#running = null;
     }
   }
 }

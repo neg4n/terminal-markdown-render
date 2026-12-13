@@ -243,7 +243,7 @@ export class Preview {
       if (shown.controller.signal.aborted) return;
       throw error;
     }
-    if (this.#stale(shown) || this.#updates.waiting === "save") return;
+    if (this.#stale(shown) || this.#updates.superseded) return;
     return this.#patch(shown, rendered, "follow-up");
   }
 

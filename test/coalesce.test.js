@@ -28,14 +28,38 @@ test("requests made during a run are merged and run once, after it", async () =>
   runner.request("follow-up");
   runner.request("save");
   runner.request("follow-up");
-  assert.equal(runner.waiting, "save");
+  assert.equal(runner.superseded, true);
   releases.shift()();
   await later();
   assert.deepEqual(ran, ["follow-up", "save"]);
-  assert.equal(runner.waiting, undefined);
+  assert.equal(runner.superseded, false);
   releases.shift()();
   await later();
   assert.deepEqual(ran, ["follow-up", "save"]);
+});
+
+test("a run is superseded only by a waiting request that the merge prefers to it", async () => {
+  const releases = [];
+  const runner = new Coalesced(
+    () => new Promise((release) => releases.push(release)),
+    (waiting, next) => (waiting === "save" || next === "save" ? "save" : "follow-up"),
+  );
+  assert.equal(runner.superseded, false);
+  runner.request("follow-up");
+  assert.equal(runner.superseded, false);
+  runner.request("follow-up");
+  assert.equal(runner.superseded, false);
+  releases.shift()();
+  await later();
+  runner.request("save");
+  assert.equal(runner.superseded, true);
+  releases.shift()();
+  await later();
+  runner.request("follow-up");
+  assert.equal(runner.superseded, false);
+  releases.shift()();
+  await later();
+  releases.shift()();
 });
 
 test("the next round starts before the event loop turns", async () => {
