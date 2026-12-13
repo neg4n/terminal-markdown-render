@@ -139,7 +139,7 @@ async function compareRenderer(options) {
   return `renderer: ${chains.length} chains, ${documents} documents, 2 colour schemes, ${entries} entries the same`;
 }
 
-function traceOf(script, root, adapter) {
+function traceInItsOwnProcess(script, root, adapter) {
   const output = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tmr-compare-")), "trace.json");
   try {
     execFileSync(process.execPath, [path.join(__dirname, script), root, adapter, output], {
@@ -153,8 +153,8 @@ function traceOf(script, root, adapter) {
 }
 
 function compareTraces(name, script, options) {
-  const base = traceOf(script, options.baseline, path.join(__dirname, "api-baseline.js"));
-  const current = traceOf(script, options.current, path.join(__dirname, "api-current.js"));
+  const base = traceInItsOwnProcess(script, options.baseline, path.join(__dirname, "api-baseline.js"));
+  const current = traceInItsOwnProcess(script, options.current, path.join(__dirname, "api-current.js"));
   for (let index = 0; index < Math.max(base.length, current.length); index++) {
     const a = base[index];
     const b = current[index];
