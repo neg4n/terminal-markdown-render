@@ -1,6 +1,3 @@
-// Runs one build's two hidden windows (createHighlighter, createDiagrams) through the frozen fake window on a
-// virtual clock, and writes every effect in order to the file named by the third argument.
-// Usage: node windows-trace.js <build root> <adapter> <output file>
 const fs = require("node:fs");
 
 const { installClock, normaliser, orderFileCalls, plain, recordWindows } = require("./sandbox");
@@ -35,8 +32,6 @@ function setUp({ startUp = null, gate = null, lex = defaultLex, draw = defaultDr
   hidden.draw = draw;
 }
 
-// Names the step, lets act set the fakes up and make its windows, then starts every call act lists at once and runs
-// the clock until all have answered, recording each answer.
 async function scenario(name, act) {
   step = name;
   const answers = act().map(([label, call]) =>

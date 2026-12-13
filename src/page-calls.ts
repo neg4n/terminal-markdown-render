@@ -66,7 +66,6 @@ function numberAnswer(answered: unknown): number | null {
   return typeof answered === "number" ? answered : null;
 }
 
-// Electron throws when a method of a destroyed webContents is called.
 function unlessDestroyed<Result>(call: () => Result): Result | undefined {
   try {
     return call();

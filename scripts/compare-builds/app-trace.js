@@ -1,7 +1,3 @@
-// Runs one build's dist/app.js through a scripted session against the frozen fakes in this folder, on a virtual
-// clock, and writes every effect in order to the file named by the third argument: scripts sent to the page and
-// its answers, reloads, file calls, socket writes, titles, hidden-window events and stderr lines.
-// Usage: node app-trace.js <build root> <adapter> <output file>
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const Module = require("node:module");
@@ -64,8 +60,6 @@ const { hidden, pane, userData } = require("./fake-electron");
 const realUserData = fs.realpathSync(userData);
 const { BrowserWindow } = require("@zenbu-labs/pixel/electron");
 
-// The frozen fake ignores the terminal's colours and the root's callbacks; this layer keeps both, and records the
-// title and the reloads.
 const DARK = theme([0, 0, 0, 255], [220, 220, 220, 255]);
 const LIGHT = theme([255, 255, 255, 255], [20, 20, 20, 255]);
 function theme(bg, other) {
@@ -115,7 +109,6 @@ Module._load = function (request, ...rest) {
   return pixel;
 };
 
-// The sync server listens nowhere; an editor is a fake socket handed to its connection listener.
 let connectionListener = null;
 net.createServer = (listener) => {
   connectionListener = listener;
@@ -135,7 +128,6 @@ hidden.lex = async (code) =>
   [...code.matchAll(KEYWORDS)].map(({ index, 0: word }) => ({ type: "keyword", start: index, end: index + word.length }));
 hidden.draw = async (code) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>${code.length}</text></svg>`;
-// Colours and diagrams answer after the first page's wait, so they arrive as follow-ups.
 hidden.gate = () => wait(100);
 
 const { startApp, urlOf } = require("./pane-page");
@@ -188,7 +180,6 @@ function recordPage() {
   record("page", app.dom?.window.document.querySelector("main")?.innerHTML ?? null);
 }
 
-// Runs the clock until nothing is waiting; a load the app started is finished by serving and loading the page.
 async function settle({ finishLoads = true } = {}) {
   await clock.idle();
   for (let loads = 0; finishLoads && pane.loading && loads < 5; loads++) {

@@ -1,6 +1,3 @@
-// The documents both builds render. Everything comes from the baseline checkout, so the corpus is the same for every
-// commit compared against it. A chain is a document followed by edits of it; a single document is a chain of one.
-// A corpus is a list of groups of chains, so that --limit can take the first chains of every group.
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -79,7 +76,6 @@ function spanning(base, seeds, edits) {
   });
 }
 
-// The generators of test/nesting.test.js, at depths the renderer accepts and at the first it refuses.
 function nesting() {
   const growingQuote = (depth) => Array.from({ length: depth }, (_, i) => `${">".repeat(i + 1)} a`).join("\n") + "\n";
   const listChain = (depth) => Array.from({ length: depth }, (_, i) => `${" ".repeat(2 * i)}- a`).join("\n") + "\n";
@@ -101,7 +97,6 @@ function nesting() {
   return chains;
 }
 
-// The tag-soup documents of test/raw-html-scopes.test.js.
 function tagSoups(base, seeds) {
   const { random } = require(path.join(base, "test", "page-edits.js"));
   const { ALLOWED_ELEMENTS } = require(path.join(base, "dist", "html-allowlist.js"));

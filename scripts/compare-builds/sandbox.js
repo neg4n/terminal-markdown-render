@@ -1,4 +1,3 @@
-// What a trace process shares: a virtual clock, file calls that finish in a fixed order, and the list of effects.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const Module = require("node:module");
@@ -70,7 +69,6 @@ function installClock() {
   };
   return {
     now: () => now,
-    // Fires the timers due within ms, one at a time, letting the promises each one starts run before the next.
     async runFor(ms) {
       const end = now + ms;
       for (;;) {
@@ -82,7 +80,6 @@ function installClock() {
       now = end;
       await flush();
     },
-    // Fires timers until no timeout is left; intervals alone do not keep it running.
     async idle(limitMs = 120_000) {
       const end = now + limitMs;
       for (;;) {
@@ -94,7 +91,6 @@ function installClock() {
         if (timer) fire(timer);
       }
     },
-    // Fires timers until promise settles; answers its value.
     async until(promise, limitMs = 120_000) {
       let settled = false;
       promise.then(
@@ -117,9 +113,6 @@ async function flush(rounds = 50) {
   for (let round = 0; round < rounds; round++) await new Promise((resolve) => realSetImmediate(resolve));
 }
 
-// Every file call the app makes asynchronously runs synchronously and answers in the next microtask, so two calls
-// finish in the order they were made, whatever the disk does. Only calls on paths `watched` accepts are recorded:
-// module loading and bundled assets are not the app's files.
 function orderFileCalls(record, watched) {
   const call = (name, target) => {
     if (watched(String(target))) record("fs", name, String(target));
@@ -161,7 +154,6 @@ function orderFileCalls(record, watched) {
   };
 }
 
-// Records the hidden windows the fake opens, the scripts each runs and when each is destroyed, by window number.
 function recordWindows(hidden, BrowserWindow, record, canonicalScript) {
   const numbers = new Map();
   hidden.windows.push = function (window) {
@@ -180,7 +172,6 @@ function recordWindows(hidden, BrowserWindow, record, canonicalScript) {
   };
 }
 
-// The base64 bundle the lexer window imports is long and the same in both builds; its digest stands for it.
 function shortened(script) {
   return script.replace(/base64,[A-Za-z0-9+/=]+/g, (data) => `base64 sha256:${digest(data)}`);
 }
@@ -189,7 +180,6 @@ function digest(text) {
   return crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
-// Paths differ between the builds and between runs; each known prefix becomes a name.
 function normaliser(prefixes) {
   const sorted = Object.entries(prefixes)
     .flatMap(([name, prefix]) => [prefix, safeRealpath(prefix)].map((form) => [name, form]))
@@ -210,7 +200,6 @@ function safeRealpath(target) {
   }
 }
 
-// Points a require of "../dist/<name>" from a copy in this folder at the build under test.
 function resolveDistFrom(root) {
   const resolve = Module._resolveFilename;
   Module._resolveFilename = function (request, parent, ...rest) {
@@ -221,8 +210,6 @@ function resolveDistFrom(root) {
   };
 }
 
-// Every element is 20 pixels high and stacked in document order; a closed <details> hides all but its summary.
-// Assigning scrollTo afterwards, as pane-page.js does, leaves this one in place.
 function stubLayout(window) {
   const { document } = window;
   let scrolled = 0;

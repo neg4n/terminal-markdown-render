@@ -30,7 +30,6 @@ interface PageIds {
 const PAGE = `globalThis[Symbol.for("terminal-markdown-render")]`;
 const GENERATION_META = "tmr.generation";
 
-// Sent to the page as its source text: it may use only its parameter, what it declares and the page's globals.
 function pageApi(ids: PageIds): PageApi {
   const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch };
 

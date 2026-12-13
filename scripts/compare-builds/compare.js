@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Compares two builds of this repository: the baseline checkout's dist/ and the working tree's (or --current's).
-// Usage: node scripts/compare-builds/compare.js --baseline <dir> [--current <dir>] [--corpus small|large]
-//        [--only renderer|app|windows] [--limit <chains per group>]
-// Exits 1 at the first difference, printing where it is; exits 0 with counts when everything is the same.
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -48,7 +44,6 @@ function usage(problem) {
 
 class Difference extends Error {}
 
-// The first place where a and b differ, as a path of keys and, for strings, an offset.
 function firstDifference(a, b, at = []) {
   if (Object.is(a, b)) return null;
   if (typeof a === "string" && typeof b === "string") {
@@ -127,8 +122,6 @@ async function compareRenderer(options) {
   return `renderer: ${chains.length} chains, ${documents} documents, 2 colour schemes, ${entries} entries the same`;
 }
 
-// A trace runs in its own process per build: the app keeps its state in module variables, and the fakes replace
-// node's module loader.
 function traceOf(script, root, adapter) {
   const output = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tmr-compare-")), "trace.json");
   try {

@@ -10,7 +10,6 @@ export function sourceBlocks(tokens: readonly Token[]): { blocks: SourceBlock[];
   let line = 1;
   for (const token of tokens) {
     if (token.type !== "space") blocks.push({ line, tokens: [] });
-    // marked writes a space token as "", so the space tokens before the first block can be left out.
     blocks.at(-1)?.tokens.push(token);
     line += newlines(token.raw);
   }

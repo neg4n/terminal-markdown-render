@@ -1,5 +1,3 @@
-// Renders every chain of the corpus with one build and lists what came out, as [label, value] entries in a fixed
-// order, so two builds' lists can be compared entry by entry.
 const path = require("node:path");
 
 const { JSDOM } = require("jsdom");
@@ -8,7 +6,6 @@ const { plain, stubLayout } = require("./sandbox");
 
 const SCHEMES = ["dark", "light"];
 
-// One per build for the whole corpus, so both builds meet the same cache history.
 function rendererRun(api, fakes) {
   const calls = [];
   const highlight = async (codes) => {
@@ -38,7 +35,6 @@ function rendererRun(api, fakes) {
   };
 }
 
-// Holds calls until released; once released, calls answer at once until held again.
 function holder() {
   let open = false;
   const waiting = [];
@@ -95,7 +91,6 @@ async function documentEntries(run, source, title, colors) {
   return { entries, parts: parts.value ?? null };
 }
 
-// The page script of one build in JSDOM: installed on the chain's first page, then patched or reloaded per edit.
 function pageEntries(api, rendered) {
   const entries = [];
   const add = (label, value) => entries.push([label, value]);
@@ -155,7 +150,6 @@ function pageState(api, window, endLine) {
   };
 }
 
-// Yields, per chain and colour scheme, the entries of each build; compare.js stops at the first that differ.
 async function* compareChains(runs, chains, colorsOf) {
   for (const chain of chains) {
     const title = chain.name.endsWith(".md") ? path.basename(chain.name) : "doc.md";

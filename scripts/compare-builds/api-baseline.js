@@ -1,5 +1,3 @@
-// Maps the build of 4cc733a to the records compare.js compares. It never changes: when a later build renames or
-// reshapes something, api-current.js maps the new form back to these records.
 const path = require("node:path");
 
 module.exports = function baselineApi(root) {
