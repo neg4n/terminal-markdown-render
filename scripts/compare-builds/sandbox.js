@@ -212,7 +212,12 @@ function stubLayout(window) {
     scrolled = Math.max(0, top);
   };
   Object.defineProperty(window, "scrollY", { configurable: true, get: () => scrolled });
-  Object.defineProperty(window, "scrollTo", { configurable: true, get: () => scrollTo, set: () => {} });
+  const ignorePanePageScrollToSoTheStubStays = () => {};
+  Object.defineProperty(window, "scrollTo", {
+    configurable: true,
+    get: () => scrollTo,
+    set: ignorePanePageScrollToSoTheStubStays,
+  });
   const all = () => Array.prototype.slice.call(document.getElementsByTagName("*"));
   window.Element.prototype.getBoundingClientRect = function () {
     const top = all().indexOf(this) * 20 - scrolled;
