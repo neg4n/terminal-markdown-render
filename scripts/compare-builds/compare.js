@@ -134,6 +134,7 @@ async function compareRenderer(options) {
   let entries = 0;
   for await (const { where, builds } of compareChains(runs, chains, colorsOf)) {
     entries += compareEntries(`renderer: ${where}`, builds);
+    await new Promise(setImmediate);
   }
   for (const chain of chains) documents += chain.docs.length;
   return `renderer: ${chains.length} chains, ${documents} documents, 2 colour schemes, ${entries} entries the same`;
