@@ -6,15 +6,22 @@ export interface SourceBlock {
 }
 
 export function sourceBlocks(tokens: readonly Token[]): { blocks: SourceBlock[]; endLine: number } {
-  const blocks: SourceBlock[] = [];
+  const leadingSpace = spaceBeforeFirstBlock(tokens);
   let line = 1;
-  for (const token of tokens) {
-    if (token.type !== "space") blocks.push({ line, tokens: [] });
-    blocks.at(-1)?.tokens.push(token);
+  for (const token of leadingSpace) line += newlines(token.raw);
+  const blocks: SourceBlock[] = [];
+  for (const token of tokens.slice(leadingSpace.length)) {
+    if (token.type === "space") blocks.at(-1)?.tokens.push(token);
+    else blocks.push({ line, tokens: [token] });
     line += newlines(token.raw);
   }
   const last = tokens.at(-1);
   return { blocks, endLine: last && !last.raw.endsWith("\n") ? line + 1 : line };
+}
+
+function spaceBeforeFirstBlock(tokens: readonly Token[]): readonly Token[] {
+  const first = tokens.findIndex((token) => token.type !== "space");
+  return first < 0 ? tokens : tokens.slice(0, first);
 }
 
 function newlines(text: string): number {
