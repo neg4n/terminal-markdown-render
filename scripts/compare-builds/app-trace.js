@@ -123,12 +123,13 @@ const api = require(adapterPath)(root);
 recordWindows(hidden, BrowserWindow, record, api.windows().canonicalScript);
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const ANSWER_AFTER_FIRST_PAGE_WAIT_MS = 100;
 const KEYWORDS = /\b(?:const|def|return)\b/g;
 hidden.lex = async (code) =>
   [...code.matchAll(KEYWORDS)].map(({ index, 0: word }) => ({ type: "keyword", start: index, end: index + word.length }));
 hidden.draw = async (code) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>${code.length}</text></svg>`;
-hidden.gate = () => wait(100);
+hidden.gate = () => wait(ANSWER_AFTER_FIRST_PAGE_WAIT_MS);
 
 const { startApp, urlOf } = require("./pane-page");
 const app = startApp(files.link, { watch: true });
