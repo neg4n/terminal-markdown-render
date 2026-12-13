@@ -14,7 +14,7 @@ import type { PageColors, RenderParts } from "./render";
 import type { ScrollSync } from "./scroll-sync";
 import { ServedAnswers } from "./served";
 import { FileWatch, readSource } from "./watched-file";
-import type { StatKey } from "./watched-file";
+import type { Retargeted, StatKey } from "./watched-file";
 
 interface ShownPage {
   readonly file: string;
@@ -118,11 +118,17 @@ export class Preview {
   }
 
   leaving(): void {
-    this.#leave();
+    this.#put(null);
+    this.#visits += 1;
   }
 
   wentTo(url: string): void {
-    this.#follow(url);
+    const target = this.#files.markdownAt(url, this.#file.path);
+    if (target === null) return;
+    const followed = this.#file.follow(target);
+    if (followed.kind !== "opened") return this.#retargeted(followed);
+    this.#onOpened(target);
+    this.#scroll.opened(followed.real);
   }
 
   loaded(url: string): void {
@@ -130,7 +136,7 @@ export class Preview {
     // Electron runs the scripts sent to one frame in the order they were sent, so the calls after this find the page
     // script.
     this.#page.install();
-    this.#follow(url);
+    this.wentTo(url);
     this.#identify(url);
     this.#scroll.restore();
   }
@@ -143,11 +149,6 @@ export class Preview {
     const shown = this.#screen;
     if (shown !== null && shown.controller !== next?.controller) shown.controller.abort();
     this.#screen = next;
-  }
-
-  #leave(): number {
-    this.#put(null);
-    return (this.#visits += 1);
   }
 
   #show(file: string, generation: number, { parts, source, later, controller }: Rendered): void {
@@ -167,25 +168,15 @@ export class Preview {
     return this.#screen !== shown || this.#page.isLoading();
   }
 
-  #follow(url: string): void {
-    const target = this.#files.markdownAt(url, this.#file.path);
-    if (target === null) return;
-    const followed = this.#file.follow(target);
-    if (followed.kind === "retargeted") this.#scroll.retargeted(followed.real);
-    if (followed.kind !== "opened") return;
-    this.#onOpened(target);
-    this.#scroll.opened(followed.real);
-  }
-
-  #retarget(): void {
-    const followed = this.#file.retarget();
+  #retargeted(followed: Retargeted): void {
     if (followed.kind === "retargeted") this.#scroll.retargeted(followed.real);
   }
 
   #identify(url: string): void {
     const target = this.#files.markdownAt(url, this.#file.path);
     const answers = this.#served.take(target);
-    const visit = this.#leave();
+    this.leaving();
+    const visit = this.#visits;
     void this.#page.generation().then((generation) => {
       if (visit !== this.#visits) return;
       const owed = this.#saveOwedToLoad;
@@ -210,7 +201,7 @@ export class Preview {
   }
 
   async #applySave(): Promise<void> {
-    this.#retarget();
+    this.#retargeted(this.#file.retarget());
     if (this.#page.isLoading()) {
       this.#saveOwedToLoad = true;
       return;
@@ -262,7 +253,7 @@ export class Preview {
   }
 
   async #reload(cause: ReloadCause): Promise<void> {
-    this.#leave();
+    this.leaving();
     this.#reloadingForSaveOf = cause.after === "save" ? this.#file.path : null;
     const remembering = this.#scroll.rememberTop();
     if (remembering) await remembering;
