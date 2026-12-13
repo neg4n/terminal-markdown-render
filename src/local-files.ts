@@ -6,25 +6,27 @@ export const SCHEME = "md";
 
 export class LocalFiles {
   readonly mainFile: string;
+  readonly #shownFile: () => string | null;
 
-  constructor(mainFile: string) {
+  constructor(mainFile: string, shownFile: () => string | null) {
     this.mainFile = mainFile;
+    this.#shownFile = shownFile;
   }
 
   urlOf(absolute: string): string {
     return `${SCHEME}://local${pathToFileURL(absolute).pathname}`;
   }
 
-  fileAt(pathname: string, shown: string | null): string | null {
+  fileAt(pathname: string): string | null {
     const decoded = decodePath(pathname);
-    return decoded === null ? null : resolveLocal(decoded, shown ?? this.mainFile);
+    return decoded === null ? null : resolveLocal(decoded, this.#shownFile() ?? this.mainFile);
   }
 
-  markdownAt(url: string, shown: string | null): string | null {
+  markdownAt(url: string): string | null {
     if (!URL.canParse(url)) return null;
     const parsed = new URL(url);
     if (parsed.protocol !== `${SCHEME}:`) return null;
-    const target = this.fileAt(parsed.pathname, shown);
+    const target = this.fileAt(parsed.pathname);
     return target !== null && this.isMarkdown(target) ? target : null;
   }
 

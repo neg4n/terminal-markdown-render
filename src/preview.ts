@@ -123,7 +123,7 @@ export class Preview {
   }
 
   wentTo(url: string): void {
-    const target = this.#files.markdownAt(url, this.#file.path);
+    const target = this.#files.markdownAt(url);
     if (target === null) return;
     const followed = this.#file.follow(target);
     if (followed.kind !== "opened") return this.#retargeted(followed);
@@ -173,7 +173,7 @@ export class Preview {
   }
 
   #identify(url: string): void {
-    const target = this.#files.markdownAt(url, this.#file.path);
+    const target = this.#files.markdownAt(url);
     const answers = this.#served.take(target);
     this.leaving();
     const visit = this.#visits;

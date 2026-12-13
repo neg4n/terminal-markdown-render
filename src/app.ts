@@ -41,7 +41,7 @@ const CSP = [
 
 const file = process.argv[2];
 if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
-const files = new LocalFiles(path.resolve(file));
+const files = new LocalFiles(path.resolve(file), () => preview.file);
 
 const highlighter = createHighlighter();
 const diagrams = createDiagrams();
@@ -85,7 +85,7 @@ const editors = startSync({
 protocol.handle(SCHEME, (request) => {
   const { pathname } = new URL(request.url);
   if (parseCopyLink(request.url)) return notice(pathname, NOT_FOUND);
-  const target = files.fileAt(pathname, preview.file);
+  const target = files.fileAt(pathname);
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
 
@@ -124,7 +124,7 @@ function keepInPane(url: string): boolean {
   }
   const target = new URL(url);
   const local = target.protocol === `${SCHEME}:`;
-  const file = local ? files.fileAt(target.pathname, preview.file) : null;
+  const file = local ? files.fileAt(target.pathname) : null;
   if (local && files.isMarkdown(file ?? target.pathname)) return true;
   if (!clickedJustNow()) return false;
   if (file) shell.showItemInFolder(file);
