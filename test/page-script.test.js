@@ -89,6 +89,12 @@ async function patchesTurnPagesIntoFreshPages(source, render, seed, fixed) {
   return patched;
 }
 
+test("the page API module loads no other module, so its source runs in the page on its own", () => {
+  const built = fs.readFileSync(path.join(__dirname, "..", "dist", "page-api.js"), "utf8");
+  assert.doesNotMatch(built, /\brequire\(/);
+  assert.doesNotMatch(built, /\bimport\b/);
+});
+
 test("patches turn the README into the page for each of a run of edits, keeping the nodes of unchanged blocks", async () => {
   const render = createPageRenderer({ highlight });
   assert.ok((await patchesTurnPagesIntoFreshPages(README, render, 1)) >= 25);
