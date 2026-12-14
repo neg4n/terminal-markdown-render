@@ -33,7 +33,7 @@ A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` o
 - Footnotes: `[^1]` in the text and `[^1]: note` anywhere in the file. Indent a note's further paragraphs by four spaces. The notes show at the end of the page.
 - Emoji shortcodes such as `:tada:`, with GitHub's names. GitHub's image-only ones such as `:octocat:` stay text.
 - GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`.
-- Images from a relative path or from the web. A root-relative path such as `/docs/logo.png` points at the repository root, as on GitHub; links work the same way.
+- Images from a relative path or from the web. A root-relative path such as `/docs/logo.png` points at the repository root, as on GitHub. Links work the same way.
 - Raw HTML that GitHub keeps, such as `<details>`, `<summary>`, `<kbd>`, `<sub>`, `<sup>`, `<picture>`, `<img>` and `<div align="center">`. Other tags are dropped and their text kept. The `style`, `class`, `data-*` and event attributes are dropped. Scripts do not run.
 - Math, as on GitHub: `$…$` or `` $`…`$ `` inline, `$$` on the lines before and after a display formula, or a ```` ```math ```` block. A `$` followed by a space or a closing `$` followed by a digit stays a dollar sign, so `$5 and $10` is text.
 - Mermaid diagrams in a ```` ```mermaid ```` block, in the terminal's light or dark theme. A diagram with a syntax error, or over 50,000 characters, shows as plain code. Font Awesome icons (`fa:`) in labels do not show.
