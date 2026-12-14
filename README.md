@@ -1,5 +1,18 @@
 # terminal-markdown-render
 
+<!-- promat:spec:badges top
+config|style=flat-square
+static|label=tests|message="Node 22 and 24"|logo=githubactions|href=https://github.com/neg4n/terminal-markdown-render/actions/workflows/ci.yml
+tech-stack|name=TypeScript|logo=typescript|href=https://www.typescriptlang.org
+tech-stack|name=Electron|logo=electron|href=https://www.electronjs.org
+tech-stack|name=WebGPU|logo=webgpu|href=https://www.w3.org/TR/webgpu/
+-->
+<!-- promat:begin:badges top -->
+
+<a href="https://github.com/neg4n/terminal-markdown-render/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/tests-Node%2022%20and%2024-111111?style=flat-square&color=f5f5f5&labelColor=e5e5e5&label=tests&message=Node+22+and+24&logo=githubactions&logoColor=111111" /><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/tests-Node%2022%20and%2024-111111?style=flat-square&color=111111&labelColor=050505&label=tests&message=Node+22+and+24&logo=githubactions&logoColor=f5f5f5" /><img alt="tests: Node 22 and 24" src="https://img.shields.io/badge/tests-Node%2022%20and%2024-111111?style=flat-square&color=111111&labelColor=050505&label=tests&message=Node+22+and+24&logo=githubactions&logoColor=f5f5f5" /></picture></a> <a href="https://www.typescriptlang.org"><picture><source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/stack-TypeScript-111111?style=flat-square&color=f5f5f5&labelColor=e5e5e5&label=stack&message=TypeScript&logo=typescript&logoColor=111111" /><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/stack-TypeScript-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=TypeScript&logo=typescript&logoColor=f5f5f5" /><img alt="TypeScript in the tech stack" src="https://img.shields.io/badge/stack-TypeScript-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=TypeScript&logo=typescript&logoColor=f5f5f5" /></picture></a> <a href="https://www.electronjs.org"><picture><source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/stack-Electron-111111?style=flat-square&color=f5f5f5&labelColor=e5e5e5&label=stack&message=Electron&logo=electron&logoColor=111111" /><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/stack-Electron-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=Electron&logo=electron&logoColor=f5f5f5" /><img alt="Electron in the tech stack" src="https://img.shields.io/badge/stack-Electron-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=Electron&logo=electron&logoColor=f5f5f5" /></picture></a> <a href="https://www.w3.org/TR/webgpu/"><picture><source media="(prefers-color-scheme: light)" srcset="https://img.shields.io/badge/stack-WebGPU-111111?style=flat-square&color=f5f5f5&labelColor=e5e5e5&label=stack&message=WebGPU&logo=webgpu&logoColor=111111" /><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/stack-WebGPU-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=WebGPU&logo=webgpu&logoColor=f5f5f5" /><img alt="WebGPU in the tech stack" src="https://img.shields.io/badge/stack-WebGPU-111111?style=flat-square&color=111111&labelColor=050505&label=stack&message=WebGPU&logo=webgpu&logoColor=f5f5f5" /></picture></a>
+
+<!-- promat:end:badges top -->
+
 Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. 
 
 ```sh
@@ -29,11 +42,38 @@ npx terminal-markdown-render README.md
 
 ## Install
 
+<!-- promat:spec:script install
+export default ({ codeBlock }) => {
+  const name = 'terminal-markdown-render'
+  return [
+    codeBlock('sh', `npm install -g ${name}`),
+    '<details>\n<summary>pnpm</summary>',
+    'pnpm blocks dependency install scripts by default. Allow the one in `@zenbu-labs/pixel`, which downloads the Electron runtime:',
+    codeBlock('sh', `pnpm add -g --allow-build=@zenbu-labs/pixel ${name}`),
+    '</details>',
+  ].join('\n\n')
+}
+-->
+<!-- promat:begin:script install -->
+
 ```sh
 npm install -g terminal-markdown-render
 ```
 
-The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. pnpm blocks dependency install scripts by default, so with pnpm run `pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render`.
+<details>
+<summary>pnpm</summary>
+
+pnpm blocks dependency install scripts by default. Allow the one in `@zenbu-labs/pixel`, which downloads the Electron runtime:
+
+```sh
+pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render
+```
+
+</details>
+
+<!-- promat:end:script install -->
+
+The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked.
 
 It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is made with [Rex][rex] in mind and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
@@ -111,6 +151,28 @@ Code blocks that name a language are colored by [gpu-lexer](https://github.com/v
 The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT).
 
 Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.
+
+## Contributors
+
+<!-- promat:spec:contributors people
+config|repository=neg4n/terminal-markdown-render
+-->
+<!-- promat:begin:contributors people -->
+
+[![Contributors to neg4n/terminal-markdown-render](https://contrib.rocks/image?repo=neg4n%2Fterminal-markdown-render)](https://github.com/neg4n/terminal-markdown-render/graphs/contributors)
+
+<!-- promat:end:contributors people -->
+
+## License
+
+<!-- promat:spec:license legal
+config|license=MIT|holder="Igor Klepacki (neg4n)"|since=2026
+-->
+<!-- promat:begin:license legal -->
+
+Released under the [MIT](LICENSE) license. Copyright © 2026 Igor Klepacki (neg4n).
+
+<!-- promat:end:license legal -->
 
 [Rex]: https://superlogical.com/rex
 [vercel-labs]: https://vercel.com/labs
