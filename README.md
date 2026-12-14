@@ -1,9 +1,6 @@
 # terminal-markdown-render
 
-> [!CAUTION]
-> Before 1.0, a minor release can change the command line or the Neovim plugin.
-
-Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. A save of a 42 KB README shows in about 20 ms, on an Apple M5 MacBook and on a ThinkPad from 2017 alike.
+Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. 
 
 ```sh
 npx terminal-markdown-render README.md
