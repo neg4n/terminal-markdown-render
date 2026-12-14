@@ -1,8 +1,25 @@
 # Benchmarks and test results
 
-Every number measured during the performance and hardening work on the `next` branch in December 2026, with how it was measured. Use it to check a claim before making it.
+How fast the preview is and how well it holds up, measured on one machine in December 2026, with how each number was measured.
 
 All times are medians. A range in brackets is the fastest and slowest run, or the spread of the round medians where the text says so.
+
+## What the numbers support
+
+- A save shows in about 17 ms: median 16.6 ms, range 8.7 to 36.9 ms, for a 42 KB README with 64 highlighted code blocks on a 4-core laptop processor from 2017. This was measured on the "in place" build. Later builds were not timed on saves.
+- Saves are 33 times faster than before the work, 552 ms to 16.6 ms on that README.
+- An edit to a page with Mermaid diagrams shows in 7 ms, and to a page with 300 formulas in 17 ms.
+- Only the changed blocks of the page are replaced. The page after 40 updates in a row is identical byte for byte to a fresh load.
+- Every code block of a document is highlighted in one GPU call, 30,000 characters in 50 ms on integrated graphics.
+- The renderer was fuzzed with 1.5 million generated documents. In the second run of 262,841, nothing escaped the document's container and no process crashed.
+- Rendering the 47 KB README again takes 4.9 ms. glow takes 1.19 s for its whole run on the same file and mdcat 126 ms. These compare different work, as "Against terminal Markdown renderers" explains.
+
+## What the numbers do not support
+
+- "100 times faster than the fastest terminal Markdown renderer." lowdown renders the 47 KB file in 4.15 ms, process start included. This project's renderer alone takes 4.86 ms, and a save in the app takes 16.6 ms.
+- Any claim about a fast start. A README with code shows after about 1.0 s at `6c4bb31`, measured twice, of which 0.7 s is Electron, and it has its colors after about 1.7 s.
+- "Instant" for every document. A document whose raw HTML is not balanced reloads on each save, which took 90 to 210 ms in the reloading build.
+- Numbers for other machines. Everything here is from one machine.
 
 ## Machine and method
 
@@ -26,11 +43,11 @@ Builds:
 
 | Name | Commit | What it is |
 | --- | --- | --- |
-| before | `a28441e` | `next` before the performance work |
+| before | `a28441e` | The code before the performance work. This commit is an earlier version of `67056a3` and is not in the published history |
 | reload | `c5f6b84` | Caches, batched highlighting and lazy loading, page still reloaded on each save |
 | in place | `80dabc2` | File events and in-place update of the page |
 
-The code after `80dabc2` shows the first page before highlighting and diagrams are ready and sends less data per update. It was checked in the app at `6c4bb31`, but timed with only two runs per document. See "The current code".
+The code after `80dabc2` shows the first page before highlighting and diagrams are ready and sends less data per update. It was checked in the app at `6c4bb31`, but timed with only two runs per document. See "When the first page stopped waiting".
 
 ## Saving a file
 
@@ -95,12 +112,12 @@ Time from starting the command to the page being parsed. 5 runs per build, alter
 Where the 1,440 ms goes:
 
 - About 710 ms passes in pixel and Electron before the app's own code runs. This project cannot change it.
-- About 610 ms is the wait for the hidden highlighter window, the WebGPU adapter and the first pass of the model. In these builds the page was held back until the code was coloured.
+- About 610 ms is the wait for the hidden highlighter window, the WebGPU adapter and the first pass of the model. In these builds the page was held back until the code was colored.
 - The page itself parses in 12 to 37 ms.
 
 For the three diagrams, about 750 ms is the wait for the hidden window that draws them.
 
-## The current code
+## When the first page stopped waiting
 
 At `6c4bb31` the first page no longer waits for highlighting or diagrams. Two runs per build, so these are indications and not medians.
 
@@ -179,11 +196,11 @@ One call to the GPU model, measured in the app's hidden window.
 | 30,000 characters | 50 ms | 1.0 s |
 | 88,000 characters | 105 ms | 2.9 s |
 
-All code blocks of a document go to the model in one call. On the software adapter a document with 12 code blocks was fully coloured. A highlighter that hangs gives a page with plain code after 15.6 s, the limit for its start-up.
+All code blocks of a document go to the model in one call. On the software adapter a document with 12 code blocks was fully colored. A highlighter that hangs gives a page with plain code after 15.6 s, the limit for its start-up.
 
 ## Against terminal Markdown renderers
 
-Each tool was timed by hyperfine from process start to complete output into a pipe, with colour forced, 50 runs per tool and document. glow on the large document takes 43 s, so it had 10 runs.
+Each tool was timed by hyperfine from process start to complete output into a pipe, with color forced, 50 runs per tool and document. glow on the large document takes 43 s, so it had 10 runs.
 
 | Tool | small | medium | large |
 | --- | --- | --- | --- |
@@ -201,23 +218,12 @@ This project, in three different senses:
 | Whole Node process: start, load, render once, write the page | 99.4 ms | 115 ms | 883 ms |
 | A save in the real app, 42 KB README | | 16.6 ms | |
 
-Ratios, tool time divided by this project's time. Above 1 means this project is faster.
-
-| Compared with | Rendering again | Whole process | Save in the app |
-| --- | --- | --- | --- |
-| lowdown | 5.8, 0.85, 1.09 | 0.020, 0.036, 0.53 | 0.25 |
-| mdcat | 21, 26, 1.1 | 0.074, 1.1, 0.56 | 7.6 |
-| glow | 326, 245, 100 | 1.1, 10, 49 | 72 |
-
-The three numbers in a cell are for the small, medium and large documents. The last column compares a save of the 42 KB README with the tool's whole run on the 47 KB document.
-
-What these comparisons leave out:
+What a comparison of these rows with the tools leaves out:
 
 - "Rendering again" has no process start, no output and no drawing. It is the work the preview repeats on a save, set against a tool's whole run.
 - The tools' times do not include the terminal drawing their output. This project's renderer times do not include Chromium laying out the page. The save in the app does.
 - The first row uses a highlighter that answers at once.
-
-A factor of 100 over lowdown, the fastest tool found, holds in none of these senses. For it to hold, a render of the medium document would have to take 40 microseconds. md4c compiled to WebAssembly, the fastest Markdown parser that runs in Node, takes 889 microseconds with none of this project's features.
+- The save in the app is for the 42 KB README, and the tools' medium column is for the 47 KB document.
 
 ## Correctness of the in-place update
 
@@ -228,7 +234,7 @@ Checked in the real app on the "in place" build.
 - **Nothing else moves.** With the reader at 13,018 px in the commander README, a save below the view leaves the scroll position unchanged to the pixel. A paragraph inserted above moves the content under the reader by 0.04 px. An open collapsible section stays open and an unchanged image is not requested again.
 - **Still working after 20 updates.** Scroll sync lands within 1 px in both directions. All 67 copy buttons copy the exact source of their block. Permalinks, outline entries and footnote links reach their targets.
 
-Three failures came out of this check: a document that embeds itself could keep a stale block, a retargeted symlink was not announced to editors, and a save in the instant a document opens was missed. All three are fixed on `next`.
+Three failures came out of this check: a document that embeds itself could keep a stale block, a retargeted symlink was not announced to editors, and a save in the instant a document opens was missed. All three are fixed.
 
 ## Fuzzing
 
@@ -262,28 +268,11 @@ What is still open is in issues #4 to #17. Issue #16 lists the findings of the s
 
 ## Tests
 
-369 tests pass on `next` at `6c4bb31`. They run in Node against stand-ins for Electron and for the page, and open no browser.
-
-## What the numbers support
-
-- A save shows in about 17 ms: median 16.6 ms, range 8.7 to 36.9 ms, for a 42 KB README with 64 highlighted code blocks on a 4-core laptop processor from 2017.
-- Saves are 33 times faster than before the work, 552 ms to 16.6 ms on that README.
-- An edit to a page with Mermaid diagrams shows in 7 ms, and to a page with 300 formulas in 17 ms.
-- Only the changed blocks of the page are replaced. The page after 40 updates in a row is identical byte for byte to a fresh load.
-- Every code block of a document is highlighted in one GPU call, 30,000 characters in 50 ms on integrated graphics.
-- The renderer was fuzzed with 1.5 million generated documents. In the second run of 262,841, nothing escaped the document's container and no process crashed.
-- Rendering the 47 KB README again takes 4.9 ms. glow takes 1.19 s for its whole run on the same file and mdcat 126 ms. Say what is compared when using these.
-
-## What the numbers do not support
-
-- "100 times faster than the fastest terminal Markdown renderer." lowdown renders the 47 KB file in 4.15 ms, process start included. This project's renderer alone takes 4.86 ms, and a save in the app takes 16.6 ms.
-- Any claim about a fast start. A README with code shows after about 1.0 s in the current code, measured twice, of which 0.7 s is Electron, and it has its colors after about 1.7 s.
-- "Instant" for every document. A document whose raw HTML is not balanced reloads on each save, which took 90 to 210 ms in the reloading build.
-- Numbers for other machines. Everything here is from one machine.
+`pnpm test` runs the tests in Node against stand-ins for Electron and for the page. They open no browser.
 
 ## Not measured yet
 
-- A save in the current code, which sends only the changed blocks to the page and not the page script with them.
-- Opening a document in the current code with more than two runs.
+- A save at `6c4bb31` or later, which sends only the changed blocks to the page and not the page script with them.
+- Opening a document at `6c4bb31` or later with more than two runs.
 - Chromium's time to load the very large pages of issue #13.
 - macOS. All app timings are from Linux.
