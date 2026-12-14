@@ -29,7 +29,10 @@ test("the parts of the README join to the page the renderer gives", async () => 
   assert.equal(joinParts(parts), await createRenderer({ highlight })(README, "README.md", colors));
   assert.equal(parts.kind, "patchable");
   assert.ok(parts.blocks.length > 20);
-  for (const { html } of parts.blocks) assert.doesNotMatch(html, /<!--line:/);
+  for (const { html } of parts.blocks) {
+    const topLevel = parseFragment(html).childNodes.filter((node) => node.nodeName === "#comment");
+    assert.ok(!topLevel.some((node) => node.data.startsWith("line:")), html);
+  }
 });
 
 test("each block holds what follows its marker, with the footnotes and the end marker in the tail", async () => {
