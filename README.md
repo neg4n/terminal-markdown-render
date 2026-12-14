@@ -3,7 +3,7 @@
 > [!CAUTION]
 > Before 1.0, a minor release can change the command line or the Neovim plugin.
 
-Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. On a laptop from 2017, a save of a 42 KB README shows in about 17 ms ([more numbers](#performance)).
+Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. On a laptop from 2017, a save of a 42 KB README shows in about 17 ms.
 
 ```sh
 npx terminal-markdown-render README.md
@@ -29,18 +29,6 @@ npx terminal-markdown-render README.md
 - **Odd files.** Any extension renders as Markdown. A byte-order mark is skipped, and UTF-16 with a byte-order mark is read as text.
 - **No leftovers.** The preview quits when its command is killed, even with `kill -9`.
 - **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs. The [issues](https://github.com/neg4n/terminal-markdown-render/issues) list what is still open.
-
-## Performance
-
-Approximate times on one machine, a 4-core laptop from 2017 running Linux:
-
-| What | Time |
-| --- | --- |
-| A save of a 42 KB README with 64 code blocks | 17 ms |
-| A save of a page with Mermaid diagrams | 7 ms |
-| Opening a README with code | 1 s, of which 0.7 s is Electron starting |
-| Coloring 30,000 characters of code on integrated graphics | 50 ms |
-| The first colors without a GPU, on software WebGPU | 10 s |
 
 ## Install
 
