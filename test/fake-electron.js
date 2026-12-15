@@ -187,8 +187,14 @@ Module._load = function (request, ...rest) {
   return fakes[request] ?? load.call(this, request, ...rest);
 };
 
+// A file read finishes on the thread pool after a number of turns that depends on the machine,
+// so the turns are counted only while none is in flight.
+const reading = () => process.getActiveResourcesInfo().some((kind) => kind.startsWith("FSReq"));
+
 async function settle(rounds = 40) {
-  for (let round = 0; round < rounds; round++) await new Promise((resolve) => setImmediate(resolve));
+  for (let quiet = 0; quiet < rounds; quiet = reading() ? 0 : quiet + 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 async function answerAll(releases) {
