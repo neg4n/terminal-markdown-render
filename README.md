@@ -47,26 +47,34 @@ npx terminal-markdown-render README.md
 ## Install
 
 <!-- promat:spec:install install
-config|from=package.json|global=true|managers="npm pnpm"|allowBuild=@zenbu-labs/pixel
+config|from=package.json|global=true|managers="npm pnpm yarn bun"|allowBuild=@zenbu-labs/pixel
 -->
 <!-- promat:begin:install install -->
 
 ```sh
-npm install -g terminal-markdown-render
+npm install -g --allow-scripts=@zenbu-labs/pixel terminal-markdown-render
 ```
 
 <details>
-<summary>pnpm</summary>
+<summary>pnpm, yarn, bun</summary>
 
 ```sh
 pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render
+```
+
+```sh
+yarn global add terminal-markdown-render
+```
+
+```sh
+bun add -g terminal-markdown-render
 ```
 
 </details>
 
 <!-- promat:end:install install -->
 
-The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. pnpm blocks dependency install scripts by default, so its command allows that one.
+The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. npm 12 and pnpm skip the install scripts of dependencies unless they are allowed, so their commands allow that one. When an install skips it anyway, as bun does, the first run prints the command that downloads the runtime and offers to run it.
 
 It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is made with [Rex][rex] in mind and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
