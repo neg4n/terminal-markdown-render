@@ -1,7 +1,27 @@
 {
   "name": "terminal-markdown-render",
   "version": "1.0.1",
-  "description": "Live Markdown preview rendered as HTML inside a terminal pane",
+  "description": "Live GitHub-style Markdown preview in your terminal, next to your editor. Mermaid, math, syntax highlighting and Neovim scroll sync. Works in Ghostty, kitty, WezTerm and Rex.",
+  "keywords": [
+    "markdown",
+    "markdown-preview",
+    "markdown-viewer",
+    "terminal",
+    "cli",
+    "neovim",
+    "nvim",
+    "github-markdown",
+    "gfm",
+    "live-preview",
+    "kitty-graphics-protocol",
+    "ghostty",
+    "kitty",
+    "wezterm",
+    "mermaid",
+    "katex",
+    "readme",
+    "ai-agents"
+  ],
   "license": "MIT",
   "bin": {
     "terminal-markdown-render": "dist/cli.js"
