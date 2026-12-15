@@ -74,4 +74,4 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' }}
     permissions:
       contents: write
-    uses: neg4n/promat/.github/workflows/coverage.yml@05e67abce781631d72af1e9726a2fddb9918a6de # v0.3.6
+    uses: neg4n/promat/.github/workflows/coverage.yml@d204eb7a8edabd214550f68311fb281040ad57fa # v0.3.7
