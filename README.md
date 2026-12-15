@@ -13,6 +13,10 @@ npm-downloads|package=terminal-markdown-render|period=year
 
 Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. 
 
+<p align="center">
+  <a href=".github/assets/release-1.0.mp4"><img src=".github/assets/release-1.0.gif" alt="A 33 second tour of terminal-markdown-render 1.0. One command opens the preview in a pane, Neovim opens it next to the buffer, saves update it in place, the page controls work as on GitHub, and Neovim and the preview scroll together." width="440"></a>
+</p>
+
 ```sh
 npx terminal-markdown-render README.md
 ```

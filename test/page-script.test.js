@@ -97,7 +97,7 @@ test("the page API module loads no other module, so its source runs in the page 
 
 test("patches turn the README into the page for each of a run of edits, keeping the nodes of unchanged blocks", async () => {
   const render = createPageRenderer({ highlight });
-  assert.ok((await patchesTurnPagesIntoFreshPages(README, render, 1)) >= 25);
+  assert.ok((await patchesTurnPagesIntoFreshPages(README, render, 1, rawTags)) >= 25);
 });
 
 test("patches turn the mixed document into the page for each of a run of edits", async () => {
