@@ -42,19 +42,10 @@ npx terminal-markdown-render README.md
 
 ## Install
 
-<!-- promat:spec:script install
-export default ({ codeBlock }) => {
-  const name = 'terminal-markdown-render'
-  return [
-    codeBlock('sh', `npm install -g ${name}`),
-    '<details>\n<summary>pnpm</summary>',
-    'pnpm blocks dependency install scripts by default. Allow the one in `@zenbu-labs/pixel`, which downloads the Electron runtime:',
-    codeBlock('sh', `pnpm add -g --allow-build=@zenbu-labs/pixel ${name}`),
-    '</details>',
-  ].join('\n\n')
-}
+<!-- promat:spec:install install
+config|from=package.json|global=true|managers="npm pnpm"|allowBuild=@zenbu-labs/pixel
 -->
-<!-- promat:begin:script install -->
+<!-- promat:begin:install install -->
 
 ```sh
 npm install -g terminal-markdown-render
@@ -63,17 +54,15 @@ npm install -g terminal-markdown-render
 <details>
 <summary>pnpm</summary>
 
-pnpm blocks dependency install scripts by default. Allow the one in `@zenbu-labs/pixel`, which downloads the Electron runtime:
-
 ```sh
 pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render
 ```
 
 </details>
 
-<!-- promat:end:script install -->
+<!-- promat:end:install install -->
 
-The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked.
+The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. pnpm blocks dependency install scripts by default, so its command allows that one.
 
 It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is made with [Rex][rex] in mind and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
