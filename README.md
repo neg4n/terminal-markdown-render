@@ -12,8 +12,6 @@ coverage|repository=neg4n/terminal-markdown-render
 
 <!-- promat:end:badges top -->
 
-<a href=".github/assets/release-1.0.mp4"><img src=".github/assets/release-1.0.gif" alt="A 33 second tour of terminal-markdown-render 1.0. One command opens the preview in a pane, Neovim opens it next to the buffer, saves update it in place, the page controls work as on GitHub, and Neovim and the preview scroll together." width="340" align="right"></a>
-
 Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. 
 
 ```sh
@@ -21,6 +19,8 @@ npx terminal-markdown-render README.md
 ```
 
 ## Features
+
+<a href=".github/assets/release-1.0.mp4"><img src=".github/assets/release-1.0.gif" alt="A 33 second tour of terminal-markdown-render 1.0. One command opens the preview in a pane, Neovim opens it next to the buffer, saves update it in place, the page controls work as on GitHub, and Neovim and the preview scroll together." width="340" align="right"></a>
 
 - **It looks like GitHub.** A real Chromium page, drawn in your terminal as pixels, renders what a README on GitHub renders: alerts, math, Mermaid diagrams, footnotes, front matter, emoji shortcodes, tables, task lists and colored `diff` blocks. Headings get GitHub's anchors, so a link that works on GitHub works here. Raw HTML keeps only the tags and attributes GitHub keeps, so `<details>`, `<kbd>`, `<picture>` and centered images look as they do there.
 - **Saves update in place.** Only the changed blocks of the page are replaced. Code blocks, formulas and diagrams that did not change keep their rendering instead of being drawn again.
