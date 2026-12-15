@@ -1,5 +1,13 @@
 # terminal-markdown-render
 
+## 1.0.2
+
+### Patch Changes
+
+- 6e6964e: When the Electron build that draws the preview is missing, the command says why and prints the one command that downloads it, with its full path. npm 12 and pnpm skip a dependency's install script unless it is allowed, and npx keeps reusing an install made that way. In a terminal it also offers to download it right away.
+- a9cdf0a: The npm page describes the package as on GitHub and lists keywords, so npm search finds it for Markdown preview, Neovim, Mermaid and the terminals it runs in.
+- eb22454: In a terminal that cannot show images, such as st, the command says so and names the terminals that work, instead of showing an empty box. Inside tmux without image passthrough it prints the line to add to `~/.tmux.conf`.
+
 ## 1.0.1
 
 ### Patch Changes
