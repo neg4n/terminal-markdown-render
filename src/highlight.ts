@@ -70,7 +70,7 @@ async function loadLexer(window: BrowserWindow): Promise<Electron.WebContents> {
   try {
     // gpu-lexer needs WebGPU, which only exists in a secure context; a file:// page is one, data: and about:blank are not.
     await window.loadFile(blankPage());
-    const bundle = await fs.promises.readFile(require.resolve("gpu-lexer"), "base64");
+    const bundle = await lexerBundle();
     // gpu-lexer has no ready signal, so a one-character lex sets up its pipeline before the first call.
     await window.webContents.executeJavaScript(
       `import("data:text/javascript;base64,${bundle}").then(async (lexer) => {
@@ -83,6 +83,17 @@ async function loadLexer(window: BrowserWindow): Promise<Electron.WebContents> {
     if (!window.isDestroyed()) window.destroy();
     throw error;
   }
+}
+
+let bundleRead: Promise<string> | undefined;
+
+// A replacement window reuses the bundle the first one read; a failed read is tried again next time.
+function lexerBundle(): Promise<string> {
+  bundleRead ??= fs.promises.readFile(require.resolve("gpu-lexer"), "base64").catch((error: unknown) => {
+    bundleRead = undefined;
+    throw error;
+  });
+  return bundleRead;
 }
 
 function blankPage(): string {
