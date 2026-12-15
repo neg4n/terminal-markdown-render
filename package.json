@@ -19,7 +19,7 @@
     "changeset": "changeset"
   },
   "dependencies": {
-    "@zenbu-labs/pixel": "^0.4.1",
+    "@zenbu-labs/pixel": "0.4.1",
     "gemoji": "^8.1.0",
     "gpu-lexer": "^0.0.7",
     "htmlparser2": "^12.0.0",
