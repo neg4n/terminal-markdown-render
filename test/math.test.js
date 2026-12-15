@@ -99,7 +99,7 @@ test("a formula KaTeX cannot parse shows its source and the page still renders",
 });
 
 test("a formula that overflows KaTeX's stack shows its source and the rest of the page renders", async () => {
-  const formula = `${"\\sqrt{".repeat(700)}x${"}".repeat(700)}`;
+  const formula = `${"\\sqrt{".repeat(1400)}x${"}".repeat(1400)}`;
   const source = `# Title\n\nIn $${formula}$ and $$${formula}$$ and $y$.\n\n$$\n${formula}\n$$\n\n\`\`\`math\n${formula}\n\`\`\`\n\nEnd\n`;
   const body = await renderBody(source);
   assert.ok(body.includes(`<p>In $${formula}$ and $$${formula}$$ and <span class="katex">`), "inline");
