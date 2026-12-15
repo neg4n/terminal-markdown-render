@@ -161,11 +161,11 @@ config|repository=neg4n/terminal-markdown-render
 ## License
 
 <!-- promat:spec:license legal
-config|license=MIT|holder="Igor Klepacki (neg4n)"|since=2026
+config|license=MIT|holder="Igor Klepacki, trading as Enfour Digital"|since=2026
 -->
 <!-- promat:begin:license legal -->
 
-Released under the [MIT](LICENSE) license. Copyright © 2026 Igor Klepacki (neg4n).
+Released under the [MIT](LICENSE) license. Copyright © 2026 Igor Klepacki, trading as Enfour Digital.
 
 <!-- promat:end:license legal -->
 
