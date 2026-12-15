@@ -143,6 +143,8 @@ The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octi
 
 Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.
 
+Code is highlighted by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) from [Vercel Labs][vercel-labs].
+
 ## Contributors
 
 <!-- promat:spec:contributors people
