@@ -24,7 +24,8 @@ test("a render that replaces an aborted one lexes no code twice and paints every
     () => "rendered",
     (error) => error.name,
   );
-  await settle();
+  // The first window starts on real I/O, so wait for its call rather than a fixed number of turns.
+  for (let round = 0; round < 50 && releases.length === 0; round++) await settle();
   assert.equal(releases.length, 1);
   first.abort();
   const two = render(fiveBlocks, "test", colors);
