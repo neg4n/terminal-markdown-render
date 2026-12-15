@@ -27,7 +27,9 @@ npx terminal-markdown-render README.md
 - **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first and the colors follow.
 - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
 - **Page controls.** A link icon next to each heading, a copy button on each code block and an outline menu of the headings.
-- **Ready for coding agents.** `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
+
+> [!NOTE]
+> Ready for coding agents: `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
 
 ## Attention to detail
 
