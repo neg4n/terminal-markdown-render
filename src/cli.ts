@@ -9,6 +9,7 @@ import type { Direction } from "@zenbu-labs/pixel/terminal";
 
 import { CLI_PID_ENV } from "./alive";
 import { fileProblem, placement } from "./args";
+import { ensureRuntime } from "./runtime";
 import { forwardSignals } from "./signals";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
@@ -46,6 +47,8 @@ async function main(): Promise<void> {
   const options = parseOptions(commandLine);
   const where = placement(options, process.stdout.isTTY);
   if (where.kind === "invalid") fail(where.reason);
+  // Before a pane opens, so the command to fix it reaches whoever ran this one.
+  if (!(await ensureRuntime())) process.exit(1);
   if (where.kind === "pane") {
     await openPane(options);
     return;
