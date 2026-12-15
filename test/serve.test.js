@@ -14,12 +14,19 @@ process.argv[2] = file;
 function scriptedRenders(module) {
   let failNext = false;
   let held = null;
+  let entered = 0;
+  const waiting = [];
   const { createPageRenderer } = module;
   module.createPageRenderer = (options) => {
     const render = createPageRenderer(options);
     return async (...args) => {
       const fail = failNext;
       failNext = false;
+      entered += 1;
+      for (const wait of waiting.filter((w) => w.count <= entered)) {
+        waiting.splice(waiting.indexOf(wait), 1);
+        wait.resolve();
+      }
       await held;
       const page = await render(...args);
       if (fail) throw new Error("render crashed");
@@ -29,6 +36,13 @@ function scriptedRenders(module) {
   return {
     failNext() {
       failNext = true;
+    },
+    // Resolves once `count` renders have started in total, since the file is checked on real timers first.
+    count() {
+      return entered;
+    },
+    started(count) {
+      return count <= entered ? Promise.resolve() : new Promise((resolve) => waiting.push({ count, resolve }));
     },
     hold() {
       let release = () => {};
@@ -69,13 +83,15 @@ test("a navigation and an image request for the same unchanged file both get the
   assert.equal(unstamped(imaged.body), unstamped(shown.body));
 });
 
-test("a request for a changed file stops the render in flight and gets the new page", async () => {
+test("a request for a changed file stops the render in flight and gets the new page", { timeout: 10_000 }, async () => {
   fs.writeFileSync(file, documentWith("b"));
   const release = renders.hold();
+  const first = renders.count();
   const before = registered.handler(new Request(url)).then(answer);
-  await settle();
+  await renders.started(first + 1);
   fs.writeFileSync(file, documentWith("c"));
   const after = registered.handler(new Request(url)).then(answer);
+  await renders.started(first + 2);
   await settle();
   release();
   assert.deepEqual(await before, { status: 503, body: "" });
