@@ -16,7 +16,8 @@ const url = "md://local" + pathToFileURL(file).pathname;
 const partitions = () => hidden.windows.map((window) => window.options.webPreferences.partition);
 
 test("the lexer and diagram windows start before the first page is asked for, and the page uses them", async () => {
-  await settle();
+  // Both windows start on real I/O, so wait for them rather than a fixed number of turns.
+  for (let round = 0; round < 50 && partitions().length < 2; round++) await settle();
   assert.deepEqual(partitions().sort(), ["diagrams", "highlighter"]);
   const response = await registered.handler(new Request(url));
   const page = await response.text();
