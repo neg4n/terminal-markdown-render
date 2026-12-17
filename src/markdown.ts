@@ -10,7 +10,7 @@ import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
 import { iconUse } from "./icons";
 import type { Renders } from "./lru";
-import { markedGitHubAlerts } from "./marked-github-markdown-alerts";
+import { markedGitHubAlerts } from "marked-github-markdown-alerts";
 import { formulaRenderer, mathExtension } from "./math";
 import { nestingLimit } from "./nesting";
 import type { OutlineHeading } from "./outline";

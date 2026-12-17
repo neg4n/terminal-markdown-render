@@ -1,2 +1,4 @@
 allowBuilds:
   '@zenbu-labs/pixel': true
+minimumReleaseAgeExclude:
+  - marked-github-markdown-alerts@1.0.0
