@@ -26,6 +26,9 @@ importers:
       marked:
         specifier: ^18.4.1
         version: 18.4.1
+      marked-github-markdown-alerts:
+        specifier: ^1.0.0
+        version: 1.0.0(marked@18.4.1)
       parse5:
         specifier: ^8.1.1
         version: 8.1.1
@@ -892,6 +895,11 @@ packages:
   make-dir@4.0.0:
     resolution: {integrity: sha512-hXdUTZYIVOt1Ex//jAQi+wTZZpUpwBj/0QsOzqegb3rGMMeJiSEu5xLHnYfBrRV4RH2+OCSOO95Is/7x1WJ4bw==}
     engines: {node: '>=10'}
+
+  marked-github-markdown-alerts@1.0.0:
+    resolution: {integrity: sha512-Lek6qcELOG11olphuTLi1VyL9T8e7+h0MZA37M6mq3xQeEdpIBob59ybEFckyoLZegElxp4dtSx0tmCZpCg+HA==}
+    peerDependencies:
+      marked: '>=6.0.0 <19.0.0'
 
   marked@16.4.2:
     resolution: {integrity: sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA==}
@@ -2002,6 +2010,10 @@ snapshots:
   make-dir@4.0.0:
     dependencies:
       semver: 7.8.6
+
+  marked-github-markdown-alerts@1.0.0(marked@18.4.1):
+    dependencies:
+      marked: 18.4.1
 
   marked@16.4.2: {}
 
