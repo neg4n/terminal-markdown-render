@@ -65,7 +65,12 @@ export function renderFailure(error: unknown): Notice {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return Object.prototype.toString.call(error);
+  }
 }
 
 function escapeHtml(text: string): string {

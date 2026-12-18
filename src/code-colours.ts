@@ -55,7 +55,7 @@ export class CodeColours {
         else fresh.push(code);
       }
       if (fresh.length > 0) {
-        const call = this.#highlight(fresh, signal).catch(() => null);
+        const call = (async () => this.#highlight(fresh, signal))().catch(() => null);
         fresh.forEach((code, index) => {
           const result: Promise<Colouring> = call.then((answered) => {
             if (this.#inFlight.get(code) === result) this.#inFlight.delete(code);

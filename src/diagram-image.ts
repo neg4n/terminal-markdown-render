@@ -1,8 +1,8 @@
 const NAME = /[^\s"'>/=]+/.source;
-const VALUE = /"[^"]*"|'[^']*'|[^\s"'=<>`]+/.source;
+const VALUE = /"[^"]*"|'[^']*'/.source;
 
 function attribute(name: string, value: string): string {
-  return String.raw`\s+${name}(?:\s*=\s*${value})?`;
+  return String.raw`\s+${name}\s*=\s*${value}`;
 }
 
 const SVG_ROOT = new RegExp(String.raw`^<svg((?:${attribute(NAME, `(?:${VALUE})`)})*)\s*(\/?)>`);
