@@ -8,6 +8,7 @@ const { JSDOM } = require("jsdom");
 const { joinParts } = require("../dist/page-parts.js");
 const {
   applyPatch,
+  CLOSE_OUTLINE,
   GENERATION,
   generationMeta,
   INSTALL,
@@ -340,4 +341,18 @@ test("without a scroll padding, a scrolled-to line lands at the top of the windo
   const page = scrollablePage("");
   for (const line of [3, 4, 7, 12, 19]) assert.equal(page.scrollToLine(line), line);
   assert.deepEqual(page.ys, [100, 150, 300, 550, 900]);
+});
+
+test("closing the outline hides its popover, and a page without one is left alone", async () => {
+  const parts = await createPageRenderer({ highlight })("# A\n\n## B\n", "doc.md", colors);
+  const dom = pageOf(joinParts(parts));
+  const outline = dom.window.document.getElementById("tmr.outline");
+  let hidden = 0;
+  outline.hidePopover = () => {
+    hidden += 1;
+  };
+  dom.window.eval(CLOSE_OUTLINE);
+  assert.equal(hidden, 1);
+  outline.remove();
+  assert.doesNotThrow(() => dom.window.eval(CLOSE_OUTLINE));
 });

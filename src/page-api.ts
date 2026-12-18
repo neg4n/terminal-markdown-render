@@ -17,6 +17,7 @@ interface PageApi {
   topLine(): number;
   scrollToLine(line: number): number;
   patch(change: PatchCall): boolean;
+  closeOutline(): void;
 }
 
 export interface PageIds {
@@ -26,7 +27,7 @@ export interface PageIds {
 }
 
 export function pageApi(ids: PageIds): PageApi {
-  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch };
+  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline };
 
   function stamp(): number {
     const meta = document.head?.querySelector(`meta[name="${ids.generationMeta}"]`);
@@ -175,6 +176,10 @@ export function pageApi(ids: PageIds): PageApi {
     } catch {
       return false;
     }
+  }
+
+  function closeOutline(): void {
+    document.getElementById(ids.outline)?.hidePopover();
   }
 
   return api;

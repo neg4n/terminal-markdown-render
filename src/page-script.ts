@@ -18,6 +18,8 @@ export function scrollToLine(line: number): string {
 
 export const GENERATION = `${PAGE}.generation`;
 
+export const CLOSE_OUTLINE = `${PAGE}.closeOutline()`;
+
 export function generationMeta(generation: number): string {
   return `<meta name="${GENERATION_META}" content="${generation}">`;
 }

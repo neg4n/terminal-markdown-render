@@ -1,7 +1,7 @@
 import type { WebViewHandle } from "@zenbu-labs/pixel";
 
 import { copyHref } from "./copy";
-import { applyPatch, GENERATION, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
+import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
 import type { Patch } from "./plan";
 
 const CALL_MS = 500;
@@ -33,6 +33,10 @@ export class PageCalls {
 
   patch(patch: Patch, generation: number, nextGeneration: number): Promise<boolean> {
     return this.#ask(applyPatch(patch, generation, nextGeneration), PATCH_MS, (answered) => answered === true, false);
+  }
+
+  closeOutline(): void {
+    void this.#ask(CLOSE_OUTLINE, CALL_MS, () => null, null);
   }
 
   copiedText(block: number): Promise<string | null> {

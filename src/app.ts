@@ -113,7 +113,9 @@ view.webContents.on("input-event", (_event, input) => {
   if (SCROLL_INPUTS.has(input.type)) scroll.userScrolled();
 });
 view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
-  if (isMainFrame) scroll.userScrolled();
+  if (!isMainFrame) return;
+  page.closeOutline();
+  scroll.userScrolled();
 });
 view.webContents.on("did-finish-load", () => preview.loaded(view.webContents.getURL()));
 view.onChange((state) => preview.wentTo(state.url));
