@@ -9,6 +9,7 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
 import { createDiagrams } from "./diagrams";
+import { tidyPaints } from "./frames";
 import { createHighlighter } from "./highlight";
 import { History } from "./history";
 import { commandFor } from "./keys";
@@ -96,6 +97,7 @@ protocol.handle(SCHEME, (request) => {
 const view = root.loadURL(files.urlOf(files.mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
+tidyPaints(view.webContents);
 const page = new PageCalls(view);
 const history = new History(view.webContents.navigationHistory, page);
 const scroll = new ScrollSync(page, editors, () => preview.realFile);

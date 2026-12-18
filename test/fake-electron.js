@@ -202,6 +202,10 @@ const fakes = {
             on(event, listener) {
               view.listeners.set(event, [...listenersOf(event), listener]);
             },
+            listeners: (event) => listenersOf(event),
+            removeAllListeners(event) {
+              view.listeners.delete(event);
+            },
             getURL: () => pane.url,
             navigationHistory: {
               getActiveIndex: () => pane.active,
