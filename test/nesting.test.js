@@ -59,6 +59,40 @@ test("nesting that would run out of memory or stack without the limit is refused
   }
 });
 
+test("megabytes nested more than 100 levels deep are refused before they are lexed", async () => {
+  const render = renderer();
+  const pyramid = Array.from({ length: 1400 }, (_, i) => `${"> ".repeat(i + 1)}x`).join("\n") + "\n";
+  const chain = Array.from({ length: 2000 }, (_, i) => `${" ".repeat(2 * i)}- x`).join("\n") + "\n";
+  const wide = `${"> ".repeat(100)}${"words ".repeat(13)}\n`.repeat(20_000);
+  for (const source of [pyramid, chain, wide]) {
+    const started = performance.now();
+    await assert.rejects(render(source, "t", colors), NestingTooDeep);
+    assert.ok(performance.now() - started < 1000, `${source.length} characters refused after ${performance.now() - started} ms`);
+  }
+});
+
+test("a document that only looks nested more than 100 levels deep renders", async () => {
+  const render = renderer();
+  const deep = growingQuote(150);
+  const indented = (indent) => Array.from({ length: 150 }, (_, i) => `${indent}${"> ".repeat(i + 1)}a`).join("\n") + "\n";
+  const sources = {
+    fence: `\`\`\`\n${deep}\`\`\`\n`,
+    "fence in a quote": `> ~~~\n${deep.replace(/^/gm, "> ")}> ~~~\n`,
+    html: `<div>\n${deep}`,
+    comment: `<!--\n\n${deep}-->\n`,
+    math: `$$\n${deep}$$\n`,
+    "link title": `[a]: /u "\n${deep}"\n`,
+    "front matter": `---\nnote: |\n${indented("  ")}---\nbody\n`,
+    "indented code": `\n${indented("    ")}`,
+    "code in a list item": `- a\n\n${indented("      ")}`,
+    "lazy lines": `a\n${listChain(150).replace(/^/gm, "    ")}`,
+    "ordered markers that do not interrupt a paragraph": `a\n${`${"2. ".repeat(150)}x\n`.repeat(150)}`,
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    await assert.doesNotReject(render(source, "t", colors), name);
+  }
+});
+
 test("quotes holding more characters across their levels than the budget are refused", () => {
   const lex = lexerWith(1_000_000);
   assert.equal(lex(Array(9).fill(wideQuote(10, 10_000)).join("\n")).length, 17);
