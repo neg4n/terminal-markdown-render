@@ -59,3 +59,9 @@ test("a string that does not start with an svg element is not a diagram", () => 
     assert.equal(diagramImage(svg), null, svg);
   }
 });
+
+test("a root with an attribute value in no quotes is not XML, so it is not a diagram", () => {
+  for (const root of ['<svg viewBox=0,0,5,6 width="5" height="6">', '<svg viewBox="0 0 5 6" class=flowchart>']) {
+    assert.equal(diagramImage(root + body), null, root);
+  }
+});

@@ -105,6 +105,13 @@ test("a path below a file is a missing file", async (t) => {
   assert.deepEqual(readFailure(readError(path.join(file, "x"))), { status: 404, reason: "The file does not exist." });
 });
 
+test("readFailure and renderFailure give a notice for a rejection that cannot be turned into a string", () => {
+  const bare = Object.create(null);
+  assert.equal(readFailure(bare).status, 500);
+  assert.match(readFailure(bare).reason, /^The file could not be read: /);
+  assert.match(renderFailure(bare).reason, /^The file could not be rendered: /);
+});
+
 test("renderFailure carries the error message", () => {
   const notice = renderFailure(new RangeError("Maximum call stack size exceeded"));
   assert.match(notice.reason, /could not be rendered: Maximum call stack size exceeded/);

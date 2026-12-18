@@ -54,6 +54,19 @@ test("when the highlighter fails, every block renders as plain code and the page
   assert.doesNotMatch(body, /<span class="t-/);
 });
 
+test("a highlighter that throws before it returns, or returns no promise, leaves the code plain", async () => {
+  const highlighters = [
+    () => {
+      throw new Error("lexer crashed");
+    },
+    (codes) => codes.map(() => []),
+  ];
+  for (const highlight of highlighters) {
+    const body = await renderBody("```js\na <&> b\n```\n", highlight);
+    assert.match(body, /<code class="language-js">a &(?:lt|#60);&(?:amp|#38);&(?:gt|#62); b\n<\/code>/);
+  }
+});
+
 test("a block the highlighter gives no spans renders as escaped code", async () => {
   const body = await renderBody("```js\na <&> b\n```\n\n```js\nc\n```\n", async (codes) => codes.map(() => []));
   assert.match(body, /<code class="language-js">a &#60;&#38;&#62; b\n<\/code>/);
