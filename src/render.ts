@@ -12,12 +12,13 @@ import {
 } from "./code-fences";
 import { Drawings, type Diagram } from "./drawings";
 import { loadShortcodesFor } from "./emoji";
+import { headerHtml, soleTab } from "./header";
 import { escapeHtml } from "./html";
 import { ICON_SPRITE } from "./icons";
 import { createRenderCache, Renders, textLength } from "./lru";
 import { createMarkdown, type Markdown, type Written } from "./markdown";
 import { loadMath, MATH_TOKENS, mathStyle } from "./math";
-import { outlineAround, outlineEntries } from "./outline";
+import { outlineEntries } from "./outline";
 import { BLOCKS, blocksHtml, joinParts, OUTLINE, TAIL, type PageBlock, type PageParts } from "./page-parts";
 import { PageWriting, type PreparedCode } from "./page-writing";
 import { paintDiff } from "./paint";
@@ -104,21 +105,20 @@ export function createPageRenderer({ highlight, diagram, budgets = DEFAULT_BUDGE
         waits,
       );
       const style = stylesheet(colors) + (math ? await mathStyle() : "");
-      const entries = outlineEntries(headings);
-      const shell = pageShell(title, style, entries !== null);
+      const shell = pageShell(title, style);
       finished = true;
-      return { ...content, shell, outline: entries, later };
+      return { ...content, shell, outline: outlineEntries(headings), later };
     } finally {
       renders.end(use, finished);
     }
   };
 }
 
-function pageShell(title: string, style: string, hasOutline: boolean): string {
+function pageShell(title: string, style: string): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body>${ICON_SPRITE}<main>${BLOCKS}${TAIL}</main>${hasOutline ? outlineAround(OUTLINE) : ""}</body></html>`;
+<body>${ICON_SPRITE}<div class="box">${headerHtml(soleTab(title), OUTLINE)}<main>${BLOCKS}${TAIL}</main></div></body></html>`;
 }
 
 type Content =

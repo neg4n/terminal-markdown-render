@@ -54,7 +54,7 @@ test("raw HTML tags add nothing to a heading's id, label or outline entry, and e
       ["rocket-features", "🚀 Features"],
     ],
   );
-  const entries = [...html.matchAll(/<li class="outline-level-0"><a href="#([^"]*)">([^<]*)<\/a>/g)];
+  const entries = [...html.matchAll(/<li class="outline-level-2"><a href="#([^"]*)">([^<]*)<\/a>/g)];
   assert.deepEqual(
     entries.map((match) => [match[1], match[2]]),
     [

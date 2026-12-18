@@ -56,27 +56,27 @@ function bodyOf(page) {
   return elementChildren(html).find((node) => node.tagName === "body");
 }
 
+function shapeOf(node) {
+  const id = attribute(node, "id");
+  const className = attribute(node, "class");
+  return node.tagName + (id ? `#${id}` : "") + (className ? `.${className}` : "");
+}
+
+function assertOnlyOwnChildren(node, expected, context) {
+  assert.deepEqual(elementChildren(node).map(shapeOf), expected, `${context}: <${shapeOf(node)}> has children from the document`);
+  for (const text of (node.childNodes ?? []).filter((child) => child.nodeName === "#text")) {
+    assert.match(text.value, /^\s*$/, `${context}: text from the document is a child of <${shapeOf(node)}>`);
+  }
+}
+
 function assertPageShape(page, context) {
   const body = bodyOf(page);
-  const children = elementChildren(body);
-  const main = children.find((node) => node.tagName === "main");
-  assert.ok(main, `${context}: <main> is not a child of <body>`);
+  assertOnlyOwnChildren(body, ["svg", "div.box"], context);
+  const box = elementChildren(body)[1];
+  assertOnlyOwnChildren(box, ["header.box-header", "main"], context);
+  assertOnlyOwnChildren(elementChildren(box)[0], ["nav#tmr.tabs.tabs", "button.outline-toggle", "nav#tmr.outline.outline"], context);
+  const main = elementChildren(box)[1];
   assert.ok(main.sourceCodeLocation?.endTag, `${context}: <main> is not closed by its own end tag`);
-  for (const child of children) {
-    const own =
-      child === main ||
-      (child.tagName === "svg" && attribute(child, "aria-hidden") === "true" && children.indexOf(child) === 0) ||
-      (child.tagName === "button" && attribute(child, "class") === "outline-toggle") ||
-      (child.tagName === "nav" && attribute(child, "id") === "tmr.outline");
-    assert.ok(own, `${context}: <${child.tagName}> from the document is a child of <body>`);
-  }
-  for (const text of (body.childNodes ?? []).filter((node) => node.nodeName === "#text")) {
-    assert.match(text.value, /^\s*$/, `${context}: text from the document is a child of <body>`);
-  }
-  if (page.includes('id="tmr.outline"')) {
-    assert.ok(children.some((node) => node.tagName === "nav"), `${context}: the outline is not a child of <body>`);
-    assert.ok(children.some((node) => node.tagName === "button"), `${context}: the outline button is not a child of <body>`);
-  }
   const markers = [];
   let footnotes = 0;
   walk(main, (node) => {

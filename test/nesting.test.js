@@ -12,7 +12,8 @@ function wideQuote(depth, length) {
 }
 
 function count(html, tag) {
-  return html.split(`<${tag}>`).length - 1;
+  const main = /<main>([\s\S]*)<\/main>/.exec(html)[1];
+  return main.split(`<${tag}>`).length - 1;
 }
 
 function renderer() {

@@ -9,7 +9,7 @@ function page(source) {
 }
 
 function icons(html) {
-  const sprite = /^[\s\S]*<body>(<svg aria-hidden="true" width="0" height="0" style="position: absolute">[\s\S]*?<\/svg>)?<main>/.exec(html);
+  const sprite = /^[\s\S]*<body>(<svg aria-hidden="true" width="0" height="0" style="position: absolute">[\s\S]*?<\/svg>)?<div class="box">/.exec(html);
   assert.ok(sprite, html);
   const defined = [...(sprite[1] ?? "").matchAll(/<symbol id="([^"]+)" viewBox="0 0 16 16"><path /g)].map((match) => match[1]);
   const used = [...html.matchAll(/<svg aria-hidden="true" width="16" height="16"><use href="#([^"]+)"\/><\/svg>/g)].map(
@@ -18,11 +18,12 @@ function icons(html) {
   return { defined, used };
 }
 
-test("each icon is defined once before main, and every button refers to it", async () => {
+test("each icon is defined once before the header, and every button refers to it", async () => {
   const html = await page("# One\n\n```js\na\n```\n\n## Two\n\n```\nb\n```\n");
   const { defined, used } = icons(html);
-  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check"]);
+  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file"]);
   assert.deepEqual(used, [
+    "tmr.icon-file",
     "tmr.icon-link",
     "tmr.icon-copy",
     "tmr.icon-check",
@@ -38,13 +39,13 @@ test("each icon is defined once before main, and every button refers to it", asy
 });
 
 test("a page defines every icon whether it uses it or not, so its shell does not change with its blocks", async () => {
-  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check"];
+  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file"];
   assert.deepEqual(icons(await page("# Only a heading\n")).defined, all);
   assert.deepEqual(icons(await page("```\ncode\n```\n")).defined, all);
-  assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), { defined: all, used: [] });
+  assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), { defined: all, used: ["tmr.icon-file"] });
 });
 
-test("raw HTML cannot take the id or name of an icon or the outline, however it spells it", async () => {
+test("raw HTML cannot take the id or name of an icon, the outline or the tabs, however it spells it", async () => {
   const spellings = [
     "tmr.icon-link",
     "&#116;mr.icon-link",
@@ -54,6 +55,8 @@ test("raw HTML cannot take the id or name of an icon or the outline, however it 
     "tmr&#46;icon-copy",
     "tmr&period;outline",
     "&#x0074;&#x006d;&#x0072;&#x002e;icon-check",
+    "tmr.tabs",
+    "&#116;mr.tabs",
   ];
   for (const spelling of spellings) {
     for (const attribute of ["id", "name"]) {
@@ -80,7 +83,7 @@ test("every icon a page draws is in its sprite", async () => {
   ];
   for (const source of documents) {
     const html = await page(source);
-    const sprite = /<body>(<svg [^>]*>(?:<symbol [\s\S]*?<\/symbol>)+<\/svg>)<main>/.exec(html);
+    const sprite = /<body>(<svg [^>]*>(?:<symbol [\s\S]*?<\/symbol>)+<\/svg>)<div class="box">/.exec(html);
     assert.ok(sprite, source);
     const symbols = new Set([...sprite[1].matchAll(/<symbol id="([^"]+)"/g)].map((match) => match[1]));
     for (const [, id] of html.matchAll(/<use href="#([^"]+)"/g)) assert.ok(symbols.has(id), `${source}: ${id}`);

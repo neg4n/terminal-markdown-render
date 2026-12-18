@@ -1,6 +1,6 @@
 const PREFIX = "tmr.";
 
-export function pageId(name: "outline" | `icon-${string}`): string {
+export function pageId(name: "outline" | "tabs" | `icon-${string}`): string {
   return `${PREFIX}${name}`;
 }
 
@@ -9,3 +9,5 @@ export function isPageId(id: string): boolean {
 }
 
 export const OUTLINE_ID = pageId("outline");
+
+export const TABS_ID = pageId("tabs");

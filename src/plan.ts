@@ -11,7 +11,7 @@ export interface Patch {
   outlineHtml: string | null;
 }
 
-export type Unpatchable = "a page is one whole document" | "the page shell differs" | "the outline came or went";
+export type Unpatchable = "a page is one whole document" | "the page shell differs";
 
 export type Plan = { kind: "reload"; because: Unpatchable } | { kind: "patch"; patch: Patch };
 
@@ -34,7 +34,6 @@ function reload(because: Unpatchable): Plan {
 export function planUpdate(shown: PageParts, next: PageParts): Plan {
   if (shown.kind !== "patchable" || next.kind !== "patchable") return reload("a page is one whole document");
   if (shown.shell !== next.shell) return reload("the page shell differs");
-  if ((shown.outline === null) !== (next.outline === null)) return reload("the outline came or went");
   const old = shown.blocks;
   const fresh = next.blocks;
   let prefix = 0;

@@ -46,7 +46,7 @@ test("each block holds what follows its marker, with the footnotes and the end m
   assert.equal(parts.blocks[2].html, "");
   assert.match(parts.tail.html, /^<section data-footnotes class="footnotes">/);
   assert.equal(parts.tail.line, 6);
-  assert.equal(parts.outline, null);
+  assert.equal(parts.outline, '<li class="outline-level-1"><a href="#title">Title</a></li>');
 });
 
 test("a page whose raw HTML stays within its blocks is patchable", async () => {

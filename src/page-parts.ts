@@ -5,7 +5,7 @@ export interface PageBlock {
 
 interface PageFrame {
   shell: string;
-  outline: string | null;
+  outline: string;
 }
 
 export interface PatchableParts extends PageFrame {
@@ -39,7 +39,7 @@ export function blocksHtml(blocks: readonly PageBlock[]): string {
 
 export function joinParts(parts: PageParts): string {
   return parts.shell.replace(PLACEHOLDER, (placeholder) => {
-    if (placeholder === OUTLINE) return parts.outline ?? "";
+    if (placeholder === OUTLINE) return parts.outline;
     if (parts.kind === "whole") return placeholder === BLOCKS ? "" : parts.html + markerHtml(parts.endLine);
     return placeholder === BLOCKS ? blocksHtml(parts.blocks) : parts.tail.html + markerHtml(parts.tail.line);
   });

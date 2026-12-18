@@ -8,19 +8,9 @@ export interface OutlineHeading {
   text: string;
 }
 
-export function outline(headings: readonly OutlineHeading[]): string {
-  const entries = outlineEntries(headings);
-  return entries === null ? "" : outlineAround(entries);
-}
-
-export function outlineEntries(headings: readonly OutlineHeading[]): string | null {
-  if (headings.length < 2) return null;
-  const top = headings.reduce((shallowest, { depth }) => Math.min(shallowest, depth), 6);
+export function outlineEntries(headings: readonly OutlineHeading[]): string {
   return headings
-    .map(
-      ({ depth, id, text }) =>
-        `<li class="outline-level-${depth - top}"><a href="#${id}">${escapeHtml(text)}</a></li>`,
-    )
+    .map(({ depth, id, text }) => `<li class="outline-level-${depth}"><a href="#${id}">${escapeHtml(text)}</a></li>`)
     .join("");
 }
 

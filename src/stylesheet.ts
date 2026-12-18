@@ -2,6 +2,10 @@ import type { PageColors } from "./render";
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
+const TEXT_WIDTH = 860;
+const MAIN_PADDING = 32;
+const NARROW_MAIN_PADDING = 24;
+const HEADER_GAP = 50;
 
 export function stylesheet(colors: PageColors): string {
   const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan, scheme } = colors;
@@ -9,7 +13,19 @@ export function stylesheet(colors: PageColors): string {
   return `
   :root { color-scheme: ${scheme}; }
   html, body { margin: 0; background: ${bg}; color: ${fg}; }
-  body { font: 15px/1.6 ${BODY_FONT}; padding: 28px 36px 64px; max-width: 860px; }
+  html { scroll-padding-top: ${HEADER_GAP}px; }
+  body { font: 15px/1.6 ${BODY_FONT}; padding: 16px 16px 64px; }
+  .box { max-width: ${TEXT_WIDTH + 2 * MAIN_PADDING}px; margin: 0 auto; border: 1px solid ${hairline}; border-radius: 6px; overflow: clip; }
+  main { padding: ${MAIN_PADDING}px; }
+  .box-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: ${bg}; border-bottom: 1px solid ${hairline}; }
+  .tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px 1px; margin-bottom: -1px; overflow-x: auto; scrollbar-width: none; }
+  .tabs ul { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; } .tabs li + li { margin-top: 0; }
+  .tab { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font: 14px/20px ${BODY_FONT}; white-space: nowrap; }
+  .tab, .tab[href] { color: ${fg}; } .tab[href]:hover { background: ${field}; text-decoration: none; }
+  .tab svg { flex: none; fill: ${muted}; }
+  .tab[aria-current] { font-weight: 600; }
+  .tab[aria-current]::after { content: ""; position: absolute; inset: auto 0 -9px; height: 2px; background: ${accent}; }
+  @media (width < 48rem) { main { padding: ${NARROW_MAIN_PADDING}px; } .tab svg { display: none; } }
   h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.5em; font-weight: 600; }
   h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid ${hairline}; }
   h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid ${hairline}; }
@@ -51,14 +67,17 @@ export function stylesheet(colors: PageColors): string {
   .katex-display { overflow-x: auto; overflow-y: hidden; } .math-block > .katex-display { margin: 0; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
-  .outline-toggle { position: fixed; top: 8px; right: 8px; display: flex; padding: 6px; border: 1px solid ${hairline}; border-radius: 6px; background: ${field}; color: ${muted}; cursor: pointer; }
-  .outline-toggle:hover, .outline-toggle:focus-visible { color: ${fg}; } .outline-toggle svg { fill: currentColor; }
-  .outline { position: fixed; inset: 44px 8px auto auto; margin: 0; padding: 6px 0; max-width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 60px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 6px; font-size: 14px; }
-  .outline ul { list-style: none; margin: 0; padding: 0; } .outline li + li { margin-top: 0; }
-  .outline a[href] { display: block; padding: 3px 12px; color: ${fg}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .outline a[href]:hover { background: ${field}; text-decoration: none; }
-  .outline-level-1 a[href] { padding-left: 28px; } .outline-level-2 a[href] { padding-left: 44px; } .outline-level-3 a[href] { padding-left: 60px; }
-  .outline-level-4 a[href] { padding-left: 76px; } .outline-level-5 a[href] { padding-left: 92px; }
+  .outline-toggle { flex: none; display: flex; align-items: center; height: 28px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: ${muted}; cursor: pointer; anchor-name: --tmr-outline; }
+  .outline-toggle:hover, .outline-toggle:focus-visible { background: ${field}; color: ${fg}; } .outline-toggle svg { fill: currentColor; }
+  .box-header:not(:has(.outline li + li)) .outline-toggle { display: none; }
+  .outline { position-anchor: --tmr-outline; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0; padding: 8px; min-width: 256px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 66px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 12px; font: 14px/20px ${BODY_FONT}; }
+  .outline ul { scroll-target-group: auto; list-style: none; margin: 0; padding: 0; } .outline li { position: relative; } .outline li + li { margin-top: 0; }
+  .outline a[href] { display: block; padding: 6px 8px; border-radius: 6px; color: ${fg}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outline a[href]:hover, .outline a[href]:target-current { background: ${field}; text-decoration: none; }
+  .outline a[href]:target-current { font-weight: 600; }
+  .outline li:has(> a:target-current)::before { content: ""; position: absolute; left: -8px; top: calc(50% - 12px); width: 4px; height: 24px; border-radius: 6px; background: ${accent}; }
+  .outline-level-2 a[href] { padding-left: 24px; } .outline-level-3 a[href] { padding-left: 40px; } .outline-level-4 a[href] { padding-left: 56px; }
+  .outline-level-5 a[href] { padding-left: 72px; } .outline-level-6 a[href] { padding-left: 88px; }
   .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .markdown-alert { border-left: 3px solid var(--alert); padding: 2px 0 2px 14px; }

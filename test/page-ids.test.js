@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { slugify } = require("../dist/markdown.js");
-const { isPageId, OUTLINE_ID } = require("../dist/page-ids.js");
+const { isPageId, OUTLINE_ID, TABS_ID } = require("../dist/page-ids.js");
 const { createRenderer } = require("../dist/render.js");
 const { random } = require("./random");
 const { colors, fakeHighlighter } = require("./renderer");
@@ -13,7 +13,7 @@ async function pageIds() {
   return [...new Set([...html.matchAll(/\bid="([^"]*)"/g)].map((match) => match[1]).filter(isPageId))];
 }
 
-const PIECES = ["tmr.", "TMR.", "tmr", ".", "..", "-", " ", "_", "outline", "icon-link", "Ⅰ", "é", "١", "́", "🙂", "a.b"];
+const PIECES = ["tmr.", "TMR.", "tmr", ".", "..", "-", " ", "_", "outline", "tabs", "icon-link", "Ⅰ", "é", "١", "́", "🙂", "a.b"];
 
 function randomText(next) {
   const pick = (list) => list[Math.floor(next() * list.length)];
@@ -25,10 +25,11 @@ function randomText(next) {
   return text;
 }
 
-test("a page has its own ids: the outline and every icon", async () => {
+test("a page has its own ids: the outline, the tabs and every icon", async () => {
   const ids = await pageIds();
   assert.ok(ids.includes(OUTLINE_ID), ids.join(" "));
-  assert.ok(ids.length >= 4, ids.join(" "));
+  assert.ok(ids.includes(TABS_ID), ids.join(" "));
+  assert.ok(ids.length >= 6, ids.join(" "));
 });
 
 test("no heading slug is one of the page's own ids", async () => {

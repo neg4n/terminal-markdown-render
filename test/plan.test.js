@@ -6,12 +6,14 @@ const { JSDOM } = require("jsdom");
 const { BLOCKS, blocksHtml, joinParts, markerHtml, OUTLINE, TAIL } = require("../dist/page-parts.js");
 const { applyPatch, INSTALL, setGeneration } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
+const { createPageRenderer } = require("../dist/render.js");
 const { random } = require("./random");
+const { colors, fakeHighlighter } = require("./renderer");
 
 const SHELL = `<!doctype html><html><head></head><body><main>${BLOCKS}${TAIL}</main><nav id="tmr.outline"><ul>${OUTLINE}</ul></nav></body></html>`;
 const HTML = ["<p>a</p>\n", "<p>b</p>\n", "<h2>c</h2>\n", "<pre>d</pre>\n", ""];
 
-function parts(blocks, { tail = "", outline = null, shell = SHELL, patchable = true } = {}) {
+function parts(blocks, { tail = "", outline = "", shell = SHELL, patchable = true } = {}) {
   let line = 1;
   const numbered = blocks.map((html) => ({ line: (line += 1 + (html.length % 3)), html }));
   return patchable
@@ -46,7 +48,7 @@ function edited(blocks, next) {
 test("a patch turns the page on screen into the new page, for random edits", () => {
   const next = random(7);
   const tails = ["", '<section data-footnotes="">1</section>\n', '<section data-footnotes="">2</section>\n'];
-  const outlines = ["<li>a</li>", "<li>b</li>"];
+  const outlines = ["", "<li>a</li>", "<li>a</li><li>b</li>"];
   const { window } = new JSDOM(joinParts(parts([], { outline: outlines[0] })), { runScripts: "outside-only" });
   window.eval(INSTALL);
   const main = window.document.querySelector("main");
@@ -54,8 +56,8 @@ test("a patch turns the page on screen into the new page, for random edits", () 
   for (let round = 0; round < 2000; round++) {
     const before = Array.from({ length: Math.floor(next() * 8) }, () => HTML[Math.floor(next() * HTML.length)]);
     const after = edited(before, next);
-    const shown = parts(before, { tail: tails[round % 3], outline: outlines[round % 2] });
-    const fresh = parts(after, { tail: tails[(round >> 1) % 3], outline: outlines[(round >> 2) % 2] });
+    const shown = parts(before, { tail: tails[round % 3], outline: outlines[(round >> 3) % 3] });
+    const fresh = parts(after, { tail: tails[(round >> 1) % 3], outline: outlines[(round >> 5) % 3] });
     const plan = planUpdate(shown, fresh);
     assert.equal(plan.kind, "patch");
     const page = shownAs(shown);
@@ -87,17 +89,31 @@ test("an unchanged page gives a patch that changes nothing but the lines it sets
   assert.deepEqual(nextLines, [...shown.blocks.map(({ line }) => line), shown.tail.line]);
 });
 
-test("a page with another shell, an outline that comes or goes, or blocks that do not stand alone reloads", () => {
+test("a page with another shell or blocks that do not stand alone reloads", () => {
   const shown = parts(["a"], { outline: "<li>a</li>" });
   assert.deepEqual(planUpdate(shown, parts(["b"], { outline: "<li>a</li>", shell: `${SHELL}<svg></svg>` })), {
     kind: "reload",
     because: "the page shell differs",
   });
-  const outlineCameOrWent = { kind: "reload", because: "the outline came or went" };
-  assert.deepEqual(planUpdate(shown, parts(["a"], { outline: null })), outlineCameOrWent);
-  assert.deepEqual(planUpdate(parts(["a"]), parts(["a"], { outline: "<li>a</li>" })), outlineCameOrWent);
   const whole = { kind: "reload", because: "a page is one whole document" };
   assert.deepEqual(planUpdate(shown, parts(["b"], { outline: "<li>a</li>", patchable: false })), whole);
   const shownWhole = parts(["a"], { outline: "<li>a</li>", patchable: false });
   assert.deepEqual(planUpdate(shownWhole, parts(["b"], { outline: "<li>a</li>" })), whole);
+});
+
+test("a save that adds or removes the second heading patches the outline", async () => {
+  const render = createPageRenderer({ highlight: fakeHighlighter().highlight });
+  const documents = ["Text\n", "# One\n\nText\n", "# One\n\nText\n\n## Two\n", "# One\n"];
+  for (const [index, before] of documents.entries()) {
+    const after = documents[(index + 1) % documents.length];
+    const shown = await render(before, "doc.md", colors);
+    const fresh = await render(after, "doc.md", colors);
+    const plan = planUpdate(shown, fresh);
+    assert.equal(plan.kind, "patch", `${before} to ${after}`);
+    const { window } = new JSDOM(joinParts(shown), { runScripts: "outside-only" });
+    window.eval(INSTALL);
+    assert.equal(window.eval(applyPatch(plan.patch, 0, 1)), true);
+    const expected = new JSDOM(joinParts(fresh)).window.document;
+    assert.equal(window.document.body.innerHTML, expected.body.innerHTML, `${before} to ${after}`);
+  }
 });
