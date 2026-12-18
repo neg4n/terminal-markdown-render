@@ -182,6 +182,22 @@ test("raw HTML that leaves end tags out reads as the browser reads it as written
   }
 });
 
+test("a raw <pre> that starts with blank lines keeps them when the page is settled", async () => {
+  const textOf = (node) => (node.nodeName === "#text" ? node.value : (node.childNodes ?? []).map(textOf).join(""));
+  const preText = (root) => {
+    let text;
+    walk(root, (node) => {
+      if (text === undefined && node.tagName === "pre") text = textOf(node);
+    });
+    return text;
+  };
+  for (const source of ["<pre>\n\n\nd", "<pre>\nd\n\n<b>x", "<pre>\n\nd</pre>\n\n<div>\n"]) {
+    const { page, settled } = await renderWatched(source);
+    assert.ok(settled, source);
+    assert.equal(preText(bodyOf(page)), preText(parse(source)), source);
+  }
+});
+
 test("raw HTML nested more than 512 elements deep is refused", async () => {
   await assert.rejects(render("<div>".repeat(100_000), "t", colors), NestingTooDeep);
   await assert.rejects(render(`a ${"<span>".repeat(513)}\n`, "t", colors), NestingTooDeep);
