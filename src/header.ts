@@ -19,10 +19,12 @@ export function soleTab(label: string): DocumentTabs {
 }
 
 export function tabsHtml({ older, current, newer }: DocumentTabs): string {
-  const link = ({ label, href }: DocumentTab): string =>
-    `<li><a class="tab" href="${escapeHtml(href)}">${tabContent(label)}</a></li>`;
+  const link =
+    (kind: string) =>
+    ({ label, href }: DocumentTab): string =>
+      `<li><a class="${kind}" href="${escapeHtml(href)}">${tabContent(label)}</a></li>`;
   const here = `<li><span class="tab" aria-current="page">${tabContent(current)}</span></li>`;
-  return [...older.map(link), here, ...newer.map(link)].join("");
+  return [...older.map(link("tab")), here, ...newer.map(link("tab ahead"))].join("");
 }
 
 function tabContent(label: string): string {

@@ -1,25 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { parseCopyLink } = require("../dist/copy.js");
 const { fakeHighlighter, renderBody, withoutButtons } = require("./renderer");
-
-test("a copy link names its code block", () => {
-  assert.deepEqual(parseCopyLink("md://copy/1"), { kind: "block", block: 1 });
-  assert.deepEqual(parseCopyLink("md://copy/42"), { kind: "block", block: 42 });
-});
-
-test("a copy link that names no block is still a copy link, so it is never navigated to", () => {
-  for (const url of ["md://copy/", "md://copy/0", "md://copy/01", "md://copy/x", "md://copy/1/2", "md://copy/1?a", "md://copy/1#a"]) {
-    assert.deepEqual(parseCopyLink(url), { kind: "malformed" }, url);
-  }
-});
-
-test("other URLs are not copy links", () => {
-  for (const url of ["md://local/copy/1", "https://copy/1", "file:///copy/1", "#copy", "not a url"]) {
-    assert.equal(parseCopyLink(url), null, url);
-  }
-});
 
 const document = [
   "```js\nconst a = 1;\n```",

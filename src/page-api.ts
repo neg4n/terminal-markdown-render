@@ -18,16 +18,18 @@ interface PageApi {
   scrollToLine(line: number): number;
   patch(change: PatchCall): boolean;
   closeOutline(): void;
+  showTabs(html: string): void;
 }
 
 export interface PageIds {
   outline: string;
+  tabs: string;
   generationMeta: string;
   lineMarker: string;
 }
 
 export function pageApi(ids: PageIds): PageApi {
-  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline };
+  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline, showTabs };
 
   function stamp(): number {
     const meta = document.head?.querySelector(`meta[name="${ids.generationMeta}"]`);
@@ -180,6 +182,14 @@ export function pageApi(ids: PageIds): PageApi {
 
   function closeOutline(): void {
     document.getElementById(ids.outline)?.hidePopover();
+  }
+
+  function showTabs(html: string): void {
+    const row = document.getElementById(ids.tabs)?.querySelector("ul");
+    if (!row) return;
+    const next = document.createElement("template");
+    next.innerHTML = html;
+    if (next.innerHTML !== row.innerHTML) row.replaceChildren(next.content);
   }
 
   return api;

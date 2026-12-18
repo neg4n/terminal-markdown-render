@@ -1,7 +1,7 @@
 import type { WebViewHandle } from "@zenbu-labs/pixel";
 
-import { copyHref } from "./copy";
-import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, TOP_LINE } from "./page-script";
+import { copyHref } from "./page-links";
+import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, showTabs, TOP_LINE } from "./page-script";
 import type { Patch } from "./plan";
 
 const CALL_MS = 500;
@@ -37,6 +37,10 @@ export class PageCalls {
 
   closeOutline(): void {
     void this.#ask(CLOSE_OUTLINE, CALL_MS, () => null, null);
+  }
+
+  showTabs(html: string): void {
+    void this.#ask(showTabs(html), CALL_MS, () => null, null);
   }
 
   copiedText(block: number): Promise<string | null> {

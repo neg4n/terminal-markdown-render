@@ -8,7 +8,6 @@ import { clipboard, nativeTheme, net, protocol, shell } from "@zenbu-labs/pixel/
 
 import { CLI_PID_ENV, parsePid, whenAnyExits } from "./alive";
 import { likelyNeeds } from "./code-fences";
-import { parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
 import { History } from "./history";
@@ -17,6 +16,8 @@ import { LocalFiles, SCHEME } from "./local-files";
 import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
 import { PageCalls } from "./page-calls";
+import { parsePageLink } from "./page-links";
+import type { PageLink } from "./page-links";
 import { Preview } from "./preview";
 import { createPageRenderer } from "./render";
 import type { PageColors } from "./render";
@@ -85,7 +86,7 @@ const editors = startSync({
 
 protocol.handle(SCHEME, (request) => {
   const { pathname } = new URL(request.url);
-  if (parseCopyLink(request.url)) return notice(pathname, NOT_FOUND);
+  if (parsePageLink(request.url)) return notice(pathname, NOT_FOUND);
   const target = files.fileAt(pathname);
   return target === null ? notice(pathname, NOT_FOUND) : serve(target);
 });
@@ -94,7 +95,7 @@ const view = root.loadURL(files.urlOf(files.mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
 const page = new PageCalls(view);
-const history = new History(view.webContents.navigationHistory);
+const history = new History(view.webContents.navigationHistory, page);
 const scroll = new ScrollSync(page, editors, () => preview.realFile);
 const preview = new Preview({
   page,
@@ -115,7 +116,14 @@ view.webContents.on("input-event", (_event, input) => {
 view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
   if (!isMainFrame) return;
   page.closeOutline();
+  history.paint();
   scroll.userScrolled();
+});
+// dom-ready comes a few milliseconds after the page arrives, and did-finish-load waits for its images. Electron runs the
+// scripts sent to one frame in the order they were sent, so every later call finds the page script.
+view.webContents.on("dom-ready", () => {
+  page.install();
+  history.paint();
 });
 view.webContents.on("did-finish-load", () => preview.loaded(view.webContents.getURL()));
 view.onChange((state) => preview.wentTo(state.url));
@@ -124,9 +132,9 @@ view.onChange((state) => preview.wentTo(state.url));
 // a page that navigates on its own, such as a meta refresh, opens nothing.
 function keepInPane(url: string): boolean {
   if (!URL.canParse(url)) return false;
-  const copy = parseCopyLink(url);
-  if (copy) {
-    if (copy.kind === "block" && clickedJustNow()) void copyBlock(copy.block);
+  const command = parsePageLink(url);
+  if (command) {
+    if (clickedJustNow()) run(command);
     return false;
   }
   const target = new URL(url);
@@ -137,6 +145,17 @@ function keepInPane(url: string): boolean {
   if (file) shell.showItemInFolder(file);
   else if (!local && EXTERNAL_SCHEMES.has(target.protocol)) void shell.openExternal(target.href);
   return false;
+}
+
+function run(command: PageLink): void {
+  switch (command.kind) {
+    case "copy":
+      return void copyBlock(command.block);
+    case "travel":
+      return history.travel({ kind: "entry", index: command.entry });
+    case "malformed":
+      return;
+  }
 }
 
 function clickedJustNow(): boolean {

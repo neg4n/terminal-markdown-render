@@ -133,9 +133,6 @@ export class Preview {
 
   loaded(url: string): void {
     this.#reloadingForSaveOf = null;
-    // Electron runs the scripts sent to one frame in the order they were sent, so the calls after this find the page
-    // script.
-    this.#page.install();
     this.wentTo(url);
     this.#identify(url);
     this.#scroll.restore();

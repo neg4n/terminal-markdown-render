@@ -5,6 +5,7 @@ const { test } = require("node:test");
 
 const { JSDOM } = require("jsdom");
 
+const { soleTab, tabsHtml } = require("../dist/header.js");
 const { joinParts } = require("../dist/page-parts.js");
 const {
   applyPatch,
@@ -15,6 +16,7 @@ const {
   MARKS,
   scrollToLine,
   setGeneration,
+  showTabs,
   TOP_LINE,
 } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
@@ -355,4 +357,18 @@ test("closing the outline hides its popover, and a page without one is left alon
   assert.equal(hidden, 1);
   outline.remove();
   assert.doesNotThrow(() => dom.window.eval(CLOSE_OUTLINE));
+});
+
+test("showing tabs replaces the tab row, leaves an equal row's nodes in place, and skips a page without one", async () => {
+  const parts = await createPageRenderer({ highlight })("# A\n", "a.md", colors);
+  const dom = pageOf(joinParts(parts));
+  const row = () => dom.window.document.querySelector("#tmr\\.tabs ul");
+  const sole = row().firstElementChild;
+  dom.window.eval(showTabs(tabsHtml(soleTab("a.md"))));
+  assert.ok(row().firstElementChild === sole);
+  const trail = tabsHtml({ older: [{ label: "z.md", href: "md://history/0" }], current: "a.md", newer: [] });
+  dom.window.eval(showTabs(trail));
+  assert.deepEqual([...row().querySelectorAll(".tab")].map((tab) => tab.textContent), ["z.md", "a.md"]);
+  row().closest("nav").remove();
+  assert.doesNotThrow(() => dom.window.eval(showTabs(trail)));
 });

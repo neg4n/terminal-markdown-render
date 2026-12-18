@@ -1,12 +1,12 @@
 import { pageApi, type PageIds, type PatchCall } from "./page-api";
-import { OUTLINE_ID } from "./page-ids";
+import { OUTLINE_ID, TABS_ID } from "./page-ids";
 import { LINE_MARKER } from "./page-parts";
 import type { Patch } from "./plan";
 
 const PAGE = `globalThis[Symbol.for("terminal-markdown-render")]`;
 const GENERATION_META = "tmr.generation";
 
-const PAGE_IDS: PageIds = { outline: OUTLINE_ID, generationMeta: GENERATION_META, lineMarker: LINE_MARKER };
+const PAGE_IDS: PageIds = { outline: OUTLINE_ID, tabs: TABS_ID, generationMeta: GENERATION_META, lineMarker: LINE_MARKER };
 
 export const INSTALL = `void (${PAGE} ??= (${String(pageApi)})(${JSON.stringify(PAGE_IDS)}))`;
 
@@ -19,6 +19,10 @@ export function scrollToLine(line: number): string {
 export const GENERATION = `${PAGE}.generation`;
 
 export const CLOSE_OUTLINE = `${PAGE}.closeOutline()`;
+
+export function showTabs(html: string): string {
+  return `${PAGE}.showTabs(${JSON.stringify(html)})`;
+}
 
 export function generationMeta(generation: number): string {
   return `<meta name="${GENERATION_META}" content="${generation}">`;

@@ -18,10 +18,10 @@ export function stylesheet(colors: PageColors): string {
   .box { max-width: ${TEXT_WIDTH + 2 * MAIN_PADDING}px; margin: 0 auto; border: 1px solid ${hairline}; border-radius: 6px; overflow: clip; }
   main { padding: ${MAIN_PADDING}px; }
   .box-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: ${bg}; border-bottom: 1px solid ${hairline}; }
-  .tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px 1px; margin-bottom: -1px; overflow-x: auto; scrollbar-width: none; }
+  .tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px 1px; margin-bottom: -1px; justify-content: flex-end; overflow: clip; }
   .tabs ul { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; } .tabs li + li { margin-top: 0; }
   .tab { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font: 14px/20px ${BODY_FONT}; white-space: nowrap; }
-  .tab, .tab[href] { color: ${fg}; } .tab[href]:hover { background: ${field}; text-decoration: none; }
+  .tab, .tab[href] { color: ${fg}; } .tab[href]:hover { background: ${field}; text-decoration: none; } .tab.ahead { color: ${muted}; }
   .tab svg { flex: none; fill: ${muted}; }
   .tab[aria-current] { font-weight: 600; }
   .tab[aria-current]::after { content: ""; position: absolute; inset: auto 0 -9px; height: 2px; background: ${accent}; }

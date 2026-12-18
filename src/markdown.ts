@@ -3,7 +3,7 @@ import type { Parser, Token } from "marked";
 
 import { alertOptions } from "./alerts";
 import { infoWord, isMathBlock } from "./code-fences";
-import { copyHref } from "./copy";
+import { copyHref } from "./page-links";
 import { emojiExtension } from "./emoji";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";

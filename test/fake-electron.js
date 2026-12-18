@@ -99,6 +99,7 @@ const pane = {
   },
   finishLoad(url) {
     pane.url = url;
+    for (const listener of listenersOf("dom-ready")) listener();
     for (const listener of listenersOf("did-finish-load")) listener();
     view.loading = false;
   },

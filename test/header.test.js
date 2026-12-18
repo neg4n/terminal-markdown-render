@@ -15,6 +15,7 @@ function tabsOf(html) {
     label: tab.textContent,
     href: tab.getAttribute("href"),
     current: tab.getAttribute("aria-current") === "page",
+    ahead: tab.classList.contains("ahead"),
     icon: tab.querySelector("use")?.getAttribute("href") ?? null,
   }));
 }
@@ -25,20 +26,20 @@ test("the header names the file in one selected tab with a file icon", async () 
   assert.equal(tabs.closest("header"), document.querySelector(".box > header.box-header"));
   assert.equal(tabs.getAttribute("aria-label"), "Documents");
   assert.deepEqual(tabsOf(tabs.querySelector("ul").innerHTML), [
-    { label: "README <draft>.md", href: null, current: true, icon: "#tmr.icon-file" },
+    { label: "README <draft>.md", href: null, current: true, ahead: false, icon: "#tmr.icon-file" },
   ]);
 });
 
-test("tabs list the documents in order, with only the current one selected and not a link", () => {
+test("tabs list the documents in order, with only the current one selected and not a link, and those ahead dimmed", () => {
   const html = tabsHtml({
     older: [{ label: "README.md", href: "md://history/0" }],
     current: "guide.md",
     newer: [{ label: "a&b.md", href: 'md://history/2?"' }],
   });
   assert.deepEqual(tabsOf(html), [
-    { label: "README.md", href: "md://history/0", current: false, icon: "#tmr.icon-file" },
-    { label: "guide.md", href: null, current: true, icon: "#tmr.icon-file" },
-    { label: "a&b.md", href: 'md://history/2?"', current: false, icon: "#tmr.icon-file" },
+    { label: "README.md", href: "md://history/0", current: false, ahead: false, icon: "#tmr.icon-file" },
+    { label: "guide.md", href: null, current: true, ahead: false, icon: "#tmr.icon-file" },
+    { label: "a&b.md", href: 'md://history/2?"', current: false, ahead: true, icon: "#tmr.icon-file" },
   ]);
   assert.equal(tabsHtml(soleTab("guide.md")), tabsHtml({ older: [], current: "guide.md", newer: [] }));
 });
@@ -62,6 +63,8 @@ test("the header sticks to the top of a centred box whose text column is 860px w
     /\.box-header \{ position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: #000000; border-bottom: 1px solid #444444; \}/,
   );
   assert.match(style, /\.tab\[aria-current\] \{ font-weight: 600; \}/);
+  assert.match(style, /\.tabs \{[^}]*justify-content: flex-end; overflow: clip; \}/);
+  assert.match(style, /\.tab\.ahead \{ color: #888888; \}/);
   assert.match(style, /\.tab\[aria-current\]::after \{[^}]*height: 2px; background: #0000ff; \}/);
   assert.match(style, /@media \(width < 48rem\) \{[^}]*\} \.tab svg \{ display: none; \} \}/);
 });
