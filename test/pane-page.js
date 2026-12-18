@@ -37,10 +37,15 @@ function startApp(file, { watch = false } = {}) {
       const response = await registered.handler(new Request(urlOf(target)));
       return { status: response.status, html: await response.text() };
     },
-    load: async (html, target = file) => {
+    parse: async (html, target = file) => {
       app.dom = new JSDOM(html, { runScripts: "outside-only" });
       app.dom.window.scrollTo = () => {};
       app.browser = fillBrowserGaps(app.dom.window);
+      pane.parse(urlOf(target));
+      await settle();
+    },
+    load: async (html, target = file) => {
+      await app.parse(html, target);
       pane.finishLoad(urlOf(target));
       await settle();
     },

@@ -81,9 +81,33 @@ class BrowserWindow {
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
 const registered = { handler: null };
 
-const view = { loading: false, destroyedFor: null, answer: () => null, listeners: new Map(), onKey: null };
+const view = {
+  loading: false,
+  parsed: false,
+  held: [],
+  destroyedFor: null,
+  answer: () => null,
+  listeners: new Map(),
+  onKey: null,
+};
 
 const listenersOf = (event) => view.listeners.get(event) ?? [];
+
+function startNavigation() {
+  view.loading = true;
+  view.parsed = false;
+  for (const listener of listenersOf("did-start-navigation")) listener({ isMainFrame: true, isSameDocument: false });
+}
+
+function runScript(script) {
+  pane.scripts.push(script);
+  if (view.destroyedFor === "executeJavaScript") throw new Error("object has been destroyed");
+  try {
+    return Promise.resolve(view.answer(script));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
 const withoutFragment = (url) => url.replace(/#.*/, "");
 
 const pane = {
@@ -97,15 +121,22 @@ const pane = {
   answerWith(answer) {
     view.answer = answer;
   },
-  finishLoad(url) {
+  // The document is parsed and its images are still loading.
+  parse(url) {
     pane.url = url;
+    view.parsed = true;
     for (const listener of listenersOf("dom-ready")) listener();
+  },
+  finishLoad(url) {
+    if (!view.parsed || pane.url !== url) pane.parse(url);
     for (const listener of listenersOf("did-finish-load")) listener();
     view.loading = false;
+    view.parsed = false;
+    for (const run of view.held.splice(0)) run();
   },
   reportUrl(url) {
     pane.url = url;
-    view.loading = true;
+    startNavigation();
     for (const listener of listenersOf("change")) listener({ url });
   },
   willNavigate(url) {
@@ -117,7 +148,7 @@ const pane = {
       },
     };
     for (const listener of listenersOf("will-navigate")) listener(event);
-    if (!prevented) view.loading = true;
+    if (!prevented) startNavigation();
     return !prevented;
   },
   input(type) {
@@ -187,22 +218,19 @@ const fakes = {
               if (view.destroyedFor === "isLoading") throw new Error("object has been destroyed");
               return view.loading;
             },
+            // Electron holds a call made while the page loads until the page has stopped loading.
             executeJavaScript: (script) => {
-              pane.scripts.push(script);
-              if (view.destroyedFor === "executeJavaScript") throw new Error("object has been destroyed");
-              try {
-                return Promise.resolve(view.answer(script));
-              } catch (error) {
-                return Promise.reject(error);
-              }
+              if (!view.loading || !view.parsed) return runScript(script);
+              return new Promise((resolve) => view.held.push(() => resolve(Promise.resolve().then(() => runScript(script)))));
             },
+            mainFrame: { executeJavaScript: runScript },
           },
           onChange(listener) {
             view.listeners.set("change", [...listenersOf("change"), listener]);
           },
           reload() {
             pane.reloads += 1;
-            view.loading = true;
+            startNavigation();
           },
         };
       },
