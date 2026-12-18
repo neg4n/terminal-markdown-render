@@ -6,7 +6,7 @@ import type { MarkedExtension, RendererThis, Token, Tokens } from "marked";
 import { escapeHtml } from "./html";
 import { lazy } from "./lazy";
 import { createRenderCache, textLength, type Renders } from "./lru";
-import { pageOf } from "./page-writing";
+import { pageOf, type PageWriting } from "./page-writing";
 import type { InlineExtension } from "./text-runs";
 
 interface Formula {
@@ -38,7 +38,7 @@ export function mathExtension(renderFormula: FormulaRenderer): InlineExtension {
     if (!formula) return "";
     const page = pageOf(this.parser);
     if (page.writing !== "html") return generic.raw;
-    const html = fitsKatex(formula.tex) ? renderFormula(formula.tex, formula.display, page.use) : null;
+    const html = fitsKatex(formula.tex) ? renderFormula(formula.tex, formula.display, page) : null;
     if (html === null) {
       const source = escapeHtml(generic.raw);
       return generic.type === "mathBlock" ? `<p>${source.replace(/\n+$/, "")}</p>\n` : source;
@@ -143,13 +143,17 @@ export function fitsKatex(tex: string): boolean {
   return tex.length <= MAX_TEX_LENGTH;
 }
 
-export type FormulaRenderer = (tex: string, display: boolean, use: number) => string | null;
+// 17 chapters of Dive into Deep Learning and 5 Hugging Face blog posts in one file, 623 KB of Markdown, typeset to 3.6 MB.
+// A formula just under MAX_TEX_LENGTH typesets to about 1.5 MB.
+const MAX_PAGE_MATH_LENGTH = 8_000_000;
+
+export type FormulaRenderer = (tex: string, display: boolean, page: PageWriting) => string | null;
 
 // KaTeX shows a formula it cannot parse as an error, but it can still throw, as a stack overflow does for a few
 // thousand nested square roots; such a formula is not kept, since that can depend on the stack it was rendered on.
 export function formulaRenderer(budget: number, renders: Renders): FormulaRenderer {
   const rendered = createRenderCache<string, string>({ budget, measure: textLength, renders });
-  return (tex, display, use) => {
+  const typeset = (tex: string, display: boolean, use: number): string | null => {
     const key = `${display ? "display" : "inline"}:${tex}`;
     const cached = rendered.get(key, use);
     if (cached !== undefined) return cached;
@@ -162,6 +166,12 @@ export function formulaRenderer(budget: number, renders: Renders): FormulaRender
       return null;
     }
     rendered.set(key, html, use);
+    return html;
+  };
+  return (tex, display, page) => {
+    if (page.typesetMath >= MAX_PAGE_MATH_LENGTH) return null;
+    const html = typeset(tex, display, page.use);
+    page.typesetMath += html?.length ?? 0;
     return html;
   };
 }

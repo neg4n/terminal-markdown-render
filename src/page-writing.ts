@@ -20,6 +20,7 @@ export class PageWriting {
   readonly ids: Map<string, number>;
   readonly elements = new RawElements();
   codeBlocks = 0;
+  typesetMath = 0;
   #writing: Writing = "html";
 
   constructor({ use, code, citations }: { use: number; code: PreparedCode; citations: Citations | undefined }) {

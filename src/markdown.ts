@@ -93,7 +93,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
       },
       code(token) {
         const page = pageOf(this.parser);
-        const formula = isMathBlock(token) ? renderFormula(token.text, true, page.use) : null;
+        const formula = isMathBlock(token) ? renderFormula(token.text, true, page) : null;
         if (formula !== null) return `<div class="math-block">${formula}</div>\n`;
         const image = page.code.images.get(token);
         if (image !== undefined) return `<div class="mermaid">${image}</div>\n`;
