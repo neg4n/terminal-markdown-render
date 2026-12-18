@@ -1,7 +1,7 @@
 import type { WebViewHandle } from "@zenbu-labs/pixel";
 
 import { copyHref } from "./page-links";
-import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, showTabs, TOP_LINE } from "./page-script";
+import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, showTabs, TOP_LINE, TYPING } from "./page-script";
 import type { Patch } from "./plan";
 
 const CALL_MS = 500;
@@ -41,6 +41,10 @@ export class PageCalls {
 
   showTabs(html: string): void {
     void this.#ask(showTabs(html), CALL_MS, () => null, null);
+  }
+
+  typing(): Promise<boolean> {
+    return this.#ask(TYPING, CALL_MS, (answered) => answered === true, false);
   }
 
   copiedText(block: number): Promise<string | null> {

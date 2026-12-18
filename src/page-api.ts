@@ -19,6 +19,7 @@ interface PageApi {
   patch(change: PatchCall): boolean;
   closeOutline(): void;
   showTabs(html: string): void;
+  typing(): boolean;
 }
 
 export interface PageIds {
@@ -39,7 +40,7 @@ interface TabRoom {
 }
 
 export function pageApi(ids: PageIds): PageApi {
-  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline, showTabs };
+  const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline, showTabs, typing };
   let tabs: Element[] | null = null;
   let watching = false;
   document.addEventListener("input", (event) => {
@@ -277,6 +278,10 @@ export function pageApi(ids: PageIds): PageApi {
     for (const entry of document.getElementById(ids.outline)?.querySelectorAll("li") ?? []) {
       entry.hidden = !(entry.textContent ?? "").toLowerCase().includes(query);
     }
+  }
+
+  function typing(): boolean {
+    return document.activeElement?.matches('input[type="text"], textarea') ?? false;
   }
 
   return api;

@@ -31,6 +31,8 @@ export function showTabs(html: string): string {
   return `${PAGE}.showTabs(${JSON.stringify(html)})`;
 }
 
+export const TYPING = `${PAGE}.typing()`;
+
 export function generationMeta(generation: number): string {
   return `<meta name="${GENERATION_META}" content="${generation}">`;
 }

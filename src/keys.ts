@@ -19,8 +19,9 @@ export const BINDINGS: readonly Binding[] = [
   { key: "i", ctrl: true, command: { kind: "travel", travel: { kind: "newer" } } },
 ];
 
-export function commandFor({ kind, key, mods }: EngineKeyEvent): Command | null {
-  if (kind === "release" || mods.alt || mods.super) return null;
+// While a text field has focus, a key without ctrl is typed into it.
+export function commandFor({ kind, key, mods }: EngineKeyEvent, typing: boolean): Command | null {
+  if (kind === "release" || mods.alt || mods.super || (typing && !mods.ctrl)) return null;
   return BINDINGS.find((binding) => binding.key === key && binding.ctrl === mods.ctrl)?.command ?? null;
 }
 

@@ -8,7 +8,8 @@ const { entryFor } = require("../dist/history.js");
 const { BINDINGS, commandFor, keyName } = require("../dist/keys.js");
 
 const NO_MODS = { shift: false, alt: false, ctrl: false, super: false };
-const press = (key, mods = {}, kind = "press") => commandFor({ key, kind, mods: { ...NO_MODS, ...mods } });
+const press = (key, mods = {}, kind = "press", typing = false) =>
+  commandFor({ key, kind, mods: { ...NO_MODS, ...mods } }, typing);
 
 const QUIT = { kind: "quit" };
 const OLDER = { kind: "travel", travel: { kind: "older" } };
@@ -44,6 +45,15 @@ test("tab, plain letters and other modifiers do nothing", () => {
     ["j"],
   ];
   for (const event of cases) assert.equal(press(...event), null, JSON.stringify(event));
+});
+
+test("while a text field has focus, keys without ctrl are typed and ctrl keys still act", () => {
+  const typing = (key, mods = {}) => press(key, mods, "press", true);
+  assert.equal(typing("q"), null);
+  assert.equal(typing("q", { shift: true }), null);
+  assert.deepEqual(typing("c", { ctrl: true }), QUIT);
+  assert.deepEqual(typing("o", { ctrl: true }), OLDER);
+  assert.deepEqual(typing("i", { ctrl: true }), NEWER);
 });
 
 test("a step goes one entry from the active one and stops at either end", () => {

@@ -5,11 +5,11 @@ const { test } = require("node:test");
 
 const { JSDOM } = require("jsdom");
 
-const { userData } = require("./fake-electron");
+const { pane, settle, userData } = require("./fake-electron");
 const { joinParts } = require("../dist/page-parts.js");
 const { INSTALL } = require("../dist/page-script.js");
 const { createPageRenderer } = require("../dist/render.js");
-const { startApp } = require("./pane-page");
+const { startApp, until, wait } = require("./pane-page");
 const { colors, fakeHighlighter } = require("./renderer");
 
 const render = createPageRenderer({ highlight: fakeHighlighter().highlight });
@@ -41,6 +41,10 @@ function open(dom) {
   outline.removeAttribute("popover");
 }
 
+function focusField(dom) {
+  open(dom);
+  fieldOf(dom).focus();
+}
 
 test("the outline has a filter field labelled as on GitHub, with a filter icon", async () => {
   const dom = await pageOf(MANY);
@@ -91,9 +95,25 @@ test("opening the outline again starts with an empty filter", async () => {
   assert.deepEqual(shown(dom), NAMES);
 });
 
+test("only a text field counts as typing", async () => {
+  const dom = await pageOf(`${MANY}\n- [ ] task\n\n[a link](#faq)\n`);
+  const { document } = dom.window;
+  const typing = () => dom.window.eval(`globalThis[Symbol.for("terminal-markdown-render")].typing()`);
+  assert.equal(typing(), false);
+  focusField(dom);
+  assert.equal(typing(), true);
+  document.querySelector('main a[href="#faq"]').focus();
+  assert.equal(typing(), false);
+});
+
 const file = path.join(userData, "README.md");
 fs.writeFileSync(file, MANY);
 const app = startApp(file);
+
+async function click() {
+  pane.input("mouseUp");
+  await settle();
+}
 
 test("a save keeps the filter and applies it to the new outline", async () => {
   await app.show();
@@ -112,4 +132,56 @@ test("a save keeps the filter and applies it to the new outline", async () => {
     "Diagrams",
     "Shortcuts",
   ]);
+});
+
+test("q is typed while the filter field has focus and quits once it has not", async () => {
+  await app.show();
+  const stops = pane.stops;
+  focusField(app.dom);
+  await click();
+  assert.equal(pane.key("q"), undefined);
+  assert.equal(pane.stops, stops);
+
+  fieldOf(app.dom).blur();
+  await click();
+  assert.equal(pane.key("q"), true);
+  assert.equal(pane.stops, stops + 1);
+});
+
+test("a page that loads after typing starts out not typing", async () => {
+  await app.show();
+  focusField(app.dom);
+  await click();
+  assert.equal(pane.key("q"), undefined);
+  await app.show();
+  const stops = pane.stops;
+  assert.equal(pane.key("q"), true);
+  assert.equal(pane.stops, stops + 1);
+});
+
+test("ctrl+c quits while the filter field has focus", async () => {
+  await app.show();
+  const stops = pane.stops;
+  focusField(app.dom);
+  await click();
+  assert.equal(pane.key("c", { ctrl: true }), true);
+  assert.equal(pane.stops, stops + 1);
+});
+
+test("a page that does not answer counts as not typing, so q still quits", async () => {
+  await app.show();
+  focusField(app.dom);
+  await click();
+  assert.equal(pane.key("q"), undefined);
+  app.answer = (script) => (script.includes(".typing()") ? new Promise(() => {}) : undefined);
+  try {
+    pane.input("rawKeyDown");
+    const stops = pane.stops;
+    await wait(450);
+    assert.equal(pane.key("q"), undefined, "the earlier answer holds while the page is thinking");
+    assert.ok(await until(() => pane.stops > stops || pane.key("q") === true, 1000));
+    assert.equal(pane.stops, stops + 1);
+  } finally {
+    app.answer = null;
+  }
 });

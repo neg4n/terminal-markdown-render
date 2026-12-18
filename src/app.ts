@@ -60,10 +60,12 @@ async function startWindowsFor(target: string): Promise<void> {
 }
 
 let lastInput = 0;
+let typing = false;
+let typingAsked = 0;
 
 const root = createRoot({
   onKey(event) {
-    const command = commandFor(event);
+    const command = commandFor(event, typing);
     if (command === null) return;
     if (command.kind === "quit") root.stop();
     else history.travel(command.travel);
@@ -110,13 +112,17 @@ view.webContents.on("will-navigate", (event) => {
   else preview.leaving();
 });
 view.webContents.on("input-event", (_event, input) => {
-  if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
+  if (input.type === "mouseUp" || input.type === "rawKeyDown") {
+    lastInput = Date.now();
+    askTyping();
+  }
   if (SCROLL_INPUTS.has(input.type)) scroll.userScrolled();
 });
 view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
   if (!isMainFrame) return;
   page.closeOutline();
   history.paint();
+  askTyping();
   scroll.userScrolled();
 });
 // dom-ready comes a few milliseconds after the page arrives, and did-finish-load waits for its images. Electron runs the
@@ -124,6 +130,7 @@ view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
 view.webContents.on("dom-ready", () => {
   page.install();
   history.paint();
+  askTyping();
 });
 view.webContents.on("did-finish-load", () => preview.loaded(view.webContents.getURL()));
 view.onChange((state) => preview.wentTo(state.url));
@@ -156,6 +163,15 @@ function run(command: PageLink): void {
     case "malformed":
       return;
   }
+}
+
+// The page answers whether a text field has focus. A later question overrides an earlier answer, and a hung page
+// answers false, so q always quits from it.
+function askTyping(): void {
+  const asked = ++typingAsked;
+  void page.typing().then((answer) => {
+    if (asked === typingAsked) typing = answer;
+  });
 }
 
 function clickedJustNow(): boolean {
