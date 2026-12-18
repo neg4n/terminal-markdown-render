@@ -10,11 +10,14 @@ export class ElementDepth {
   readonly #open = new Map<string, number>();
   #depth = 0;
 
+  get tooDeep(): boolean {
+    return this.#depth > BLINK_MAX_TREE_DEPTH;
+  }
+
   start(name: string): void {
     const count = this.#open.get(name) ?? 0;
     if (count > 0 && CLOSED_BY_SAME_NAME.has(name)) return;
     this.#depth += 1;
-    if (this.#depth > BLINK_MAX_TREE_DEPTH) throw new NestingTooDeep();
     this.#open.set(name, count + 1);
   }
 
@@ -76,6 +79,7 @@ export class RawElements {
     if (VOID.has(name)) return;
     this.depth.start(name);
     this.balance.start(name);
+    if (this.depth.tooDeep && this.balance.balanced) throw new NestingTooDeep();
   }
 
   end(name: string): void {

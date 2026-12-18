@@ -1,8 +1,10 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 
 import { lazy } from "./lazy";
+import { NestingTooDeep } from "./nesting";
 import { copyHref, parsePageLink } from "./page-links";
 import { LINE_MARKER } from "./page-parts";
+import { BLINK_MAX_TREE_DEPTH } from "./raw-elements";
 
 type Settle = (html: string) => string;
 type Node = DefaultTreeAdapterMap["node"];
@@ -20,6 +22,7 @@ interface CopyButton {
   block: number;
 }
 
+const FRAGMENT_ROOT = 1;
 const DROPS_LEADING_NEWLINE = new Set(["pre", "listing", "textarea"]);
 const MARKER = new RegExp(`^${LINE_MARKER}(\\d+)$`);
 
@@ -27,7 +30,18 @@ const htmlTree = lazy<Settle>(async () => {
   const { defaultTreeAdapter, html, parseFragment, serialize } = await import("parse5");
   const context = defaultTreeAdapter.createElement("div", html.NS.HTML, []);
   return (source) => {
-    const fragment = parseFragment(context, source, {});
+    let open = 0;
+    const treeAdapter = {
+      ...defaultTreeAdapter,
+      onItemPush(): void {
+        open += 1;
+        if (open > FRAGMENT_ROOT + BLINK_MAX_TREE_DEPTH) throw new NestingTooDeep();
+      },
+      onItemPop(): void {
+        open -= 1;
+      },
+    };
+    const fragment = parseFragment(context, source, { treeAdapter });
     const { markers, buttons } = mend(fragment);
     dropMarkersOutOfOrder(markers);
     numberInPageOrder(buttons);
