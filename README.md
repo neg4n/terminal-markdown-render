@@ -40,7 +40,7 @@ npx terminal-markdown-render README.md
 - **Every way of saving.** A plain overwrite, a temporary file renamed over the original, `sed -i`, an append and a retargeted symlink all show, in 4 to 21 ms when measured on Linux.
 - **Dollar amounts stay text.** Math is typeset with [KaTeX](https://katex.org), but `$5 and $10` is not a formula.
 - **A reason when it cannot show a file.** A missing file, a directory, a file without read permission or a file over 32 MiB gets a page that names it and says why.
-- **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source. A document nested more than 100 levels deep gets a notice.
+- **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document. A document nested more than 100 levels deep gets a notice.
 - **Odd files.** Any extension renders as Markdown. A byte-order mark is skipped, and UTF-16 with a byte-order mark is read as text.
 - **No leftovers.** The preview quits when its command is killed, even with `kill -9`.
 - **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs. The [issues](https://github.com/neg4n/terminal-markdown-render/issues) list what is still open.
