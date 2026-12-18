@@ -8,14 +8,15 @@ export const DIFF_LANGUAGES: ReadonlySet<string> = new Set(["diff", "patch"]);
 export const MATH_LANGUAGE = "math";
 export const MERMAID_LANGUAGE = "mermaid";
 
-const FENCE_WITH_LANGUAGE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`]+)/gm;
+const FENCE_WITH_LANGUAGE = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]))*[ \t]*(?:`{3,}|~{3,})[ \t]*(\S+)/gm;
 
 export function likelyNeeds(source: string): { highlight: boolean; diagram: boolean } {
   let highlight = false;
   let diagram = false;
   for (const [, word = ""] of source.matchAll(FENCE_WITH_LANGUAGE)) {
     const language = word.toLowerCase();
-    if (language === MERMAID_LANGUAGE) diagram = true;
+    if (language.includes("&")) highlight = diagram = true;
+    else if (language === MERMAID_LANGUAGE) diagram = true;
     else if (language !== MATH_LANGUAGE && !PLAIN_LANGUAGES.has(language) && !DIFF_LANGUAGES.has(language)) {
       highlight = true;
     }
