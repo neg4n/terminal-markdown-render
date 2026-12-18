@@ -112,6 +112,9 @@ view.webContents.on("input-event", (_event, input) => {
   if (input.type === "mouseUp" || input.type === "rawKeyDown") lastInput = Date.now();
   if (SCROLL_INPUTS.has(input.type)) scroll.userScrolled();
 });
+view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+  if (isMainFrame) scroll.userScrolled();
+});
 view.webContents.on("did-finish-load", () => preview.loaded(view.webContents.getURL()));
 view.onChange((state) => preview.wentTo(state.url));
 

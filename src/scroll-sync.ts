@@ -68,7 +68,9 @@ export class ScrollSync {
   restore(): void {
     const line = this.#editorLine ?? this.#restoreLine;
     this.#restoreLine = null;
-    if (line !== null) this.#scrolls.request(line);
+    // With no line to go to, the page is where Chromium put it, such as the offset it restores on Ctrl+O.
+    if (line === null) void this.#sendTopLine();
+    else this.#scrolls.request(line);
   }
 
   #settle(): void {
