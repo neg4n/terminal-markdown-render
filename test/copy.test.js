@@ -33,3 +33,17 @@ test("the wrapper leaves the code block itself as it was", async () => {
   assert.match(body, /<pre><code class="language-diff"><span class="t-inserted">\+added<\/span>\n<\/code><\/pre>/);
   assert.match(body, /<pre><code>indented\ncode\n<\/code><\/pre>/);
 });
+
+test("code blocks that raw HTML moves out of an unclosed table get their copy numbers in page order", async () => {
+  const source = "x[^1]\n\n<table><td>\n\n    first\n<tr>\n\n    second\n\n[^1]: note\n\n    ```\n    third\n    ```\n";
+  const body = await renderBody(source);
+  const buttons = [...body.matchAll(/<code>([^<]*)<\/code><\/pre><a class="copy" href="([^"]*)"/g)];
+  assert.deepEqual(
+    buttons.map(([, text, href]) => [text.trim(), href]),
+    [
+      ["second", "md://copy/1"],
+      ["first", "md://copy/2"],
+      ["third", "md://copy/3"],
+    ],
+  );
+});

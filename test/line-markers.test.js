@@ -140,6 +140,18 @@ test("two blocks that start on the same line share its one marker", async () => 
   assert.match(body, /^<!--line:1--><ul>\n<li><\/li>\n<\/ul>\n<p> \u00a0<\/p>\n<!--line:3-->/);
 });
 
+test("line markers increase through a page whose raw HTML moves blocks out of an unclosed table", async () => {
+  for (const source of ["<table>\n\n<div>\n\nx\n\ny\n", "<table>\n\n<h5>\n\n#\n", "a\n\n<table>\n\n<code>\n\n/\n\nb\n"]) {
+    const lines = markerLines(await renderBody(source));
+    assert.ok(
+      lines.every((line, index) => index === 0 || line > lines[index - 1]),
+      `${JSON.stringify(source)}: ${lines.join(" ")}`,
+    );
+    assert.equal(lines[0], 1, JSON.stringify(source));
+    assert.equal(lines.at(-1), lineCount(source) + 1, JSON.stringify(source));
+  }
+});
+
 test("blocks nested in a list get no markers of their own", async () => {
   const body = await renderBody("- one\n\n  nested paragraph\n");
   assert.deepEqual([...body.matchAll(/<!--line:(\d+)-->/g)].map((match) => match[1]), ["1", "4"]);
