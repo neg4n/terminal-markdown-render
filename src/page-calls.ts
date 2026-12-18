@@ -8,11 +8,20 @@ const CALL_MS = 500;
 const PATCH_MS = 2000;
 const COPIED_MS = 2000;
 
+// webContents.executeJavaScript holds a call until the page and its images have loaded, so calls go to the main
+// frame, which runs them at once.
 export class PageCalls {
   readonly #view: WebViewHandle;
+  #parsed = false;
 
   constructor(view: WebViewHandle) {
     this.#view = view;
+    view.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) this.#parsed = false;
+    });
+    view.webContents.on("dom-ready", () => {
+      this.#parsed = true;
+    });
   }
 
   install(): void {
@@ -52,8 +61,8 @@ export class PageCalls {
     return this.#ask(copyScript(copyHref(block)), CALL_MS, text, null);
   }
 
-  isLoading(): boolean {
-    return this.#view.webContents.isLoading();
+  isParsing(): boolean {
+    return this.#view.webContents.isLoading() && !this.#parsed;
   }
 
   reload(): void {
@@ -67,7 +76,7 @@ export class PageCalls {
         clearTimeout(timer);
         resolve(value);
       };
-      const sent = unlessDestroyed(() => this.#view.webContents.executeJavaScript(script));
+      const sent = unlessDestroyed(() => this.#view.webContents.mainFrame.executeJavaScript(script));
       if (sent === undefined) answer(unanswered);
       else sent.then((answered: unknown) => answer(read(answered)), () => answer(unanswered));
     });

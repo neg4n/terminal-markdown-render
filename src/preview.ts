@@ -131,10 +131,13 @@ export class Preview {
     this.#scroll.opened(followed.real);
   }
 
-  loaded(url: string): void {
+  parsed(url: string): void {
     this.#reloadingForSaveOf = null;
     this.wentTo(url);
     this.#identify(url);
+  }
+
+  loaded(): void {
     this.#scroll.restore();
   }
 
@@ -162,7 +165,7 @@ export class Preview {
   }
 
   #stale(shown: ShownPage): boolean {
-    return this.#screen !== shown || this.#page.isLoading();
+    return this.#screen !== shown || this.#page.isParsing();
   }
 
   #retargeted(followed: Retargeted): void {
@@ -199,7 +202,7 @@ export class Preview {
 
   async #applySave(): Promise<void> {
     this.#retargeted(this.#file.retarget());
-    if (this.#page.isLoading()) {
+    if (this.#page.isParsing()) {
       this.#saveOwedToLoad = true;
       return;
     }

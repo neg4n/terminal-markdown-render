@@ -131,8 +131,9 @@ view.webContents.on("dom-ready", () => {
   page.install();
   history.paint();
   askTyping();
+  preview.parsed(view.webContents.getURL());
 });
-view.webContents.on("did-finish-load", () => preview.loaded(view.webContents.getURL()));
+view.webContents.on("did-finish-load", () => preview.loaded());
 view.onChange((state) => preview.wentTo(state.url));
 
 // Whether the pane may show url. A link the user just clicked goes to the browser or the file manager instead;
