@@ -28,6 +28,7 @@ npx terminal-markdown-render README.md
 - **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first and the colors follow.
 - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
 - **Page controls.** A link icon next to each heading, a copy button on each code block and an outline menu of the headings.
+- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list.
 
 > [!NOTE]
 > Ready for coding agents: `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
@@ -95,11 +96,21 @@ terminal-markdown-render README.md --split down --size 0.4
 
 Without `--split` the preview takes over the current pane. With `--split right|left|down|up` it opens in a new pane next to the current one. It also opens a new pane when stdout is not a terminal, for example when a coding agent runs the command. `--size` sets the new pane's share of the split, from 0.2 to 0.95. In a terminal it needs `--split`, since without it there is no new pane to size.
 
-Press `q` or `ctrl+c` to quit.
-
 The file named on the command line renders as Markdown whatever its extension. Relative links to other Markdown files (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd`, `.mdx`) open in the preview, and relative images load from disk. Web links open in your default browser, `mailto:` links in the mail app, and links to other local files are revealed in the file manager. A root-relative link or image such as `/LICENSE` points at the repository root, as on GitHub, when no such path exists from the filesystem root.
 
 Coding agents can run `terminal-markdown-render --skill` to print a guide on how to use the previewer. The same guide is in [`skills/terminal-markdown-render/SKILL.md`](skills/terminal-markdown-render/SKILL.md).
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| `q` or `ctrl+c` | Quit. |
+| `ctrl+o` | Go back to the document or heading you came from. |
+| `ctrl+i` | Go forward again. |
+
+`ctrl+o` and `ctrl+i` step through the places links took you, one at a time, like Neovim's jump list. A link to a heading in the same document is a step too. Each place opens where you left it. If Neovim shows the file, the preview goes to Neovim's line instead.
+
+`ctrl+i` needs a terminal that tells it apart from `tab` through the Kitty keyboard protocol, such as Rex. In other terminals, follow the link again to go forward.
 
 ## Neovim
 

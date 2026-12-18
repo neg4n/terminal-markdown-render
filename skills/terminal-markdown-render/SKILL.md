@@ -25,6 +25,8 @@ The preview updates when the file changes on disk and keeps its scroll position.
 
 A link to another Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd` or `.mdx`) opens that file in the same preview, and the preview then updates when that file changes. Web links open in the user's browser.
 
+The user presses `ctrl+o` to go back to the document or heading a link came from, and `ctrl+i` to go forward again. `ctrl+i` needs a terminal with the Kitty keyboard protocol.
+
 ## What renders
 
 - GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks.

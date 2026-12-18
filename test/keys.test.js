@@ -1,8 +1,11 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 const { test } = require("node:test");
 
 const { entryFor } = require("../dist/history.js");
-const { commandFor } = require("../dist/keys.js");
+const { BINDINGS, commandFor, keyName } = require("../dist/keys.js");
 
 const NO_MODS = { shift: false, alt: false, ctrl: false, super: false };
 const press = (key, mods = {}, kind = "press") => commandFor({ key, kind, mods: { ...NO_MODS, ...mods } });
@@ -52,4 +55,26 @@ test("a step goes one entry from the active one and stops at either end", () => 
   assert.equal(entryFor(newer, 2, 3), null);
   assert.equal(entryFor(older, 0, 1), null);
   assert.equal(entryFor(newer, 0, 1), null);
+});
+
+const root = path.join(__dirname, "..");
+const docs = {
+  "README.md": fs.readFileSync(path.join(root, "README.md"), "utf8"),
+  "the skill": fs.readFileSync(path.join(root, "skills", "terminal-markdown-render", "SKILL.md"), "utf8"),
+};
+
+test("every key is in the README and the skill", () => {
+  for (const [name, text] of Object.entries(docs)) {
+    for (const binding of BINDINGS) {
+      assert.ok(text.includes(`\`${keyName(binding)}\``), `${name} names ${keyName(binding)}`);
+    }
+  }
+});
+
+test("every key is in the usage text", () => {
+  const usage = spawnSync(process.execPath, [path.join(root, "dist", "cli.js"), "--help"], { encoding: "utf8" }).stdout;
+  for (const binding of BINDINGS) {
+    const name = keyName(binding).replace("+", "\\+");
+    assert.match(usage, new RegExp(`(?<![\\w+])${name}(?![\\w+])`), `the usage names ${keyName(binding)}`);
+  }
 });

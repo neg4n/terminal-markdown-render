@@ -28,7 +28,8 @@ not a terminal, the preview opens in a new pane next to this one.
 
 AI agents: run terminal-markdown-render --skill to print the usage guidelines.
 
-Keys: q or ctrl+c quits.
+Keys: q or ctrl+c quits. ctrl+o goes back to the document or heading a link came
+from, and ctrl+i goes forward again.
 `;
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
