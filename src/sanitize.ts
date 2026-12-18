@@ -10,7 +10,12 @@ import { isPageId } from "./page-ids";
 import type { RawElements } from "./raw-elements";
 import { inPageHref, isDroppedUrl } from "./urls";
 
-type HtmlFilter = (html: string, elements: RawElements) => string;
+export interface RawHtmlPage {
+  readonly elements: RawElements;
+  claimId(id: string): boolean;
+}
+
+type HtmlFilter = (html: string, page: RawHtmlPage) => string;
 
 interface Html {
   filter: HtmlFilter;
@@ -31,8 +36,8 @@ export async function loadHtmlFilter(): Promise<void> {
   await html.load();
 }
 
-export function filterHtml(source: string, elements: RawElements): string {
-  return loadedHtml().filter(source, elements);
+export function filterHtml(source: string, page: RawHtmlPage): string {
+  return loadedHtml().filter(source, page);
 }
 
 const ESCAPE_OR_REFERENCE = /\\([!-/:-@[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{0,31});/g;
@@ -84,7 +89,7 @@ const html = lazy<Html>(async () => {
     tokenizer.end();
     return decoded;
   };
-  const filter: HtmlFilter = (html, elements) => {
+  const filter: HtmlFilter = (html, page) => {
     let out = "";
     let consumed = 0;
     let unterminated = false;
@@ -93,8 +98,8 @@ const html = lazy<Html>(async () => {
     const name = (start: number, end: number): string => html.slice(start, end).toLowerCase();
     const openTagEnd = (end: number): void => {
       if (tag && ALLOWED_ELEMENTS.has(tag.name)) {
-        elements.start(tag.name);
-        out += openTagHtml(tag, decodedAsAttributeValue);
+        page.elements.start(tag.name);
+        out += openTagHtml(tag, decodedAsAttributeValue, page);
       }
       tag = undefined;
       consumed = end + 1;
@@ -139,7 +144,7 @@ const html = lazy<Html>(async () => {
           }
           const tagName = name(start, end);
           if (ALLOWED_ELEMENTS.has(tagName)) {
-            elements.end(tagName);
+            page.elements.end(tagName);
             out += `</${tagName}>`;
           }
           consumed = close + 1;
@@ -158,13 +163,13 @@ const html = lazy<Html>(async () => {
   return { filter, decode: decodedAsAttributeValue };
 });
 
-function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => string): string {
+function openTagHtml({ name, attributes }: OpenTag, decode: (value: string) => string, page: RawHtmlPage): string {
   const seen = new Set<string>();
   let html = `<${name}`;
   for (const attribute of attributes) {
     if (seen.has(attribute.name)) continue;
     seen.add(attribute.name);
-    if (isAllowed(name, attribute, decode)) html += attributeHtml(attribute);
+    if (isAllowed(name, attribute, decode) && isFreeId(attribute, decode, page)) html += attributeHtml(attribute);
   }
   return `${html}>`;
 }
@@ -175,6 +180,12 @@ function isAllowed(element: string, { name, value }: Attribute, decode: (value: 
   if (value === undefined) return true;
   if ((name === "id" || name === "name") && isPageId(decode(value))) return false;
   return !urlsIn(name, value).some((url) => isDroppedUrl(url));
+}
+
+function isFreeId({ name, value }: Attribute, decode: (value: string) => string, page: RawHtmlPage): boolean {
+  if (name !== "id" || value === undefined) return true;
+  const id = decode(value);
+  return id === "" || page.claimId(id);
 }
 
 function urlsIn(attribute: string, value: string): string[] {

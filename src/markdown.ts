@@ -60,12 +60,12 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     gfm: true,
     renderer: {
       html(token) {
-        return filterHtml(gfmTagfilter(token.text), pageOf(this.parser).elements);
+        return filterHtml(gfmTagfilter(token.text), pageOf(this.parser));
       },
       text(token) {
         // After an inline <pre>, <code>, <kbd> or <script> tag, marked passes text on as raw HTML.
         if (token.type === "text" && token.escaped === true && !token.tokens) {
-          return filterHtml(gfmTagfilter(token.text), pageOf(this.parser).elements);
+          return filterHtml(gfmTagfilter(token.text), pageOf(this.parser));
         }
         return false;
       },
@@ -83,7 +83,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
       },
       heading({ tokens, depth }) {
         const page = pageOf(this.parser);
-        const id = uniqueSlug(page.slugs, slugify(textOf(this.parser, tokens, "slug")));
+        const id = uniqueSlug(page.ids, slugify(textOf(this.parser, tokens, "slug")));
         const content = this.parser.parseInline(tokens);
         if (id === "") return `<h${depth}>${content}</h${depth}>\n`;
         const text = textOf(this.parser, tokens, "text").trim();

@@ -17,7 +17,7 @@ export class PageWriting {
   readonly code: PreparedCode;
   readonly citations: Citations | undefined;
   readonly headings: OutlineHeading[] = [];
-  readonly slugs: Map<string, number>;
+  readonly ids: Map<string, number>;
   readonly elements = new RawElements();
   codeBlocks = 0;
   #writing: Writing = "html";
@@ -26,7 +26,13 @@ export class PageWriting {
     this.use = use;
     this.code = code;
     this.citations = citations;
-    this.slugs = new Map((citations?.reservedIds() ?? []).map((id) => [id, 0]));
+    this.ids = new Map((citations?.reservedIds() ?? []).map((id) => [id, 0]));
+  }
+
+  claimId(id: string): boolean {
+    if (this.ids.has(id)) return false;
+    this.ids.set(id, 0);
+    return true;
   }
 
   get writing(): Writing {
