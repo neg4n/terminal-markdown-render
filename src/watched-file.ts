@@ -6,9 +6,13 @@ import { MAX_MARKDOWN_BYTES, readFailure, servingStats } from "./notice";
 import type { Notice } from "./notice";
 import { decodeSource } from "./source";
 
-export type StatKey = string;
+export interface FileStat {
+  readonly key: string;
+  readonly ino: number;
+  readonly size: number;
+}
 
-const UNREADABLE: StatKey = "unreadable";
+const UNREADABLE: FileStat = { key: "unreadable", ino: -1, size: -1 };
 const POLL_MS = 100;
 const READS = 3;
 
@@ -21,27 +25,22 @@ interface SettlePolicy {
 
 const SETTLE: SettlePolicy = { everyMs: 5, quietMs: 5, quietOnceEmptyMs: 40, atMostMs: 150 };
 
-interface FileStat {
-  key: StatKey;
-  empty: boolean;
-}
-
 export type SourceRead =
-  | { kind: "source"; source: string; stat: StatKey }
-  | { kind: "notice"; notice: Notice; stat: StatKey };
+  | { kind: "source"; source: string; stat: FileStat }
+  | { kind: "notice"; notice: Notice; stat: FileStat };
 
 export async function readSource(target: string): Promise<SourceRead> {
   for (let reads = 1; ; reads += 1) {
     const checked = await servingStats(target, MAX_MARKDOWN_BYTES);
-    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice, stat: (await statOf(target)).key };
-    const stat = statKey(checked.stats);
+    if (checked.kind === "problem") return { kind: "notice", notice: checked.notice, stat: await statOf(target) };
+    const stat = fileStat(checked.stats);
     let source: string;
     try {
       source = decodeSource(await fs.promises.readFile(target));
     } catch (error) {
       return { kind: "notice", notice: readFailure(error), stat };
     }
-    if (reads === READS || (await statOf(target)).key === stat) return { kind: "source", source, stat };
+    if (reads === READS || (await statOf(target)).key === stat.key) return { kind: "source", source, stat };
   }
 }
 
@@ -53,7 +52,7 @@ export class FileWatch {
   readonly #onSaved: () => void;
   #path: string | null = null;
   #real: string | null = null;
-  #seen: StatKey = "";
+  #seen: FileStat = UNREADABLE;
   readonly #directories = new Map<string, fs.FSWatcher>();
   readonly #checks = new Coalesced<void>(() => this.#check(), anyRequest);
 
@@ -76,7 +75,7 @@ export class FileWatch {
     this.#path = target;
     const real = realpath(target);
     this.#real = real;
-    this.#seen = statKeySync(target);
+    this.#seen = fileStatSync(target);
     this.#watchDirectories();
     fs.watchFile(target, { interval: POLL_MS }, this.#checkByOwnStat);
     return { kind: "opened", real };
@@ -91,7 +90,7 @@ export class FileWatch {
     return { kind: "retargeted", real };
   }
 
-  recheckSince(stat: StatKey): void {
+  recheckSince(stat: FileStat): void {
     this.#seen = stat;
     this.#checks.request();
   }
@@ -104,9 +103,9 @@ export class FileWatch {
     const target = this.#path;
     if (target === null) return;
     const stat = await statOf(target);
-    if (target !== this.#path || stat.key === this.#seen) return;
-    const settled = await settledStat(target, stat);
-    if (target !== this.#path || settled === this.#seen) return;
+    if (target !== this.#path || stat.key === this.#seen.key) return;
+    const settled = await settledStat(target, stat, this.#seen);
+    if (target !== this.#path || settled.key === this.#seen.key) return;
     this.#seen = settled;
     this.#onSaved();
   }
@@ -150,40 +149,41 @@ export class FileWatch {
   }
 }
 
-async function settledStat(target: string, first: FileStat): Promise<StatKey> {
+// A writer that truncates a file and writes it again may pause between writes, so a file that is empty, or that has
+// become shorter in place, waits longer for the rest.
+async function settledStat(target: string, first: FileStat, seen: FileStat): Promise<FileStat> {
   let stat = first;
-  let truncated = first.empty;
+  let truncated = first.size === 0 || (first.ino === seen.ino && first.size < seen.size);
   let quiet = 0;
   for (let waited = 0; waited < SETTLE.atMostMs; waited += SETTLE.everyMs) {
     await new Promise((resolve) => setTimeout(resolve, SETTLE.everyMs));
     const next = await statOf(target);
     quiet = next.key === stat.key ? quiet + SETTLE.everyMs : 0;
     stat = next;
-    truncated ||= stat.empty;
+    truncated ||= stat.size === 0;
     if (quiet >= (truncated ? SETTLE.quietOnceEmptyMs : SETTLE.quietMs)) break;
   }
-  return stat.key;
+  return stat;
 }
 
 async function statOf(target: string): Promise<FileStat> {
   try {
-    const stats = await fs.promises.stat(target);
-    return { key: statKey(stats), empty: stats.size === 0 };
-  } catch {
-    return { key: UNREADABLE, empty: false };
-  }
-}
-
-function statKeySync(target: string): StatKey {
-  try {
-    return statKey(fs.statSync(target));
+    return fileStat(await fs.promises.stat(target));
   } catch {
     return UNREADABLE;
   }
 }
 
-function statKey({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }: fs.Stats): StatKey {
-  return [dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs].join(":");
+function fileStatSync(target: string): FileStat {
+  try {
+    return fileStat(fs.statSync(target));
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+function fileStat({ dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs }: fs.Stats): FileStat {
+  return { key: [dev, ino, mode, uid, gid, size, mtimeMs, ctimeMs, birthtimeMs].join(":"), ino, size };
 }
 
 function realpath(target: string): string {

@@ -14,7 +14,7 @@ import type { PageColors, RenderParts } from "./render";
 import type { ScrollSync } from "./scroll-sync";
 import { ServedAnswers } from "./served";
 import { FileWatch, readSource } from "./watched-file";
-import type { Retargeted, StatKey } from "./watched-file";
+import type { FileStat, Retargeted } from "./watched-file";
 
 interface ShownPage {
   readonly file: string;
@@ -42,13 +42,13 @@ type ReloadReason =
 type ReloadCause = { after: Update; because: ReloadReason } | { after: "colours" };
 
 interface Answer {
-  stat: StatKey;
+  stat: FileStat;
   page: Rendered | null;
 }
 
 type Reading =
-  | { kind: "page"; page: Rendered; stat: StatKey }
-  | { kind: "notice"; notice: Notice; stat: StatKey }
+  | { kind: "page"; page: Rendered; stat: FileStat }
+  | { kind: "notice"; notice: Notice; stat: FileStat }
   | { kind: "stopped" };
 
 export type Served = { kind: "page"; status: number; html: string } | { kind: "stopped" };
