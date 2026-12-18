@@ -28,7 +28,7 @@ npx terminal-markdown-render README.md
 - **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first and the colors follow.
 - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
 - **Page controls.** GitHub's README header stays at the top while you scroll. Its outline button opens the headings, indented by level, with the section you are reading marked. Each heading has a link icon and each code block a copy button.
-- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list.
+- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. The header's tabs are the documents you came through. Click one to go back to it.
 
 > [!NOTE]
 > Ready for coding agents: `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
