@@ -12,7 +12,7 @@ interface Definition {
 interface Reference {
   readonly label: string;
   readonly number: number;
-  readonly id: string;
+  readonly id: string | null;
 }
 
 export interface CitedNote {
@@ -89,6 +89,7 @@ export function footnotes(level: NestingLimit["level"]): Footnotes {
           const page = pageOf(this.parser);
           const reference = page.citations?.reference(token);
           if (!reference) return false;
+          if (reference.id === null) return "";
           if (page.writing !== "html") return String(reference.number);
           return (
             `<sup><a href="#fn-${escapeHtml(reference.label)}" id="${escapeHtml(reference.id)}" data-footnote-ref ` +
@@ -124,8 +125,10 @@ function documentCitations(targets: WeakMap<object, Definition>): Citations {
   const notes = new Map<Definition, CitedNote & { readonly references: string[] }>();
   const references = new Map<Token, Reference>();
   const used = new Set<string>();
+  const inAltText = new WeakSet<Token>();
   return {
     cite(token) {
+      if (token.type === "image" && token.tokens) addAll(token.tokens, inAltText);
       const definition = targets.get(token);
       if (!definition) return;
       let note = notes.get(definition);
@@ -133,6 +136,10 @@ function documentCitations(targets: WeakMap<object, Definition>): Citations {
         note = { definition, number: cited.length + 1, references: [] };
         cited.push(note);
         notes.set(definition, note);
+      }
+      if (inAltText.has(token)) {
+        references.set(token, { label: definition.label, number: note.number, id: null });
+        return;
       }
       const occurrence = note.references.length + 1;
       const id = uniqueId(used, `fnref-${definition.label}${occurrence > 1 ? `-${occurrence}` : ""}`);
@@ -160,6 +167,13 @@ function documentCitations(targets: WeakMap<object, Definition>): Citations {
   };
 }
 
+function addAll(tokens: readonly Token[], into: WeakSet<Token>): void {
+  for (const token of tokens) {
+    into.add(token);
+    if ("tokens" in token && token.tokens) addAll(token.tokens, into);
+  }
+}
+
 function uniqueId(used: Set<string>, base: string): string {
   let id = base;
   for (let count = 1; used.has(id); count++) id = `${base}-${count}`;
@@ -178,6 +192,7 @@ function item({ definition, number, references }: CitedNote, html: string): stri
     );
   }).join(" ");
   const content = html.trimEnd();
+  if (references.length === 0) return `<li id="fn-${label}">\n${content}\n</li>\n`;
   const body = content.endsWith("</p>")
     ? `${content.slice(0, -"</p>".length)} ${backLinks}</p>`
     : `${content}\n${backLinks}`;
