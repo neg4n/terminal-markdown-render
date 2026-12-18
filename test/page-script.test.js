@@ -120,6 +120,29 @@ test("patches turn documents with spanning raw elements into the page for each o
   assert.ok(patched >= 150);
 });
 
+test("patches give the fresh page when two blocks start on the same line", async () => {
+  const render = createPageRenderer({ highlight });
+  const item = "* \u00a0";
+  const versions = [
+    `Intro\n\n${item}\n\nEnd\n`,
+    `Introduction\n\n${item}\n\nEnd\n`,
+    `Introduction\n\n${item}\n\nThe end\n`,
+    `Introduction\n\nMore\n\n${item}\n\nThe end\n`,
+    `Introduction\n\nMore\n\n${item}x\n\nThe end\n`,
+  ];
+  let shown = await render(versions[0], "doc.md", colors);
+  const dom = pageOf(joinParts(shown));
+  dom.window.eval(setGeneration(1));
+  for (const [index, source] of versions.slice(1).entries()) {
+    const fresh = await render(source, "doc.md", colors);
+    const plan = planUpdate(shown, fresh);
+    assert.equal(plan.kind, "patch", source);
+    assert.equal(dom.window.eval(applyPatch(plan.patch, index + 1, index + 2)), true, source);
+    assert.equal(mainOf(dom).innerHTML, mainOf(pageOf(joinParts(fresh))).innerHTML, source);
+    shown = fresh;
+  }
+});
+
 test("an edit above a spanning raw element that moves its lines replaces it, giving the fresh page", async () => {
   const render = createPageRenderer({ highlight });
   const source = "Intro\n\n<details>\n<summary>S</summary>\n\nInside\n\n</details>\n\nEnd\n";

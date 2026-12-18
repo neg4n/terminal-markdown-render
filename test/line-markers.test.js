@@ -134,6 +134,12 @@ test("the closing marker follows the last line when the file has no final newlin
   assert.match(body, /<!--line:3--><p>two<\/p>\n<!--line:4-->$/);
 });
 
+test("two blocks that start on the same line share its one marker", async () => {
+  const body = await renderBody("* \u00a0\n\nnext\n");
+  assert.deepEqual(markerLines(body), [1, 3, 4]);
+  assert.match(body, /^<!--line:1--><ul>\n<li><\/li>\n<\/ul>\n<p> \u00a0<\/p>\n<!--line:3-->/);
+});
+
 test("blocks nested in a list get no markers of their own", async () => {
   const body = await renderBody("- one\n\n  nested paragraph\n");
   assert.deepEqual([...body.matchAll(/<!--line:(\d+)-->/g)].map((match) => match[1]), ["1", "4"]);
