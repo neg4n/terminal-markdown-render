@@ -52,6 +52,7 @@ export function pageApi(ids: PageIds): PageApi {
     if (!main) return [];
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_COMMENT);
     const marks: Mark[] = [];
+    const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
     let last = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!isComment(node)) continue;
@@ -66,7 +67,7 @@ export function pageApi(ids: PageIds): PageApi {
         if (previous) previous.hidesNext = true;
         continue;
       }
-      const top = next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY;
+      const top = (next ? next.getBoundingClientRect().top : document.documentElement.scrollHeight - scrollY) - edge;
       last = line;
       marks.push({ line, top, hidesNext: false });
     }

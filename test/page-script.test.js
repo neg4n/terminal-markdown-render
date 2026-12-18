@@ -293,3 +293,51 @@ test("the scroll sync's markers skip the content of a closed details and lines t
     { line: 9, top: 500, hidesNext: false },
   ]);
 });
+
+function scrollablePage(rootStyle) {
+  const blocks = Array.from({ length: 10 }, (_, i) => `<!--line:${1 + 2 * i}--><p>${i}</p>`).join("");
+  const { window } = pageOf(
+    `<!doctype html><html style="${rootStyle}"><body><main>${blocks}<!--line:21--></main></body></html>`,
+  );
+  let scrolled = 0;
+  const ys = [];
+  Object.defineProperty(window, "scrollY", { get: () => scrolled });
+  Object.defineProperty(window.document.documentElement, "scrollHeight", { value: 1000 });
+  window.Element.prototype.getClientRects = () => [{}];
+  window.Element.prototype.getBoundingClientRect = function () {
+    return { top: Number(this.textContent) * 100 - scrolled };
+  };
+  window.scrollTo = ({ top }) => {
+    ys.push(top);
+    scrolled = top;
+  };
+  return {
+    ys,
+    scrollTo: (y) => {
+      scrolled = y;
+    },
+    topLine: () => window.eval(TOP_LINE),
+    scrollToLine: (line) => window.eval(scrollToLine(line)),
+  };
+}
+
+test("under a 50px scroll padding, a scrolled-to line lands at the padding's edge and reads back as the top line", () => {
+  const page = scrollablePage("scroll-padding-top: 50px");
+  for (const line of [3, 4, 7, 12, 19]) assert.equal(page.scrollToLine(line), line);
+  assert.deepEqual(page.ys, [50, 100, 250, 500, 850]);
+});
+
+test("under a 50px scroll padding, the top line is the one at the padding's edge, not at the top of the window", () => {
+  const padded = scrollablePage("scroll-padding-top: 50px");
+  padded.scrollTo(250);
+  assert.equal(padded.topLine(), 7);
+  const plain = scrollablePage("");
+  plain.scrollTo(250);
+  assert.equal(plain.topLine(), 6);
+});
+
+test("without a scroll padding, a scrolled-to line lands at the top of the window", () => {
+  const page = scrollablePage("");
+  for (const line of [3, 4, 7, 12, 19]) assert.equal(page.scrollToLine(line), line);
+  assert.deepEqual(page.ys, [100, 150, 300, 550, 900]);
+});
