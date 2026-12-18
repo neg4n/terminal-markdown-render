@@ -1,12 +1,18 @@
 import { pageApi, type PageIds, type PatchCall } from "./page-api";
-import { OUTLINE_ID, TABS_ID } from "./page-ids";
+import { MORE_ID, OUTLINE_ID, TABS_ID } from "./page-ids";
 import { LINE_MARKER } from "./page-parts";
 import type { Patch } from "./plan";
 
 const PAGE = `globalThis[Symbol.for("terminal-markdown-render")]`;
 const GENERATION_META = "tmr.generation";
 
-const PAGE_IDS: PageIds = { outline: OUTLINE_ID, tabs: TABS_ID, generationMeta: GENERATION_META, lineMarker: LINE_MARKER };
+const PAGE_IDS: PageIds = {
+  outline: OUTLINE_ID,
+  tabs: TABS_ID,
+  more: MORE_ID,
+  generationMeta: GENERATION_META,
+  lineMarker: LINE_MARKER,
+};
 
 export const INSTALL = `void (${PAGE} ??= (${String(pageApi)})(${JSON.stringify(PAGE_IDS)}))`;
 

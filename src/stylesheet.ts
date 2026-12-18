@@ -18,13 +18,21 @@ export function stylesheet(colors: PageColors): string {
   .box { max-width: ${TEXT_WIDTH + 2 * MAIN_PADDING}px; margin: 0 auto; border: 1px solid ${hairline}; border-radius: 6px; overflow: clip; }
   main { padding: ${MAIN_PADDING}px; }
   .box-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: ${bg}; border-bottom: 1px solid ${hairline}; }
-  .tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px 1px; margin-bottom: -1px; justify-content: flex-end; overflow: clip; }
-  .tabs ul { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; } .tabs li + li { margin-top: 0; }
+  .tabs { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px; }
+  .tabs > ul { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .tabs li + li { margin-top: 0; } .tabs > ul > li { flex: none; } .tabs > ul > li:only-child { flex: 0 1 auto; min-width: 0; }
   .tab { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font: 14px/20px ${BODY_FONT}; white-space: nowrap; }
+  .tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .tab, .tab[href] { color: ${fg}; } .tab[href]:hover { background: ${field}; text-decoration: none; } .tab.ahead { color: ${muted}; }
   .tab svg { flex: none; fill: ${muted}; }
   .tab[aria-current] { font-weight: 600; }
   .tab[aria-current]::after { content: ""; position: absolute; inset: auto 0 -9px; height: 2px; background: ${accent}; }
+  .more { flex: none; display: flex; align-items: center; } .tabs:not(:has(.more-menu li)) .more { position: absolute; visibility: hidden; }
+  .more-divider { width: 0; height: 24px; margin: 0 4px; border-left: 1px solid ${hairline}; }
+  .more-toggle { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: ${fg}; font: 14px/1.5 ${BODY_FONT}; cursor: pointer; anchor-name: --tmr-more; }
+  .more-toggle:hover, .more-toggle:focus-visible, .more:has(.more-menu:popover-open) .more-toggle { background: ${field}; } .more-toggle svg { flex: none; margin-right: -4px; fill: ${muted}; }
+  .more-menu { position-anchor: --tmr-more; position-try-fallbacks: flip-inline; inset: auto; top: anchor(bottom); left: anchor(left); margin: 4px 0 0; padding: 8px; min-width: 192px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 66px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 12px; }
+  .more-menu ul { list-style: none; margin: 0; padding: 0; } .more-menu .tab { height: auto; padding: 6px 8px; } .more-menu .tab svg { display: none; }
   @media (width < 48rem) { main { padding: ${NARROW_MAIN_PADDING}px; } .tab svg { display: none; } }
   h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.5em; font-weight: 600; }
   h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid ${hairline}; }

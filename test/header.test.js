@@ -44,6 +44,19 @@ test("tabs list the documents in order, with only the current one selected and n
   assert.equal(tabsHtml(soleTab("guide.md")), tabsHtml({ older: [], current: "guide.md", newer: [] }));
 });
 
+test("the header holds an empty More menu, opened by a More button with a triangle", async () => {
+  const { document } = new JSDOM(await render("# Title\n", "doc.md", colors)).window;
+  const toggle = document.querySelector("#tmr\\.tabs .more-toggle");
+  const menu = document.getElementById("tmr.more");
+  assert.equal(toggle.textContent, "More items");
+  assert.equal(toggle.querySelector(".sr-only").textContent, " items");
+  assert.equal(toggle.querySelector("use").getAttribute("href"), "#tmr.icon-triangle-down");
+  assert.equal(toggle.getAttribute("popovertarget"), menu.id);
+  assert.ok(menu.hasAttribute("popover"));
+  assert.equal(menu.closest("nav").id, "tmr.tabs");
+  assert.equal(menu.querySelector("ul").children.length, 0);
+});
+
 test("saves of one file keep the page shell, header included, so they patch", async () => {
   const renderParts = createPageRenderer({ highlight: fakeHighlighter().highlight });
   const sources = ["", "# One\n", "# One\n\n## Two\n\n```js\nx\n```\n", "Text[^1]\n\n[^1]: note\n"];
@@ -63,7 +76,9 @@ test("the header sticks to the top of a centred box whose text column is 860px w
     /\.box-header \{ position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: #000000; border-bottom: 1px solid #444444; \}/,
   );
   assert.match(style, /\.tab\[aria-current\] \{ font-weight: 600; \}/);
-  assert.match(style, /\.tabs \{[^}]*justify-content: flex-end; overflow: clip; \}/);
+  assert.doesNotMatch(style, /\.tabs \{[^}]*overflow/);
+  assert.match(style, /\.tabs > ul > li:only-child \{ flex: 0 1 auto; min-width: 0; \}/);
+  assert.match(style, /\.tab > span \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; \}/);
   assert.match(style, /\.tab\.ahead \{ color: #888888; \}/);
   assert.match(style, /\.tab\[aria-current\]::after \{[^}]*height: 2px; background: #0000ff; \}/);
   assert.match(style, /@media \(width < 48rem\) \{[^}]*\} \.tab svg \{ display: none; \} \}/);

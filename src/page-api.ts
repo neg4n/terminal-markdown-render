@@ -24,12 +24,23 @@ interface PageApi {
 export interface PageIds {
   outline: string;
   tabs: string;
+  more: string;
   generationMeta: string;
   lineMarker: string;
 }
 
+interface TabRoom {
+  widths: readonly number[];
+  gap: number;
+  current: number;
+  room: number;
+  more: number;
+}
+
 export function pageApi(ids: PageIds): PageApi {
   const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline, showTabs };
+  let tabs: Element[] | null = null;
+  let watching = false;
 
   function stamp(): number {
     const meta = document.head?.querySelector(`meta[name="${ids.generationMeta}"]`);
@@ -185,11 +196,60 @@ export function pageApi(ids: PageIds): PageApi {
   }
 
   function showTabs(html: string): void {
-    const row = document.getElementById(ids.tabs)?.querySelector("ul");
-    if (!row) return;
+    const nav = document.getElementById(ids.tabs);
+    const row = nav?.querySelector(":scope > ul");
+    if (!nav || !row) return;
+    tabs ??= [...row.children];
     const next = document.createElement("template");
     next.innerHTML = html;
-    if (next.innerHTML !== row.innerHTML) row.replaceChildren(next.content);
+    const same = next.innerHTML === tabs.map((tab) => tab.outerHTML).join("");
+    if (same && watching) return;
+    if (!same) tabs = [...next.content.children];
+    fitTabs();
+    if (watching) return;
+    watching = true;
+    new ResizeObserver(() => fitTabs()).observe(nav);
+  }
+
+  // As GitHub's UnderlineNav: the tabs keep their order and those past the first that does not fit go to the More
+  // menu, except the current tab, which takes the place of as many tabs before it as it needs.
+  function overflowing({ widths, gap, current, room, more }: TabRoom): number[] {
+    const span = (shown: readonly number[]): number =>
+      shown.reduce((sum, index) => sum + (widths[index] ?? 0), 0) + gap * Math.max(0, shown.length - 1);
+    const all = widths.map((_, index) => index);
+    if (span(all) <= room) return [];
+    const shown: number[] = [];
+    for (const index of all) {
+      if (span([...shown, index]) > room - more) break;
+      shown.push(index);
+    }
+    if (!shown.includes(current)) {
+      while (shown.length > 0 && span([...shown, current]) > room - more) shown.pop();
+      shown.push(current);
+    }
+    return all.filter((index) => !shown.includes(index));
+  }
+
+  function fitTabs(): void {
+    const items = tabs;
+    const row = document.getElementById(ids.tabs)?.querySelector(":scope > ul");
+    const menu = document.getElementById(ids.more);
+    const list = menu?.querySelector("ul");
+    const more = menu?.parentElement;
+    if (!items || !row || !menu || !list || !more) return;
+    list.replaceChildren();
+    row.replaceChildren(...items);
+    const rects = items.map((tab) => tab.getBoundingClientRect());
+    const [first, second] = rects;
+    const hidden = overflowing({
+      widths: rects.map(({ width }) => width),
+      gap: first && second ? second.left - first.right : 0,
+      current: items.findIndex((tab) => tab.querySelector("[aria-current]")),
+      room: row.getBoundingClientRect().width,
+      more: more.getBoundingClientRect().width,
+    });
+    list.replaceChildren(...hidden.flatMap((index) => items[index] ?? []));
+    if (hidden.length === 0) menu.hidePopover();
   }
 
   return api;

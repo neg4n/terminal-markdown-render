@@ -21,6 +21,7 @@ const {
 } = require("../dist/page-script.js");
 const { planUpdate } = require("../dist/plan.js");
 const { createPageRenderer } = require("../dist/render.js");
+const { fillBrowserGaps } = require("./browser-gaps");
 const { diagram, highlight, SOURCE } = require("./mixed");
 const { edit, spanningDocument } = require("./page-edits");
 const { random } = require("./random");
@@ -31,6 +32,7 @@ const README = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
 function pageOf(html) {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
   dom.window.scrollTo = () => {};
+  fillBrowserGaps(dom.window);
   dom.window.eval(INSTALL);
   return dom;
 }

@@ -1,7 +1,7 @@
 import { escapeHtml } from "./html";
 import { iconUse } from "./icons";
 import { outlineAround } from "./outline";
-import { TABS_ID } from "./page-ids";
+import { MORE_ID, TABS_ID } from "./page-ids";
 
 export interface DocumentTab {
   label: string;
@@ -31,9 +31,15 @@ function tabContent(label: string): string {
   return `${iconUse("file")}<span>${escapeHtml(label)}</span>`;
 }
 
+// The host moves the tabs that do not fit into the More menu once the page is laid out.
+const MORE_HTML =
+  `<div class="more"><span class="more-divider"></span>` +
+  `<button class="more-toggle" popovertarget="${MORE_ID}"><span>More<span class="sr-only"> items</span></span>${iconUse("triangle-down")}</button>` +
+  `<div id="${MORE_ID}" class="more-menu" popover><ul></ul></div></div>`;
+
 export function headerHtml(tabs: DocumentTabs, outline: string): string {
   return (
-    `<header class="box-header"><nav id="${TABS_ID}" class="tabs" aria-label="Documents"><ul>${tabsHtml(tabs)}</ul></nav>` +
+    `<header class="box-header"><nav id="${TABS_ID}" class="tabs" aria-label="Documents"><ul>${tabsHtml(tabs)}</ul>${MORE_HTML}</nav>` +
     `${outlineAround(outline)}</header>`
   );
 }

@@ -21,9 +21,10 @@ function icons(html) {
 test("each icon is defined once before the header, and every button refers to it", async () => {
   const html = await page("# One\n\n```js\na\n```\n\n## Two\n\n```\nb\n```\n");
   const { defined, used } = icons(html);
-  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file"]);
+  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down"]);
   assert.deepEqual(used, [
     "tmr.icon-file",
+    "tmr.icon-triangle-down",
     "tmr.icon-link",
     "tmr.icon-copy",
     "tmr.icon-check",
@@ -39,13 +40,16 @@ test("each icon is defined once before the header, and every button refers to it
 });
 
 test("a page defines every icon whether it uses it or not, so its shell does not change with its blocks", async () => {
-  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file"];
+  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down"];
   assert.deepEqual(icons(await page("# Only a heading\n")).defined, all);
   assert.deepEqual(icons(await page("```\ncode\n```\n")).defined, all);
-  assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), { defined: all, used: ["tmr.icon-file"] });
+  assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), {
+    defined: all,
+    used: ["tmr.icon-file", "tmr.icon-triangle-down"],
+  });
 });
 
-test("raw HTML cannot take the id or name of an icon, the outline or the tabs, however it spells it", async () => {
+test("raw HTML cannot take the id or name of an icon, the outline, the tabs or the More menu, however it spells it", async () => {
   const spellings = [
     "tmr.icon-link",
     "&#116;mr.icon-link",
@@ -57,6 +61,7 @@ test("raw HTML cannot take the id or name of an icon, the outline or the tabs, h
     "&#x0074;&#x006d;&#x0072;&#x002e;icon-check",
     "tmr.tabs",
     "&#116;mr.tabs",
+    "tmr.more",
   ];
   for (const spelling of spellings) {
     for (const attribute of ["id", "name"]) {

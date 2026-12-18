@@ -3,6 +3,7 @@ const { pathToFileURL } = require("node:url");
 
 const { JSDOM } = require("jsdom");
 
+const { fillBrowserGaps } = require("./browser-gaps");
 const { pane, registered, settle, withoutSyncServer } = require("./fake-electron");
 
 if (process.env.XDG_STATE_HOME === undefined) withoutSyncServer();
@@ -28,6 +29,7 @@ function startApp(file, { watch = false } = {}) {
   require("../dist/app.js");
   const app = {
     dom: null,
+    browser: null,
     answer: null,
     polls,
     poll: (target = file) => polls.get(target)?.(),
@@ -38,6 +40,7 @@ function startApp(file, { watch = false } = {}) {
     load: async (html, target = file) => {
       app.dom = new JSDOM(html, { runScripts: "outside-only" });
       app.dom.window.scrollTo = () => {};
+      app.browser = fillBrowserGaps(app.dom.window);
       pane.finishLoad(urlOf(target));
       await settle();
     },
