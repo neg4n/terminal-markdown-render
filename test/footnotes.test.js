@@ -131,3 +131,23 @@ test("a heading keeps an id that the document's footnotes do not use", async () 
   const unused = await renderBody("# fn-b\n\n# fn-a\n\n# fnref-a-2\n\ntext [^a]\n\n[^a]: note\n\n[^b]: unused\n");
   assert.deepEqual(ids(unused), ["fn-b", "fn-a-1", "fnref-a-2", "fnref-a", "footnote-label", "fn-a"]);
 });
+
+function backLinkTargets(body) {
+  return [...body.matchAll(/<a href="#([^"]*)" data-footnote-backref/g)].map((match) => match[1]);
+}
+
+test("a reference in an image's alt text is left out of the alt text and gets no back link, as on GitHub", async () => {
+  const body = await renderBody("![see [^a]](x.png)\n\n[^a]: note\n");
+  assert.match(body, /<img src="x.png" alt="see ">/);
+  assert.match(body, /<li id="fn-a">\n<p>note<\/p>\n<\/li>/);
+  assert.deepEqual(backLinkTargets(body), []);
+});
+
+test("a reference in alt text still numbers its note, and the note links back to its other references", async () => {
+  const body = await renderBody("![see [^a]](x.png) and [^b] and text[^a]\n\n[^a]: A\n[^b]: B\n");
+  const numbers = [...body.matchAll(/href="#fn-(\w)"[^>]*>(\d)</g)].map((match) => `${match[1]}${match[2]}`);
+  assert.deepEqual(numbers, ["b2", "a1"]);
+  const targets = backLinkTargets(body);
+  assert.equal(targets.length, 2);
+  for (const target of targets) assert.ok(ids(body).includes(target), target);
+});
