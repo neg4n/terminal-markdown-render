@@ -111,7 +111,10 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
   return {
     frontmatter: front,
     footnotes: notes,
-    lex: (body) => markdown.lexer(body),
+    lex(body) {
+      nesting.refuseEarly(body);
+      return markdown.lexer(body);
+    },
     walk(tokens, visit) {
       const extensionWalk = markdown.defaults.walkTokens;
       markdown.walkTokens(tokens, (token) => {
