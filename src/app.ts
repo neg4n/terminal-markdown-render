@@ -157,10 +157,16 @@ function notice(target: string, { status, reason }: Notice): Response {
   return htmlResponse(noticePage(target, reason, pageColors(root.info.colors)), status);
 }
 
+// no-store keeps Chromium from answering a traversal from a cache, so every visit is served here, where its generation
+// is minted.
 function htmlResponse(html: string, status: number): Response {
   return new Response(html, {
     status,
-    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": CSP },
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": CSP,
+      "cache-control": "no-store",
+    },
   });
 }
 
