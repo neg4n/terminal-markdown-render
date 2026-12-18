@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@zenbu-labs/pixel':
-        specifier: 0.4.1
-        version: 0.4.1(react@18.3.1)
+        specifier: 0.4.32
+        version: 0.4.32(react@19.2.9)
       gemoji:
         specifier: ^8.1.0
         version: 8.1.0
@@ -33,8 +33,8 @@ importers:
         specifier: ^8.1.1
         version: 8.1.1
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -431,31 +431,31 @@ packages:
   '@upsetjs/venn.js@2.0.0':
     resolution: {integrity: sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw==}
 
-  '@zenbu-labs/pixel-native-darwin-arm64@0.4.1':
-    resolution: {integrity: sha512-OgvfH3O7EROzU4gCE7FX9AIkHOEkLw12vj1keUHf2QwqX429diqR1tif/xOexCuTNor7Es9AsAnuZ9rfzY4zHQ==}
+  '@zenbu-labs/pixel-native-darwin-arm64@0.4.32':
+    resolution: {integrity: sha512-0pHFH9ceDwjP1sFYgDkJUgWewghir7YzLYgY945m+2T+HUHFdfI/wQ5cFO1sVCBDBXGNMwMDaGd2VJp3JzcRaQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@zenbu-labs/pixel-native-darwin-x64@0.4.1':
-    resolution: {integrity: sha512-F11eN2HOZ/IFEC2WkPYu/RxlhJp2RbiZzWBNORp+pBo5PyYJdmYFPYgLP46MYeiasSAFleEdVbL2mwPgmVJV8w==}
+  '@zenbu-labs/pixel-native-darwin-x64@0.4.32':
+    resolution: {integrity: sha512-s+O44EpsbPoYfGyKIN8k9EFVT9iTn1G6Z46IrCyrCVWEEyDCx6HMjyv8gsEL4s5rZLS/PRffXQwoezMYCj127Q==}
     cpu: [x64]
     os: [darwin]
 
-  '@zenbu-labs/pixel-native-linux-arm64@0.4.1':
-    resolution: {integrity: sha512-Jrvzksa1MEFslrovldDFJgLCpKBFLCTN3C3WxsND1G/q2Q/ymWSenGyTe7FFQx7WmZW8f4tsTqN3+ZGq6JqEIA==}
+  '@zenbu-labs/pixel-native-linux-arm64@0.4.32':
+    resolution: {integrity: sha512-YKQeNCsy0Ob8dtP/bfyLyYh+PstXdCepa0IdDVpDo8UTlI9VMZk2oDl8zqRKjLr5tcniGmLYJZzDpK8OR0fGjg==}
     cpu: [arm64]
     os: [linux]
 
-  '@zenbu-labs/pixel-native-linux-x64@0.4.1':
-    resolution: {integrity: sha512-I5fpuV600fQwRcQM2PdFrpwn/yjsIm9h3rKNKtNsJ47xChBpQ3Iuw+NbugRx42BZG42mraqVuNW47LnZkM/c4g==}
+  '@zenbu-labs/pixel-native-linux-x64@0.4.32':
+    resolution: {integrity: sha512-AXJlPJ5XMoDJPHfNujDV1S+iLhe9ajU888GVmwZztCiIJoF92WL1w8fuBk3H9IA9/WqFajJifC5THCl6kBAG1w==}
     cpu: [x64]
     os: [linux]
 
-  '@zenbu-labs/pixel@0.4.1':
-    resolution: {integrity: sha512-vHcbcC0bXDc13gShGnfM4wVpHym93xqsbMWtFaRvpsja2XFwMuaFoyFislOjl+LyaZXyAWK8XmFt2fCThT/AXw==}
+  '@zenbu-labs/pixel@0.4.32':
+    resolution: {integrity: sha512-ihCXqbkziAMTGHwvXemnMaELNixYYdXqhzTLH1j9HBGbta8vSk7ZAEifRvtJ+wtkasF3ABEv7jbyElinhu0sCw==}
     hasBin: true
     peerDependencies:
-      react: ^18.3.1
+      react: ~19.2.0
 
   ansi-regex@6.6.0:
     resolution: {integrity: sha512-XZ5apbzreCbXSKwPjJstu8R0zOi247w3XYwWxtwBXgpZrCyc1Ka7p9/xY0A9/diMewmHbEKz+FIraWaEWjlN5g==}
@@ -842,9 +842,6 @@ packages:
   jju@1.4.0:
     resolution: {integrity: sha512-8wb9Yw966OSxApiCt0K3yNJL8pnNeIv+OEq2YMidz4FKP6nonSRoOXc80iXY4JaN2FC11B9qsNmDsm+ZOfMROA==}
 
-  js-tokens@4.0.0:
-    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
-
   jsdom@31.1.0:
     resolution: {integrity: sha512-as/5l6LvvkNodvftPSSdEC3S5kcM5SUi6YV9fl7DnXaAEninZ/qtTfqRu8t7y/KAafQSzdqoCf0YjucP7UHEvA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
@@ -883,10 +880,6 @@ packages:
 
   lodash-es@4.18.1:
     resolution: {integrity: sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A==}
-
-  loose-envify@1.4.0:
-    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
-    hasBin: true
 
   lru-cache@11.6.0:
     resolution: {integrity: sha512-YkzBl7mf6lJnQyG73hQg/cP4ScPVne3glI5MWlBRdHawpugolNHSQE6hQQ98JhSLldiMpC0JC38DUgZsKqXrDQ==}
@@ -972,14 +965,14 @@ packages:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
-  react-reconciler@0.29.2:
-    resolution: {integrity: sha512-zZQqIiYgDCTP/f1N/mAR10nJGrPD2ZR+jDSEsKWJHYC7Cm2wodlwbR3upZRdC3cjIjSlTLNVyO7Iu0Yy7t2AYg==}
+  react-reconciler@0.33.0:
+    resolution: {integrity: sha512-KetWRytFv1epdpJc3J4G75I4WrplZE5jOL7Yq0p34+OVOKF4Se7WrdIdVC45XsSSmUTlht2FM/fM1FZb1mfQeA==}
     engines: {node: '>=0.10.0'}
     peerDependencies:
-      react: ^18.3.1
+      react: ^19.2.0
 
-  react@18.3.1:
-    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+  react@19.2.9:
+    resolution: {integrity: sha512-RuLdAokXv3sRmZa2/N8QH0KmTBIgDKC+buRUikGqow31+mGSGidLCX2o4XFq8OV+xBFWfhM9DVgTq1PPHADH4w==}
     engines: {node: '>=0.10.0'}
 
   robust-predicates@3.0.3:
@@ -998,8 +991,8 @@ packages:
     resolution: {integrity: sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==}
     engines: {node: '>=v12.22.7'}
 
-  scheduler@0.23.2:
-    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+  scheduler@0.27.0:
+    resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
 
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
@@ -1528,27 +1521,27 @@ snapshots:
       d3-selection: 3.0.1
       d3-transition: 3.0.2(d3-selection@3.0.1)
 
-  '@zenbu-labs/pixel-native-darwin-arm64@0.4.1':
+  '@zenbu-labs/pixel-native-darwin-arm64@0.4.32':
     optional: true
 
-  '@zenbu-labs/pixel-native-darwin-x64@0.4.1':
+  '@zenbu-labs/pixel-native-darwin-x64@0.4.32':
     optional: true
 
-  '@zenbu-labs/pixel-native-linux-arm64@0.4.1':
+  '@zenbu-labs/pixel-native-linux-arm64@0.4.32':
     optional: true
 
-  '@zenbu-labs/pixel-native-linux-x64@0.4.1':
+  '@zenbu-labs/pixel-native-linux-x64@0.4.32':
     optional: true
 
-  '@zenbu-labs/pixel@0.4.1(react@18.3.1)':
+  '@zenbu-labs/pixel@0.4.32(react@19.2.9)':
     dependencies:
-      react: 18.3.1
-      react-reconciler: 0.29.2(react@18.3.1)
+      react: 19.2.9
+      react-reconciler: 0.33.0(react@19.2.9)
     optionalDependencies:
-      '@zenbu-labs/pixel-native-darwin-arm64': 0.4.1
-      '@zenbu-labs/pixel-native-darwin-x64': 0.4.1
-      '@zenbu-labs/pixel-native-linux-arm64': 0.4.1
-      '@zenbu-labs/pixel-native-linux-x64': 0.4.1
+      '@zenbu-labs/pixel-native-darwin-arm64': 0.4.32
+      '@zenbu-labs/pixel-native-darwin-x64': 0.4.32
+      '@zenbu-labs/pixel-native-linux-arm64': 0.4.32
+      '@zenbu-labs/pixel-native-linux-x64': 0.4.32
 
   ansi-regex@6.6.0: {}
 
@@ -1949,8 +1942,6 @@ snapshots:
 
   jju@1.4.0: {}
 
-  js-tokens@4.0.0: {}
-
   jsdom@31.1.0:
     dependencies:
       '@exodus/bytes': 1.16.0
@@ -2000,10 +1991,6 @@ snapshots:
       p-locate: 5.0.0
 
   lodash-es@4.18.1: {}
-
-  loose-envify@1.4.0:
-    dependencies:
-      js-tokens: 4.0.0
 
   lru-cache@11.6.0: {}
 
@@ -2092,15 +2079,12 @@ snapshots:
 
   punycode@2.3.1: {}
 
-  react-reconciler@0.29.2(react@18.3.1):
+  react-reconciler@0.33.0(react@19.2.9):
     dependencies:
-      loose-envify: 1.4.0
-      react: 18.3.1
-      scheduler: 0.23.2
+      react: 19.2.9
+      scheduler: 0.27.0
 
-  react@18.3.1:
-    dependencies:
-      loose-envify: 1.4.0
+  react@19.2.9: {}
 
   robust-predicates@3.0.3: {}
 
@@ -2119,9 +2103,7 @@ snapshots:
     dependencies:
       xmlchars: 2.2.0
 
-  scheduler@0.23.2:
-    dependencies:
-      loose-envify: 1.4.0
+  scheduler@0.27.0: {}
 
   semver@7.8.6: {}
 

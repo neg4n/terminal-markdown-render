@@ -39,7 +39,7 @@
     "changeset": "changeset"
   },
   "dependencies": {
-    "@zenbu-labs/pixel": "0.4.1",
+    "@zenbu-labs/pixel": "0.4.32",
     "gemoji": "^8.1.0",
     "gpu-lexer": "^0.0.7",
     "htmlparser2": "^12.0.0",
@@ -47,7 +47,7 @@
     "marked": "^18.4.1",
     "marked-github-markdown-alerts": "^1.0.0",
     "parse5": "^8.1.1",
-    "react": "^18.3.1",
+    "react": "~19.2.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

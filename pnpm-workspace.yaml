@@ -1,4 +1,9 @@
 allowBuilds:
   '@zenbu-labs/pixel': true
 minimumReleaseAgeExclude:
+  - '@zenbu-labs/pixel-native-darwin-arm64@0.4.32'
+  - '@zenbu-labs/pixel-native-darwin-x64@0.4.32'
+  - '@zenbu-labs/pixel-native-linux-arm64@0.4.32'
+  - '@zenbu-labs/pixel-native-linux-x64@0.4.32'
+  - '@zenbu-labs/pixel@0.4.32'
   - marked-github-markdown-alerts@1.0.0
