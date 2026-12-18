@@ -205,6 +205,21 @@ test("raw HTML nested more than 512 elements deep is refused", async () => {
   assertPageShape(page, "2000 items and 500 divs");
 });
 
+test("unclosed inline tags in many separate paragraphs are as shallow as the browser builds them", async () => {
+  for (const tag of ["span", "a", "kbd"]) {
+    const source = `a <${tag}> b\n\n`.repeat(2000);
+    const { page, settled } = await renderWatched(source);
+    assert.ok(settled, tag);
+    assertPageShape(page, tag);
+  }
+});
+
+test("raw HTML the browser nests more than 512 elements deep is refused when it is not balanced", async () => {
+  await assert.rejects(render(`a </i>${"<span>".repeat(513)}\n`, "t", colors), NestingTooDeep);
+  await assert.rejects(render(`a </i>\n\n<div>\n\n${"<span>".repeat(513)}\n`, "t", colors), NestingTooDeep);
+  for (const tag of ["b", "i", "em"]) await assert.rejects(render(`a <${tag}> b\n\n`.repeat(600), "t", colors), NestingTooDeep);
+});
+
 test("raw HTML that needs settling takes time in proportion to its length", async () => {
   const n = 40_000;
   for (const source of [
