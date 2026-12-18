@@ -11,6 +11,8 @@ import { likelyNeeds } from "./code-fences";
 import { parseCopyLink } from "./copy";
 import { createDiagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
+import { History } from "./history";
+import { commandFor } from "./keys";
 import { LocalFiles, SCHEME } from "./local-files";
 import { MAX_MARKDOWN_BYTES, NOT_FOUND, noticePage, readFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
@@ -60,12 +62,11 @@ let lastInput = 0;
 
 const root = createRoot({
   onKey(event) {
-    if (event.kind !== "press") return;
-    const { ctrl, alt, super: cmd } = event.mods;
-    if ((ctrl && event.key === "c") || (!ctrl && !alt && !cmd && event.key === "q")) {
-      root.stop();
-      return true;
-    }
+    const command = commandFor(event);
+    if (command === null) return;
+    if (command.kind === "quit") root.stop();
+    else history.travel(command.travel);
+    return true;
   },
   onColors() {
     followTerminalScheme();
@@ -93,6 +94,7 @@ const view = root.loadURL(files.urlOf(files.mainFile), {
   onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
 });
 const page = new PageCalls(view);
+const history = new History(view.webContents.navigationHistory);
 const scroll = new ScrollSync(page, editors, () => preview.realFile);
 const preview = new Preview({
   page,
