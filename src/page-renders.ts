@@ -78,6 +78,10 @@ export class PageRenders {
     return job;
   }
 
+  stopAll(): void {
+    for (const job of this.#inFlight.values()) job.controller.abort();
+  }
+
   async again(shown: { file: string; source: string; controller: AbortController }): Promise<Rendered> {
     const { file, source, controller } = shown;
     const { later, ...parts } = await this.#render(source, path.basename(file), this.#colors(), {

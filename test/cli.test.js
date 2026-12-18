@@ -60,3 +60,16 @@ test("--size is fine whenever the preview opens a new pane", () => {
   assert.equal(placement({ split: null, size: 0.4 }, false).kind, "pane");
   assert.equal(placement({ split: null, size: null }, true).kind, "here");
 });
+
+test("with sharing asked for, a file problem still fails in the CLI and no host is started", (t) => {
+  const state = tempDir(t);
+  const result = spawnSync(process.execPath, [CLI, path.join(state, "missing.md")], {
+    encoding: "utf8",
+    stdio: "pipe",
+    timeout: 10000,
+    env: { ...process.env, TERMINAL_MARKDOWN_RENDER_SHARE: "1", XDG_STATE_HOME: state },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no such file/);
+  assert.deepEqual(fs.readdirSync(state), []);
+});

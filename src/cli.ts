@@ -18,6 +18,7 @@ import { CLI_PID_ENV } from "./alive";
 import { fileProblem, placement } from "./args";
 import { NO_GRAPHICS_EXIT, NO_PASSTHROUGH_EXIT } from "./graphics-probe";
 import { ensureRuntime } from "./runtime";
+import { previewShared } from "./shared-preview";
 import { forwardSignals } from "./signals";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
@@ -154,7 +155,13 @@ function withRexSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
 }
 
-function preview(file: string): Promise<number> {
+// The terminal is ready for previewAlone whenever sharing gives up.
+async function preview(file: string): Promise<number> {
+  const shared = await previewShared(file);
+  return shared.kind === "closed" ? shared.code : previewAlone(file);
+}
+
+function previewAlone(file: string): Promise<number> {
   const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
   const app = path.join(__dirname, "app.js");
   const child = spawn(process.execPath, [pixel, app, "--", file], {

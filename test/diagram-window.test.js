@@ -61,6 +61,30 @@ test("a window that does not start within 15 seconds turns diagrams off", async 
   ]);
 });
 
+test("diagrams turned off get a new window when a new preview starts them", async (t) => {
+  const lines = slowWindow(t);
+  hidden.startUpAfter(NEVER);
+  const firstWindow = hidden.windows.length;
+  const diagram = createDiagrams();
+  assert.deepEqual(await timed(diagram("A", "dark")), { value: null, seconds: 15 });
+  hidden.startUpAfter(null);
+  diagram.start();
+  assert.equal(hidden.windows.length - firstWindow, 2);
+  assert.deepEqual(await timed(diagram("B", "dark")), { value: "<svg>B</svg>", seconds: 0 });
+  assert.equal(hidden.windows.length - firstWindow, 2);
+  assert.equal(lines.length, 1);
+});
+
+test("starting diagrams while their window is open changes nothing", async (t) => {
+  slowWindow(t);
+  const firstWindow = hidden.windows.length;
+  const diagram = createDiagrams();
+  diagram.start();
+  diagram.start();
+  assert.equal((await timed(diagram("A", "dark"))).value, "<svg>A</svg>");
+  assert.equal(hidden.windows.length - firstWindow, 1);
+});
+
 test("draws never run at the same time", async (t) => {
   slowWindow(t, { draw: async (code) => (code === "hang" ? NEVER() : `<svg>${code}</svg>`) });
   let most = 0;

@@ -14,11 +14,12 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-export function whenAnyExits(pids: readonly number[], onGone: () => void, everyMs = 1000): void {
+export function whenAnyExits(pids: readonly number[], onGone: () => void, everyMs = 1000): () => void {
   const timer = setInterval(() => {
     if (pids.every(isAlive)) return;
     clearInterval(timer);
     onGone();
   }, everyMs);
   timer.unref();
+  return () => clearInterval(timer);
 }

@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { isAlive } from "./alive";
+import { readLines } from "./json-lines";
 
-// Scroll sync with editors. Each preview listens on <state dir>/terminal-markdown-render/<pid>.sock and speaks
+// Scroll sync with editors. Each preview listens on <state dir>/terminal-markdown-render/<name>.sock, named after
+// a pid that lives as long as the preview, and speaks
 // JSON lines: {"file"} says which file the preview shows, {"file", "line"} says which source line is at the top
 // of a view of that file. Sync is optional, so no failure here reaches the app.
 
@@ -25,6 +27,7 @@ export interface SyncServer {
 }
 
 interface SyncOptions {
+  name?: number;
   onConnect(reply: (message: Shown) => void): void;
   onPosition(position: Position): void;
 }
@@ -33,17 +36,16 @@ const SOCKET = /^(\d+)\.sock$/;
 const MAX_LINE_BYTES = 64 * 1024;
 const MAX_CLIENTS = 64;
 const MAX_QUEUED_BYTES = 1024 * 1024;
-const NEWLINE = 0x0a;
 
-export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
-  const dir = socketDir();
-  const own = path.join(dir, `${process.pid}.sock`);
+export function startSync({ name = process.pid, onConnect, onPosition }: SyncOptions): SyncServer {
+  const dir = stateDirectory();
+  const own = path.join(dir, `${name}.sock`);
   const clients = new Set<net.Socket>();
   const server = net.createServer((client) => {
     clients.add(client);
     client.on("error", () => client.destroy());
     client.on("close", () => clients.delete(client));
-    readLines(client, (line) => {
+    readLines(client, MAX_LINE_BYTES, (line) => {
       const position = parsePosition(line);
       if (position) onPosition(position);
     });
@@ -54,7 +56,7 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {}
-  removeStale(dir);
+  removeStale(dir, name);
   try {
     server.listen(own);
   } catch {}
@@ -80,18 +82,18 @@ export function startSync({ onConnect, onPosition }: SyncOptions): SyncServer {
 }
 
 // Editors compute the same directory, so it comes from the environment alone, not from os.tmpdir().
-function socketDir(): string {
-  const state = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
+export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  const state = env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
   return path.join(state, "terminal-markdown-render");
 }
 
-// Sockets of previews that were killed stay behind; their pid is gone. This pid's own leftover goes too.
-function removeStale(dir: string): void {
-  for (const name of entries(dir)) {
-    const pid = SOCKET.exec(name)?.[1];
-    if (!pid || (Number(pid) !== process.pid && isAlive(Number(pid)))) continue;
+// Sockets of previews that were killed stay behind; their pid is gone. A leftover of this name goes too.
+function removeStale(dir: string, own: number): void {
+  for (const entry of entries(dir)) {
+    const pid = SOCKET.exec(entry)?.[1];
+    if (!pid || (Number(pid) !== own && isAlive(Number(pid)))) continue;
     try {
-      fs.unlinkSync(path.join(dir, name));
+      fs.unlinkSync(path.join(dir, entry));
     } catch {}
   }
 }
@@ -102,25 +104,6 @@ function entries(dir: string): string[] {
   } catch {
     return [];
   }
-}
-
-function readLines(socket: net.Socket, onLine: (line: string) => void): void {
-  let pending: Buffer[] = [];
-  let pendingBytes = 0;
-  socket.on("data", (chunk: Buffer) => {
-    let start = 0;
-    for (let end = chunk.indexOf(NEWLINE); end >= 0; end = chunk.indexOf(NEWLINE, start)) {
-      if (pendingBytes + end - start > MAX_LINE_BYTES) break;
-      pending.push(chunk.subarray(start, end));
-      onLine(Buffer.concat(pending).toString("utf8"));
-      pending = [];
-      pendingBytes = 0;
-      start = end + 1;
-    }
-    pending.push(chunk.subarray(start));
-    pendingBytes += chunk.length - start;
-    if (pendingBytes > MAX_LINE_BYTES) socket.destroy();
-  });
 }
 
 function parsePosition(line: string): Position | null {

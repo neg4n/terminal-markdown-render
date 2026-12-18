@@ -78,6 +78,7 @@ export class Preview {
   #generations = 0;
   #saveOwedToLoad = false;
   #reloadingForSaveOf: string | null = null;
+  #closed = false;
 
   constructor(options: PreviewOptions) {
     this.#page = options.page;
@@ -98,6 +99,7 @@ export class Preview {
   }
 
   async serve(target: string): Promise<Served> {
+    if (this.#closed) return { kind: "stopped" };
     const visit = this.#visits;
     const reading = await this.#read(target, target === this.#reloadingForSaveOf ? "saved page" : "first page");
     switch (reading.kind) {
@@ -123,6 +125,7 @@ export class Preview {
   }
 
   wentTo(url: string): void {
+    if (this.#closed) return;
     const target = this.#files.markdownAt(url);
     if (target === null) return;
     const followed = this.#file.follow(target);
@@ -132,17 +135,29 @@ export class Preview {
   }
 
   parsed(url: string): void {
+    if (this.#closed) return;
     this.#reloadingForSaveOf = null;
     this.wentTo(url);
     this.#identify(url);
   }
 
   loaded(): void {
+    if (this.#closed) return;
     this.#scroll.restore();
   }
 
   coloursChanged(): void {
+    if (this.#closed) return;
     void this.#reload({ after: "colours" });
+  }
+
+  // A render, read or page call that finishes after this finds no page on screen and a new visit, so it shows nothing.
+  close(): void {
+    this.#closed = true;
+    this.leaving();
+    this.#updates.forget();
+    this.#renders.stopAll();
+    this.#file.close();
   }
 
   #put(next: ShownPage | null): void {
@@ -196,6 +211,7 @@ export class Preview {
   }
 
   async #run(update: Update): Promise<void> {
+    if (this.#closed) return;
     const failed = (): Promise<void> => this.#reload({ after: update, because: "the update failed" });
     await (update === "save" ? this.#applySave() : this.#applyFollowUp()).catch(failed);
   }

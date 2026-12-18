@@ -112,6 +112,18 @@ Coding agents can run `terminal-markdown-render --skill` to print a guide on how
 
 `ctrl+i` needs a terminal that tells it apart from `tab` through the Kitty keyboard protocol, such as Rex. In other terminals, follow the link again to go forward.
 
+## Share one process between previews
+
+Each preview starts its own Electron process. Previews started with `TERMINAL_MARKDOWN_RENDER_SHARE=1` share one background process instead, so a further preview appears sooner and uses less memory.
+
+```sh
+export TERMINAL_MARKDOWN_RENDER_SHARE=1
+```
+
+On one Linux machine, a second preview of the same document appeared in 0.43 to 0.52 s instead of 0.92 to 0.94 s, and the two previews together used about 840 MB instead of about 1010 MB.
+
+Sharing is opt-in for now. The first shared preview starts the background process, and the process exits 30 seconds after its last preview closes. If anything goes wrong, for example the background process cannot start or stops while a preview is open, the preview runs in its own process, as it does without the variable.
+
 ## Neovim
 
 The repository is also a Neovim plugin. It opens previews from Neovim and keeps the scroll position of every window in sync with the previews of the same file, both ways. It needs no `setup()` call.

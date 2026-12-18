@@ -58,7 +58,6 @@ export class FileWatch {
 
   constructor(onSaved: () => void) {
     this.#onSaved = onSaved;
-    process.on("exit", () => this.#unwatchDirectories());
   }
 
   get path(): string | null {
@@ -143,7 +142,10 @@ export class FileWatch {
     this.#directories.set(directory, watcher);
   }
 
-  #unwatchDirectories(): void {
+  close(): void {
+    if (this.#path !== null) fs.unwatchFile(this.#path, this.#checkByOwnStat);
+    this.#path = null;
+    this.#real = null;
     for (const watcher of this.#directories.values()) watcher.close();
     this.#directories.clear();
   }

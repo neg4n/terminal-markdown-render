@@ -71,8 +71,10 @@ export function hiddenWindow<Input, Output>(job: WindowJob<Input, Output>): Hidd
     get off() {
       return off;
     },
+    // Called for every new pane: one window that failed must not leave every later preview of a shared host without.
     start() {
-      if (off || opened) return;
+      if (opened) return;
+      off = false;
       opened = open();
       handledByTheFirstCall(opened.ready);
     },

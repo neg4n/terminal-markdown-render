@@ -14,6 +14,7 @@ export class ScrollSync {
   #restoreLine: number | null = null;
   #syncSoon: NodeJS.Timeout | undefined;
   #syncSettled: NodeJS.Timeout | undefined;
+  #closed = false;
   readonly #scrolls = new Coalesced<number>((line) => this.#scrollTo(line), newest);
 
   constructor(page: PageCalls, editors: SyncServer, file: () => string | null) {
@@ -37,6 +38,7 @@ export class ScrollSync {
   // the position stops changing, so editors get where smooth scrolling comes to rest. Only input in the pane
   // syncs, so a scroll an editor asked for never goes back to the editors.
   userScrolled(): void {
+    if (this.#closed) return;
     this.#syncSoon ??= setTimeout(() => {
       this.#syncSoon = undefined;
       void this.#sendTopLine();
@@ -73,7 +75,15 @@ export class ScrollSync {
     else this.#scrolls.request(line);
   }
 
+  close(): void {
+    this.#closed = true;
+    clearTimeout(this.#syncSoon);
+    clearTimeout(this.#syncSettled);
+    this.#scrolls.forget();
+  }
+
   #settle(): void {
+    if (this.#closed) return;
     clearTimeout(this.#syncSettled);
     this.#syncSettled = setTimeout(async () => {
       if (await this.#sendTopLine()) this.#settle();
