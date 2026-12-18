@@ -120,7 +120,7 @@ Each preview starts its own Electron process. Previews started with `TERMINAL_MA
 export TERMINAL_MARKDOWN_RENDER_SHARE=1
 ```
 
-On one Linux machine, a second preview of the same document appeared in 0.43 to 0.52 s instead of 0.92 to 0.94 s, and the two previews together used about 840 MB instead of about 1010 MB.
+On one Linux machine, a second preview of the same document appeared in 0.43 to 0.52 s instead of 0.92 to 0.94 s, and the two previews together used about 840 MB instead of about 1010 MB. [Performance](docs/performance.md) has the measurements.
 
 Sharing is opt-in for now. The first shared preview starts the background process, and the process exits 30 seconds after its last preview closes. If anything goes wrong, for example the background process cannot start or stops while a preview is open, the preview runs in its own process, as it does without the variable.
 
@@ -169,6 +169,8 @@ Each top-level block carries an HTML comment with its source line. From those th
 Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window. The page is shown first and the colors are added when the model answers. Without WebGPU the code shows uncolored. [Mermaid](https://mermaid.js.org) draws diagrams in a second hidden window, and the preview embeds each one as an image. [KaTeX](https://katex.org) typesets math while the page is rendered.
 
 `--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, kitty, Ghostty, WezTerm, iTerm2 and others.
+
+[Performance](docs/performance.md) explains what made scrolling hitch, how the preview avoids it, and what the numbers are.
 
 ## Credits
 
