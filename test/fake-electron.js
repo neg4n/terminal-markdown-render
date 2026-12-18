@@ -81,14 +81,19 @@ class BrowserWindow {
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "tmr-test-"));
 const registered = { handler: null };
 
-const view = { loading: false, destroyedFor: null, answer: () => null, listeners: new Map() };
+const view = { loading: false, destroyedFor: null, answer: () => null, listeners: new Map(), onKey: null };
 
 const listenersOf = (event) => view.listeners.get(event) ?? [];
+const withoutFragment = (url) => url.replace(/#.*/, "");
 
 const pane = {
   url: "",
   reloads: 0,
   scripts: [],
+  stops: 0,
+  entries: [],
+  active: -1,
+  traversals: [],
   answerWith(answer) {
     view.answer = answer;
   },
@@ -112,9 +117,29 @@ const pane = {
     };
     for (const listener of listenersOf("will-navigate")) listener(event);
     if (!prevented) view.loading = true;
+    return !prevented;
   },
   input(type) {
     for (const listener of listenersOf("input-event")) listener({}, { type });
+  },
+  key(key, mods = {}, kind = "press") {
+    return view.onKey?.({ key, kind, mods: { shift: false, alt: false, ctrl: false, super: false, ...mods } });
+  },
+  // Chromium raises will-navigate only when a link leaves the document.
+  follow(url) {
+    const inPage = withoutFragment(url) === withoutFragment(pane.url);
+    if (!inPage && !pane.willNavigate(url)) return false;
+    pane.entries = [...pane.entries.slice(0, pane.active + 1), url];
+    pane.active += 1;
+    pane.arrive(url);
+    return true;
+  },
+  // A traversal raises no will-navigate.
+  arrive(url) {
+    if (withoutFragment(url) !== withoutFragment(pane.url)) return pane.reportUrl(url);
+    pane.url = url;
+    for (const listener of listenersOf("did-navigate-in-page")) listener({}, url, true);
+    for (const listener of listenersOf("change")) listener({ url });
   },
   async destroyedFor(method, run) {
     view.destroyedFor = method;
@@ -129,18 +154,34 @@ const pane = {
 const rgba = [0, 0, 0, 255];
 const fakes = {
   "@zenbu-labs/pixel": {
-    createRoot: () => ({
+    createRoot: ({ onKey }) => ({
       info: { colors: {} },
-      stop() {},
+      stop() {
+        pane.stops += 1;
+      },
       setTitle() {},
       loadURL: (url) => {
+        view.onKey = onKey;
         pane.url = url;
+        pane.entries = [url];
+        pane.active = 0;
         return {
           webContents: {
             on(event, listener) {
               view.listeners.set(event, [...listenersOf(event), listener]);
             },
             getURL: () => pane.url,
+            navigationHistory: {
+              getActiveIndex: () => pane.active,
+              length: () => pane.entries.length,
+              getAllEntries: () => pane.entries.map((url) => ({ url, title: "" })),
+              goToIndex(index) {
+                if (index < 0 || index >= pane.entries.length) return;
+                pane.traversals.push(index);
+                pane.active = index;
+                pane.arrive(pane.entries[index]);
+              },
+            },
             isLoading: () => {
               if (view.destroyedFor === "isLoading") throw new Error("object has been destroyed");
               return view.loading;
