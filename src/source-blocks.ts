@@ -11,7 +11,8 @@ export function sourceBlocks(tokens: readonly Token[]): { blocks: SourceBlock[];
   for (const token of leadingSpace) line += newlines(token.raw);
   const blocks: SourceBlock[] = [];
   for (const token of tokens.slice(leadingSpace.length)) {
-    if (token.type === "space") blocks.at(-1)?.tokens.push(token);
+    const previous = blocks.at(-1);
+    if (token.type === "space" || previous?.line === line) previous?.tokens.push(token);
     else blocks.push({ line, tokens: [token] });
     line += newlines(token.raw);
   }
