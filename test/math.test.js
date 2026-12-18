@@ -92,6 +92,22 @@ test("a formula over 10,000 characters shows its source, and a math block shows 
   assert.deepEqual(calls, [formula]);
 });
 
+test("once a page's typeset math passes 8 MB, the formulas after it show their source", async () => {
+  const formulas = Array.from({ length: 20 }, (_, i) => `${tex(9_990)}+y_{${i}}`);
+  const source = `${formulas.map((formula) => `$${formula}$`).join("\n\n")}\n\n$$\nz^2\n$$\n\n\`\`\`math\nw^2\n\`\`\`\n`;
+  const body = await renderBody(source);
+  const paragraphs = body.split("<!--line:").slice(1, 21);
+  const typeset = paragraphs.map((paragraph) => paragraph.includes('<span class="katex">'));
+  const kept = typeset.indexOf(false);
+  assert.ok(kept !== -1, "the last formulas show their source");
+  assert.ok(typeset[0], "the first formula is typeset");
+  assert.deepEqual(typeset, paragraphs.map((_, i) => i < kept), "every formula after the first one shown as source is source");
+  assert.ok(paragraphs.at(-1).includes(`<p>$${formulas.at(-1).replace(/</g, "&#60;")}$</p>`));
+  assert.ok(body.includes("<p>$$\nz^2\n$$</p>"), "display block");
+  assert.match(body, /<pre><code class="language-math">w\^2\n<\/code><\/pre>/);
+  assert.ok(body.length < 8_000_000 + 2_000_000, `${body.length} bytes`);
+});
+
 test("a formula KaTeX cannot parse shows its source and the page still renders", async () => {
   const body = await renderBody("Broken $\\frac{$ formula\n");
   assert.match(body, /<span class="katex-error" [^>]*>\\frac\{<\/span>/);
