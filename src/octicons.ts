@@ -1,7 +1,7 @@
 /*
  * Page icons: Octicons from @primer/octicons 19.43.0, https://github.com/primer/octicons
  * (build/svg/link-16.svg, copy-16.svg, check-16.svg, list-unordered-16.svg,
- * file-16.svg, triangle-down-16.svg).
+ * file-16.svg, triangle-down-16.svg, filter-16.svg).
  *
  * MIT License
  *
@@ -44,6 +44,9 @@ export const FILE_PATHS =
 
 export const TRIANGLE_DOWN_PATHS =
   '<path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"/>';
+
+export const FILTER_PATHS =
+  '<path d="M.75 3h14.5a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1 0-1.5ZM3 7.75A.75.75 0 0 1 3.75 7h8.5a.75.75 0 0 1 0 1.5h-8.5A.75.75 0 0 1 3 7.75Zm3 4a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/>';
 
 export const LIST_ICON = icon(
   '<path d="M5.75 2.5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5ZM2 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1-6a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/>',

@@ -21,10 +21,11 @@ function icons(html) {
 test("each icon is defined once before the header, and every button refers to it", async () => {
   const html = await page("# One\n\n```js\na\n```\n\n## Two\n\n```\nb\n```\n");
   const { defined, used } = icons(html);
-  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down"]);
+  assert.deepEqual(defined, ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down", "tmr.icon-filter"]);
   assert.deepEqual(used, [
     "tmr.icon-file",
     "tmr.icon-triangle-down",
+    "tmr.icon-filter",
     "tmr.icon-link",
     "tmr.icon-copy",
     "tmr.icon-check",
@@ -40,12 +41,12 @@ test("each icon is defined once before the header, and every button refers to it
 });
 
 test("a page defines every icon whether it uses it or not, so its shell does not change with its blocks", async () => {
-  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down"];
+  const all = ["tmr.icon-link", "tmr.icon-copy", "tmr.icon-check", "tmr.icon-file", "tmr.icon-triangle-down", "tmr.icon-filter"];
   assert.deepEqual(icons(await page("# Only a heading\n")).defined, all);
   assert.deepEqual(icons(await page("```\ncode\n```\n")).defined, all);
   assert.deepEqual(icons(await page("Just text, and a heading with no id:\n\n# !!!\n")), {
     defined: all,
-    used: ["tmr.icon-file", "tmr.icon-triangle-down"],
+    used: ["tmr.icon-file", "tmr.icon-triangle-down", "tmr.icon-filter"],
   });
 });
 

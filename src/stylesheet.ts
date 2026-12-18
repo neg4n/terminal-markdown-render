@@ -79,6 +79,11 @@ export function stylesheet(colors: PageColors): string {
   .outline-toggle:hover, .outline-toggle:focus-visible { background: ${field}; color: ${fg}; } .outline-toggle svg { fill: currentColor; }
   .box-header:not(:has(.outline li + li)) .outline-toggle { display: none; }
   .outline { position-anchor: --tmr-outline; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0; padding: 8px; min-width: 256px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 66px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 12px; font: 14px/20px ${BODY_FONT}; }
+  .outline-filter { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; margin-bottom: 8px; padding: 0 12px; border: 1px solid ${hairline}; border-radius: 6px; background: ${bg}; color: ${muted}; cursor: text; }
+  .outline-filter:focus-within { border-color: ${accent}; box-shadow: inset 0 0 0 1px ${accent}; } .outline-filter svg { flex: none; fill: currentColor; }
+  .outline-filter input { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; color: ${fg}; font: 14px/20px ${BODY_FONT}; }
+  .outline-filter input::placeholder { color: ${muted}; }
+  .outline:not(:has(li:nth-child(8))) .outline-filter { display: none; }
   .outline ul { scroll-target-group: auto; list-style: none; margin: 0; padding: 0; } .outline li { position: relative; } .outline li + li { margin-top: 0; }
   .outline a[href] { display: block; padding: 6px 8px; border-radius: 6px; color: ${fg}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .outline a[href]:hover, .outline a[href]:target-current { background: ${field}; text-decoration: none; }

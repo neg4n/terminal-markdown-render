@@ -1,7 +1,7 @@
-import { CHECK_PATHS, COPY_PATHS, FILE_PATHS, LINK_PATHS, TRIANGLE_DOWN_PATHS } from "./octicons";
+import { CHECK_PATHS, COPY_PATHS, FILE_PATHS, FILTER_PATHS, LINK_PATHS, TRIANGLE_DOWN_PATHS } from "./octicons";
 import { pageId } from "./page-ids";
 
-export type Icon = "link" | "copy" | "check" | "file" | "triangle-down";
+export type Icon = "link" | "copy" | "check" | "file" | "triangle-down" | "filter";
 
 const ICON_PATHS: ReadonlyMap<Icon, string> = new Map([
   ["link", LINK_PATHS],
@@ -9,6 +9,7 @@ const ICON_PATHS: ReadonlyMap<Icon, string> = new Map([
   ["check", CHECK_PATHS],
   ["file", FILE_PATHS],
   ["triangle-down", TRIANGLE_DOWN_PATHS],
+  ["filter", FILTER_PATHS],
 ]);
 
 function iconId(icon: Icon): string {

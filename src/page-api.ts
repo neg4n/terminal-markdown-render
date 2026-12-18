@@ -25,6 +25,7 @@ export interface PageIds {
   outline: string;
   tabs: string;
   more: string;
+  outlineFilter: string;
   generationMeta: string;
   lineMarker: string;
 }
@@ -41,6 +42,21 @@ export function pageApi(ids: PageIds): PageApi {
   const api: PageApi = { generation: stamp(), marks, topLine, scrollToLine, patch, closeOutline, showTabs };
   let tabs: Element[] | null = null;
   let watching = false;
+  document.addEventListener("input", (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.id === ids.outlineFilter) filterOutline();
+  });
+  document.addEventListener(
+    "beforetoggle",
+    (event) => {
+      if (!(event instanceof ToggleEvent) || event.newState !== "open") return;
+      if (!(event.target instanceof Element) || event.target.id !== ids.outline) return;
+      const field = document.getElementById(ids.outlineFilter);
+      if (!(field instanceof HTMLInputElement) || field.value === "") return;
+      field.value = "";
+      filterOutline();
+    },
+    true,
+  );
 
   function stamp(): number {
     const meta = document.head?.querySelector(`meta[name="${ids.generationMeta}"]`);
@@ -178,7 +194,10 @@ export function pageApi(ids: PageIds): PageApi {
         removeUntil(notes ?? end, end);
         main.insertBefore(fragment(main, change.notesHtml), end);
       }
-      if (entries && outlineHtml !== null) entries.innerHTML = outlineHtml;
+      if (entries && outlineHtml !== null) {
+        entries.innerHTML = outlineHtml;
+        filterOutline();
+      }
       const after = topMarkers(main);
       if (after.length !== change.nextLines.length) return false;
       after.forEach((marker, index) => {
@@ -250,6 +269,14 @@ export function pageApi(ids: PageIds): PageApi {
     });
     list.replaceChildren(...hidden.flatMap((index) => items[index] ?? []));
     if (hidden.length === 0) menu.hidePopover();
+  }
+
+  function filterOutline(): void {
+    const field = document.getElementById(ids.outlineFilter);
+    const query = field instanceof HTMLInputElement ? field.value.toLowerCase() : "";
+    for (const entry of document.getElementById(ids.outline)?.querySelectorAll("li") ?? []) {
+      entry.hidden = !(entry.textContent ?? "").toLowerCase().includes(query);
+    }
   }
 
   return api;

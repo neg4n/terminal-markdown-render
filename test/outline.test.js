@@ -17,7 +17,7 @@ function header(html) {
 }
 
 function entries(html) {
-  const nav = /<nav id="tmr\.outline" class="outline" popover aria-label="Outline"><ul>([\s\S]*?)<\/ul><\/nav>/.exec(header(html));
+  const nav = /<nav id="tmr\.outline" class="outline" popover aria-label="Outline"><label class="outline-filter">[\s\S]*?<\/label><ul>([\s\S]*?)<\/ul><\/nav>/.exec(header(html));
   assert.ok(nav, header(html));
   return [...nav[1].matchAll(/<li class="outline-level-(\d)"><a href="#([^"]*)">([^<]*)<\/a><\/li>/g)].map((match) =>
     match.slice(1),
