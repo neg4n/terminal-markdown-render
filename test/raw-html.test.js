@@ -68,3 +68,39 @@ test("escaped text outside raw HTML renders as marked renders it", async () => {
   const expected = new Marked({ gfm: true }).parse(source).trim();
   assert.ok((await renderBody(source)).includes(expected));
 });
+
+function idsInOrder(body) {
+  return [...body.matchAll(/<(\w+)[^>]* id="([^"]*)"/g)].map((match) => `${match[1]}#${match[2]}`);
+}
+
+test("raw HTML does not take the id of a footnote or of a reference", async () => {
+  const sources = [
+    'Text[^a] and <b id="fn-a">bold</b>.\n\n[^a]: note\n',
+    '<b id="fnref-a">x</b> Text[^a]\n\n[^a]: note\n',
+    'Text[^a] and <b id="fn&#45;a">bold</b>.\n\n[^a]: note\n',
+    'Text[^a]\n\n[^a]:<li id="fn-a">\n',
+  ];
+  for (const source of sources) {
+    const ids = idsInOrder(await renderBody(source));
+    assert.deepEqual(
+      ids.filter((id) => !id.endsWith("#footnote-label")),
+      ["a#fnref-a", "li#fn-a"],
+      source,
+    );
+  }
+});
+
+test("a heading after raw HTML with its id gets the next free id, and its permalink follows it", async () => {
+  const body = await renderBody('<b id="intro">x</b>\n\n# Intro\n');
+  assert.deepEqual(idsInOrder(body), ["b#intro", "h1#intro-1"]);
+  assert.match(body, /<a class="anchor" href="#intro-1"/);
+});
+
+test("raw HTML after a heading does not take the heading's id", async () => {
+  assert.deepEqual(idsInOrder(await renderBody('# Intro\n\n<b id="intro">x</b>\n')), ["h1#intro"]);
+});
+
+test("raw HTML keeps an id that nothing else on the page has, so a raw link to it still works", async () => {
+  const body = await renderBody('<a href="#x">go</a> and <b id="x">x</b> and <i id="">y</i>\n');
+  assert.match(body, /<a href="#x">go<\/a> and <b id="x">x<\/b> and <i id="">y<\/i>/);
+});
