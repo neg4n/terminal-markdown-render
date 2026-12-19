@@ -19,7 +19,7 @@ interface PageApi {
   patch(change: PatchCall): boolean;
   closeOutline(): void;
   showTabs(html: string): void;
-  typing(): boolean;
+  typing(): Promise<boolean>;
 }
 
 export interface PageIds {
@@ -280,8 +280,12 @@ export function pageApi(ids: PageIds): PageApi {
     }
   }
 
-  function typing(): boolean {
-    return document.activeElement?.matches('input[type="text"], textarea') ?? false;
+  // The host asks on the input that may move focus, such as the click that opens the outline and focuses its filter.
+  // Answering after the next frame lets that click's handlers and the popover's autofocus run first.
+  function typing(): Promise<boolean> {
+    return new Promise((resolve) =>
+      requestAnimationFrame(() => resolve(document.activeElement?.matches('input[type="text"], textarea') ?? false)),
+    );
   }
 
   return api;
