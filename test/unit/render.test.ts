@@ -231,6 +231,24 @@ describe("nesting limit", () => {
   });
 });
 
+// Issue #4: these took marked from 8 to 18 seconds, and the last one threw a RangeError.
+describe("emphasis delimiters", () => {
+  const letters = (text: string) => text.replace(/[\s*_]/g, "");
+
+  it.each([
+    ["*a_ repeated 8,000 times", "*a_".repeat(8000)],
+    ["_a repeated 64,000 times", "_a".repeat(64000)],
+    ["a_b_ repeated 32,000 times", "a_b_".repeat(32000)],
+    ["2,895 asterisks, 0; and 4,549 asterisks", `${"*".repeat(2895)}0;${"*".repeat(4549)}\n`],
+  ])("renders %s in under a second with all its text", async (_name, source) => {
+    const started = performance.now();
+    const doc = await page(source);
+    const took = performance.now() - started;
+    expect(letters(main(doc).textContent ?? "")).toBe(letters(source));
+    expect(took).toBeLessThan(1000);
+  }, 120_000);
+});
+
 describe("math", () => {
   it("typesets inline and display formulas, but not dollar amounts", async () => {
     const doc = await page("$x^2$ costs $5 and $6\n\n$$\ny\n$$\n");
