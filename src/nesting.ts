@@ -127,38 +127,64 @@ function refuseEarly(source: string, maxSource: number): void {
       items.length = 0;
       continue;
     }
-    const prefix = PLAIN_LINE.exec(line);
+    const prefix = plainLine(line);
     if (!prefix) return;
-    const [, indent = "", first = "", rest = ""] = prefix;
-    const column = indent.length;
+    const { column, markers, opensItem } = prefix;
     while ((items.at(-1) ?? 0) > column) items.pop();
     if (column - (items.at(-1) ?? 0) > 3) {
       items.length = 0;
       continue;
     }
-    const markers = first === "" ? [] : [column, ...markerColumns(rest, column + first.length)];
     const depth = items.length + markers.length;
     if (depth > MAX_NESTING) throw new NestingTooDeep();
     charged += items.length * (line.length - column);
     for (const at of markers) charged += line.length - at;
     if (charged > maxSource) throw new NestingTooDeep();
-    if (markers.length === 1 && first !== ">" && first !== "> ") items.push(column + first.length);
+    if (markers.length === 1 && opensItem) items.push(column + 2);
     else if (markers.length > 1) items.length = 0;
   }
 }
 
-// A line that starts a list with a digit can go on a paragraph instead, so only a later marker on the line may be one.
-const PLAIN_LINE = /^( *)(?:(> ?|[-*+] )((?: {0,3}(?:> ?|[-*+] |\d{1,9}[.)] ))*))?[A-Za-z0-9]/;
-const LATER_MARKER = / {0,3}(?:> ?|[-*+] |\d{1,9}[.)] )/y;
+interface LinePrefix {
+  column: number;
+  markers: number[];
+  opensItem: boolean;
+}
 
-function markerColumns(markers: string, from: number): number[] {
-  const columns: number[] = [];
-  LATER_MARKER.lastIndex = 0;
-  for (let match = LATER_MARKER.exec(markers); match; match = LATER_MARKER.exec(markers)) {
-    const spaces = match[0].length - match[0].trimStart().length;
-    columns.push(from + match.index + spaces);
+// A blank line or paragraph line, after any quote and list markers: the markers' columns, or undefined for another
+// line. The text after the markers must start with a letter or digit. A line that starts a list with a digit can go on
+// a paragraph instead, so its markers are not counted; but the text after them is checked all the same, since in a list
+// item it can open an HTML block or code block.
+function plainLine(line: string): LinePrefix | undefined {
+  let column = 0;
+  while (line.charCodeAt(column) === SPACE) column += 1;
+  const code = line.charCodeAt(column);
+  let at = column;
+  if (code === QUOTE) at = column + (line.charCodeAt(column + 1) === SPACE ? 2 : 1);
+  else if (LIST_MARKS.has(code) && line.charCodeAt(column + 1) === SPACE) at = column + 2;
+  const counted = at !== column;
+  const markers = counted ? [column] : [];
+  for (let marker = laterMarker(line, at); marker; marker = laterMarker(line, at)) {
+    if (counted) markers.push(marker.column);
+    at = marker.end;
   }
-  return columns;
+  if (!isAlphanumeric(line.charCodeAt(at))) return undefined;
+  return { column, markers, opensItem: counted && code !== QUOTE };
+}
+
+// A quote or list marker after up to three spaces, read in one pass: a space after a quote marker always goes with it.
+function laterMarker(line: string, from: number): { column: number; end: number } | undefined {
+  let column = from;
+  while (column < from + 3 && line.charCodeAt(column) === SPACE) column += 1;
+  const code = line.charCodeAt(column);
+  if (code === QUOTE) return { column, end: column + (line.charCodeAt(column + 1) === SPACE ? 2 : 1) };
+  const spaced = (end: number) => (line.charCodeAt(end) === SPACE ? { column, end: end + 1 } : undefined);
+  if (LIST_MARKS.has(code)) return spaced(column + 1);
+  let digits = column;
+  while (digits < column + 9 && isDigit(line.charCodeAt(digits))) digits += 1;
+  if (digits === column) return undefined;
+  const close = line.charCodeAt(digits);
+  return close === DOT || close === PAREN ? spaced(digits + 1) : undefined;
 }
 
 const SPACE = 0x20;
@@ -166,6 +192,8 @@ const QUOTE = 0x3e;
 const LIST_MARKS = new Set([0x2a, 0x2b, 0x2d]);
 const DIGIT_0 = 0x30;
 const DIGIT_9 = 0x39;
+const DOT = 0x2e;
+const PAREN = 0x29;
 
 function firstMark(src: string): number {
   let at = 0;
@@ -174,5 +202,14 @@ function firstMark(src: string): number {
 }
 
 function isListMark(code: number): boolean {
-  return LIST_MARKS.has(code) || (code >= DIGIT_0 && code <= DIGIT_9);
+  return LIST_MARKS.has(code) || isDigit(code);
+}
+
+function isDigit(code: number): boolean {
+  return code >= DIGIT_0 && code <= DIGIT_9;
+}
+
+function isAlphanumeric(code: number): boolean {
+  const lower = code | 0x20;
+  return isDigit(code) || (lower >= 0x61 && lower <= 0x7a);
 }
