@@ -27,6 +27,16 @@ describe("GitHub Flavored Markdown", () => {
       "https://example.org/a",
     ]);
   });
+
+  it("links bare email addresses and addresses after a scheme, also inside words with underscores", async () => {
+    const doc = await page("a_b foo_bar@x.org, mailto:me@x.org, xmpp:me@x.org and HTTPS://x.org/a_b_c\n");
+    expect([...doc.querySelectorAll("main p a")].map((a) => a.getAttribute("href"))).toEqual([
+      "mailto:foo_bar@x.org",
+      "mailto:me@x.org",
+      "xmpp:me@x.org",
+      "HTTPS://x.org/a_b_c",
+    ]);
+  });
 });
 
 describe("headings", () => {
@@ -247,6 +257,7 @@ describe("emphasis delimiters", () => {
     expect(letters(main(doc).textContent ?? "")).toBe(letters(source));
     expect(took).toBeLessThan(1000);
   }, 120_000);
+
 });
 
 describe("math", () => {
