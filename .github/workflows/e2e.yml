@@ -54,6 +54,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # pnpm skips the install script of a package it restored as already
+      # built; the script returns at once when the Electron is in place.
+      - name: Install pixel's Electron
+        run: node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs
+
       # Ubuntu's AppArmor keeps Chromium's sandbox from starting unprivileged,
       # and a preview whose sandbox cannot start never shares a host.
       - name: Allow Chromium's sandbox
