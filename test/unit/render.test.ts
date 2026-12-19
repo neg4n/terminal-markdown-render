@@ -27,6 +27,16 @@ describe("GitHub Flavored Markdown", () => {
       "https://example.org/a",
     ]);
   });
+
+  it("links bare email addresses and addresses after a scheme, also inside words with underscores", async () => {
+    const doc = await page("a_b foo_bar@x.org, mailto:me@x.org, xmpp:me@x.org and HTTPS://x.org/a_b_c\n");
+    expect([...doc.querySelectorAll("main p a")].map((a) => a.getAttribute("href"))).toEqual([
+      "mailto:foo_bar@x.org",
+      "mailto:me@x.org",
+      "xmpp:me@x.org",
+      "HTTPS://x.org/a_b_c",
+    ]);
+  });
 });
 
 describe("headings", () => {
@@ -228,6 +238,38 @@ describe("nesting limit", () => {
     ["a deep quote inside a math block", `$$\n${quote(150)}$$\n`],
   ])("renders %s, which only looks deep", async (_name, source) => {
     await expect(page(source)).resolves.toBeDefined();
+  });
+});
+
+// Issue #4: these took marked from 8 to 18 seconds, and the last one threw a RangeError.
+describe("emphasis delimiters", () => {
+  const letters = (text: string) => text.replace(/[\s*_]/g, "");
+
+  it.each([
+    ["*a_ repeated 8,000 times", "*a_".repeat(8000)],
+    ["_a repeated 64,000 times", "_a".repeat(64000)],
+    ["a_b_ repeated 32,000 times", "a_b_".repeat(32000)],
+    ["2,895 asterisks, 0; and 4,549 asterisks", `${"*".repeat(2895)}0;${"*".repeat(4549)}\n`],
+  ])("renders %s in under a second with all its text", async (_name, source) => {
+    const started = performance.now();
+    const doc = await page(source);
+    const took = performance.now() - started;
+    expect(letters(main(doc).textContent ?? "")).toBe(letters(source));
+    expect(took).toBeLessThan(1000);
+  }, 120_000);
+
+  it("keeps the emphasis of a paragraph with 400 delimiters, eight times the busiest of 69,000 real documents", async () => {
+    const doc = await page("*a* _b_ ".repeat(100) + "\n");
+    expect(main(doc).querySelectorAll("em")).toHaveLength(200);
+  });
+
+  it("shows the delimiters of a paragraph with thousands of them as written, and only that paragraph", async () => {
+    const doc = await page("*a* ".repeat(1000) + "`*b*` **c**\n\n*d*\n");
+    const [crowded, next] = main(doc).querySelectorAll("p");
+    expect(crowded?.querySelectorAll("em, strong")).toHaveLength(0);
+    expect(crowded?.textContent).toMatch(/^\*a\* \*a\* .* \*b\* \*\*c\*\*$/);
+    expect(crowded?.querySelector("code")?.textContent).toBe("*b*");
+    expect(next?.querySelector("em")?.textContent).toBe("d");
   });
 });
 
