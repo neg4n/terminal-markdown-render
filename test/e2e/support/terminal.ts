@@ -56,8 +56,22 @@ interface Image {
   readonly payload: string[];
 }
 
+/** How the terminal reaches the app. */
+export interface Connection {
+  readonly setup: TerminalSetup;
+  /** Writes bytes to the app. */
+  send(bytes: string): void;
+  /** The app's exit code once it exited. */
+  exitCode(): number | undefined;
+  /** Tells the app's terminal device of a new size, when it has one. */
+  resize?(cols: number, rows: number): void;
+  /** Sends a signal to the process the terminal runs, when the test started it. */
+  signal?(name: NodeJS.Signals): void;
+}
+
 export class Terminal {
   private setup: TerminalSetup;
+  private readonly connection: Connection;
   private pending = '';
   private image: Image | undefined;
   private latest: Image | undefined;
@@ -65,12 +79,9 @@ export class Terminal {
   private titled: string | undefined;
   private text = '';
 
-  constructor(
-    setup: TerminalSetup,
-    private readonly send: (bytes: string) => void,
-    private readonly exit: () => number | undefined,
-  ) {
-    this.setup = setup;
+  constructor(connection: Connection) {
+    this.connection = connection;
+    this.setup = connection.setup;
   }
 
   /** The size in cells and pixels, as pixel reads it from the stream variables. */
@@ -81,7 +92,7 @@ export class Terminal {
 
   /** Sends a key as this terminal's keyboard protocol encodes it: 'q', 'ctrl+o', 'alt+left', 'ctrl+[', 'enter'. */
   press(key: string): void {
-    this.send(this.setup.keyboard === 'kitty' ? kittyKey(key) : legacyKey(key));
+    this.connection.send(this.setup.keyboard === 'kitty' ? kittyKey(key) : legacyKey(key));
   }
 
   /** Sends each character as a key press. */
@@ -92,7 +103,14 @@ export class Terminal {
   /** Resizes the terminal and reports it in band, as a terminal does once the app asked for that. */
   resize(cols: number, rows: number): void {
     this.setup = { ...this.setup, cols, rows };
-    this.send(`\x1b[48;${rows};${cols};${rows * CELL.height};${cols * CELL.width}t`);
+    this.connection.resize?.(cols, rows);
+    this.connection.send(`\x1b[48;${rows};${cols};${rows * CELL.height};${cols * CELL.width}t`);
+  }
+
+  /** Sends a signal to the program in the terminal, as a shell's kill would. */
+  signal(name: NodeJS.Signals): void {
+    if (!this.connection.signal) throw new Error('this terminal runs no process of the test\'s own');
+    this.connection.signal(name);
   }
 
   /** The last whole frame pixel drew, decoded; undefined before the first. */
@@ -128,7 +146,7 @@ export class Terminal {
 
   /** The app's exit code once it exited, else undefined. */
   exitCode(): number | undefined {
-    return this.exit();
+    return this.connection.exitCode();
   }
 
   /** Bytes from the app. */
@@ -164,26 +182,26 @@ export class Terminal {
   private osc(body: string): void {
     const colours = COLOURS[this.setup.background];
     if (body.startsWith('2;')) this.titled = body.slice(2);
-    else if (body === '10;?') this.send(`\x1b]10;rgb:${colours.fg}\x1b\\`);
-    else if (body === '11;?') this.send(`\x1b]11;rgb:${colours.bg}\x1b\\`);
+    else if (body === '10;?') this.connection.send(`\x1b]10;rgb:${colours.fg}\x1b\\`);
+    else if (body === '11;?') this.connection.send(`\x1b]11;rgb:${colours.bg}\x1b\\`);
     else {
       const index = /^4;(\d+);\?$/.exec(body)?.[1];
-      if (index !== undefined) this.send(`\x1b]4;${index};rgb:${colours.palette[Number(index)] ?? colours.fg}\x1b\\`);
+      if (index !== undefined) this.connection.send(`\x1b]4;${index};rgb:${colours.palette[Number(index)] ?? colours.fg}\x1b\\`);
     }
   }
 
   private csi(body: string): void {
     const { cols, rows, keyboard } = this.setup;
     if (body === '?u') {
-      if (keyboard === 'kitty') this.send('\x1b[?0u');
-    } else if (body === '16t') this.send(`\x1b[6;${CELL.height};${CELL.width}t`);
-    else if (body === '14t') this.send(`\x1b[4;${rows * CELL.height};${cols * CELL.width}t`);
-    else if (body === '18t') this.send(`\x1b[8;${rows};${cols}t`);
-    else if (body === '>0q' || body === '>q') this.send('\x1bP>|fake-terminal 1.0\x1b\\');
-    else if (body === 'c') this.send('\x1b[?62;22c');
+      if (keyboard === 'kitty') this.connection.send('\x1b[?0u');
+    } else if (body === '16t') this.connection.send(`\x1b[6;${CELL.height};${CELL.width}t`);
+    else if (body === '14t') this.connection.send(`\x1b[4;${rows * CELL.height};${cols * CELL.width}t`);
+    else if (body === '18t') this.connection.send(`\x1b[8;${rows};${cols}t`);
+    else if (body === '>0q' || body === '>q') this.connection.send('\x1bP>|fake-terminal 1.0\x1b\\');
+    else if (body === 'c') this.connection.send('\x1b[?62;22c');
     else {
       const mode = /^\?(\d+)\$p$/.exec(body)?.[1];
-      if (mode !== undefined) this.send(`\x1b[?${mode};0$y`);
+      if (mode !== undefined) this.connection.send(`\x1b[?${mode};0$y`);
     }
   }
 
@@ -199,8 +217,9 @@ export class Terminal {
     const payload = separator === -1 ? '' : body.slice(separator + 1);
     const action = keys.get('a');
     if (action === 'q') {
-      // No shared memory and no files: images come inline, where the test can read them.
-      this.send(`\x1b_Gi=${keys.get('i') ?? '0'};ENOTSUPPORTED:inline only\x1b\\`);
+      // Images come inline, where the test can read them: no shared memory and no files.
+      const inline = keys.get('t') === undefined || keys.get('t') === 'd';
+      this.connection.send(`\x1b_Gi=${keys.get('i') ?? '0'};${inline ? 'OK' : 'ENOTSUPPORTED:inline only'}\x1b\\`);
       return;
     }
     if (action === 'T' || action === 't') {
