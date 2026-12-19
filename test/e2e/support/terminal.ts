@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 // frames, the window title, and the reset on exit. It answers the queries the same way every run, and turns key names
 // into the bytes a terminal sends for them.
 
-export type Background = 'dark' | 'light';
+export type Background = 'dark' | 'light' | 'grey';
 export type Keyboard = 'kitty' | 'legacy';
 
 export interface TerminalSetup {
@@ -26,7 +26,8 @@ export interface Frame {
   pixel(x: number, y: number): readonly [number, number, number, number];
 }
 
-// A dark terminal with xterm's colours, and a light one with GitHub Light's.
+// A dark terminal with xterm's colours, a light one with GitHub Light's, and a dark one whose palette is only greys,
+// as in Rex's Silver Point Dark theme.
 const COLOURS = {
   dark: {
     fg: 'e6/ed/f3',
@@ -42,6 +43,14 @@ const COLOURS = {
     palette: [
       '24/29/2f', 'cf/22/2e', '11/63/29', '4d/2d/00', '09/69/da', '82/50/df', '1b/7c/83', '6e/77/81',
       '57/60/6a', 'a4/0e/26', '1a/7f/37', '63/3c/01', '21/8b/ff', 'a4/75/f9', '31/92/aa', '8c/95/9f',
+    ],
+  },
+  grey: {
+    fg: 'b4/b4/b4',
+    bg: '13/13/13',
+    palette: [
+      '1a/1a/1a', 'b4/b4/b4', '70/70/70', 'b4/b4/b4', '70/70/70', 'b4/b4/b4', '70/70/70', 'b4/b4/b4',
+      '70/70/70', 'f4/f4/f4', 'b4/b4/b4', 'f4/f4/f4', 'b4/b4/b4', 'f4/f4/f4', 'b4/b4/b4', 'f4/f4/f4',
     ],
   },
 } as const;
