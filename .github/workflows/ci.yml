@@ -49,11 +49,12 @@ jobs:
       - name: Build package
         run: pnpm build
 
+      # Vitest runs the TypeScript tests against src/, so they need no build.
       - name: Run tests
         if: ${{ matrix.node-version != 24 }}
         run: pnpm test
 
-      # c8 writes coverage/coverage-summary.json, which the coverage job publishes.
+      # Vitest's v8 coverage writes coverage/coverage-summary.json, which the coverage job publishes.
       - name: Run tests with coverage
         if: ${{ matrix.node-version == 24 }}
         run: pnpm test:coverage
