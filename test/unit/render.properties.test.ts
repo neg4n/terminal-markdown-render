@@ -27,6 +27,9 @@ async function checkPage(source: string, check: (doc: Document) => void): Promis
   check(parse(html));
 }
 
+// Hundreds of renders: seconds on a slow CI runner with coverage on.
+const PROPERTY_MS = 60_000;
+
 // Raw HTML may repeat an id on its own, and a browser clones an unclosed <b id> into the next block, so the
 // contract covers the ids the page links to: headings, footnotes and references.
 it("renders any document without throwing, and every in-page link has exactly one target", async () => {
@@ -41,7 +44,7 @@ it("renders any document without throwing, and every in-page link has exactly on
     ),
     { numRuns: 300 },
   );
-});
+}, PROPERTY_MS);
 
 it("never puts executable script on the page", async () => {
   await fc.assert(
@@ -59,4 +62,4 @@ it("never puts executable script on the page", async () => {
     ),
     { numRuns: 300 },
   );
-});
+}, PROPERTY_MS);

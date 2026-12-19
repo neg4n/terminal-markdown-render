@@ -37,7 +37,7 @@ it("patches the page on screen into the page of the saved document", async () =>
     }),
     { numRuns: 100 },
   );
-});
+}, 60_000);
 
 it("reloads a page whose raw HTML is unbalanced instead of patching it", async () => {
   const shown = await render("Text\n", "doc.md", COLORS);
