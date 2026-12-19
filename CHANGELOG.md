@@ -1,5 +1,34 @@
 # terminal-markdown-render
 
+## 1.1.0
+
+### Minor Changes
+
+- cb273ad: `alt+left` and `alt+right` go back and forward like a browser's keys, and so do `ctrl+[` and `ctrl+]` in a terminal with the Kitty keyboard protocol. They work alongside `ctrl+o` and `ctrl+i`.
+- 28a2a88: `ctrl+o` goes back to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. Each place opens where you left it. If Neovim shows the file, the preview goes to Neovim's line instead. `ctrl+i` needs a terminal with the Kitty keyboard protocol, such as Rex.
+- 604e2f5: A document with eight or more headings gets a "Filter headings" field at the top of the outline, as on GitHub. Type part of a heading to see only the headings that contain it, in any case. The filter stays as you save, and the outline opens with an empty field again. While the field has focus, `q` types into it instead of quitting. `ctrl+c` still quits.
+- 753811d: The preview now has GitHub's README header. It shows the file name and stays at the top while you scroll, and the outline button sits in it. The outline is indented by heading level like GitHub's, marks the section you are reading, and closes when you pick a heading. A heading you jump to lands just below the header.
+- c3a9b69: Previews started with `TERMINAL_MARKDOWN_RENDER_SHARE=1` share one background process, so a further preview appears sooner and uses less memory. On one Linux machine, a second preview of the same document appeared in 0.43 to 0.52 s instead of 0.92 to 0.94 s, and the two previews together used about 840 MB instead of about 1010 MB. Sharing is opt-in for now. The background process exits 30 seconds after its last preview closes. If anything goes wrong, the preview runs in its own process, as it does without the variable.
+- e7bec11: The tabs in the header now show the documents you came through, oldest first, with the current one selected. Click a tab to go back to that document. Documents you went back from stay in the row, dimmed, until you follow another link. When the row is too narrow, the tabs that do not fit move into a More menu at its end, as on GitHub. The current tab always stays in view.
+
+### Patch Changes
+
+- 64ec4b4: GitHub alerts such as `> [!NOTE]` now come from the [`marked-github-markdown-alerts`](https://www.npmjs.com/package/marked-github-markdown-alerts) package on npm instead of a copy of its source inside this package. Alerts render the same as before.
+- 7dccec8: A footnote reference inside an image's alt text no longer gives its footnote a back arrow that goes nowhere. As on GitHub, the alt text leaves the reference out, and the footnote keeps its number and stays in the list.
+- 6dbd2f8: Code colours, diagrams and saves no longer wait for the page's images. Before, a document with a slow or remote image, such as a README with badges, showed plain code until every image had loaded, and a save made in that time showed only after it. Now the colours arrive a few milliseconds after the page shows.
+- a195226: Code in a list or a quote gets its colours, and a Mermaid diagram in a list gets drawn, as soon as the first page shows. Before, the preview started its highlighter and diagram helpers early only for code blocks at the start of a line, so in these documents the colours and diagrams arrived later.
+- 6d79c9c: A long document with an unclosed inline tag such as `<span>` in many paragraphs renders instead of showing "The document is nested too deeply to preview." The preview now measures how deep the browser would nest the page. Raw HTML that a browser really nests more than 512 elements deep is still refused. That includes an unclosed `<b>`, `<i>` or `<em>` in each of hundreds of paragraphs, because the browser opens each of them again inside the next paragraph.
+- f807087: A document with many long formulas no longer turns into a page of tens of megabytes. Twenty formulas of 10,000 characters made a 30 MB page that took over a second to render. Now, once a document's typeset math passes 8 MB, the formulas after that show as their source, and the same document makes a 9.5 MB page in about half a second. Documents with less math render as before.
+- f53764f: Scroll sync stays in step around raw HTML that leaves a `<table>` open. The browser shows the blocks after such a table above it, and the lines around the table scrolled the preview to the wrong place. The preview now skips the lines it cannot place.
+- 0229c99: A large document nested more than 100 levels deep now gets its "nested too deeply" notice at once. Before, a 4 MB list of nested items kept the preview busy for about 8 seconds and 640 MB of memory before the notice, and a 9 MB pyramid of quotes could run out of memory. Documents that render today render as before.
+- dc60732: A raw `<pre>` that starts with a blank line keeps it. In a document whose raw HTML leaves a tag open, the preview dropped one of the blank lines at the top of such a block.
+- c3ee7df: Raw HTML can no longer take the id of a footnote, a footnote reference or a heading. A footnote number and its back arrow always go to the footnote and the reference, even when the document has an element with `id="fn-1"`. A heading that comes after an element with its id gets the next free id, as a second heading with the same text does, so its permalink and the outline still reach it. Links to an id that only raw HTML uses work as before.
+- ae27f6d: A list item that holds only a no-break space no longer gives the page two blocks that start on the same line. The empty list and the text after it now share one line marker, so every line of the file has at most one place in the preview to scroll to.
+- ec39040: A file that a program rewrites in two parts, with a short pause between them, no longer shows its first half for a moment. When a save leaves the file shorter than the page on screen, the preview now waits 40 ms for the file to stop changing instead of 5 ms. Editors that save by writing a new file and renaming it over the old one are not affected.
+- b6edbd7: A `q` typed right after opening the outline goes into its filter field instead of quitting.
+- 19d2e1c: Updates `@zenbu-labs/pixel` from 0.4.1 to 0.4.32, and React from 18 to 19, which that version of pixel needs.
+- d1d84f6: Scrolling a page with wide code blocks or tables no longer hitches every screen or so. Scrolling is also smoother in Linux sessions that have no display or no GPU compositing, such as over SSH.
+
 ## 1.0.2
 
 ### Patch Changes
