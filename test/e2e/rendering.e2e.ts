@@ -30,7 +30,7 @@ test('every kind of block renders as what it is', async ({ preview, electron, sc
 });
 
 for (const background of ['dark', 'light'] as const) {
-  test(`the kitchen sink looks right on a ${background} terminal`, async ({ preview, electron, screen }) => {
+  test(`the kitchen sink looks right on a ${background} terminal`, { tags: ['visual'] }, async ({ preview, electron, screen }) => {
     await openKitchenSink(preview, electron, background);
     await expect(screen.getByRole('img', 'Mermaid diagram')).toBeVisible();
 
