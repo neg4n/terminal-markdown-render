@@ -116,6 +116,8 @@ async function listen(dir: string, setup: TerminalSetup) {
     PIXEL_TERMINAL_STREAM: socket,
     PIXEL_TERMINAL_SIZE: terminal.size,
     PIXEL_TERMINAL_ENV: JSON.stringify({ TERM: 'xterm-kitty', PIXEL_TERMINAL_FEATURES: 'local-terminal' }),
+    // Two device pixels to a CSS pixel on every machine, so a page lays out the same on a Mac and a headless Linux.
+    PIXEL_DISPLAY_SCALE: '2',
     // Read by main.cjs.
     TMR_E2E_EXIT_FILE: exitFile,
     // Editor sync sockets and logs stay in the test's directory.
@@ -141,6 +143,7 @@ function inPty(file: string, state: string, setup: TerminalSetup) {
       XDG_STATE_HOME: state,
       TERMINAL_MARKDOWN_RENDER_SHARE: '1',
       ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+      ...(process.env.LD_LIBRARY_PATH && { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }),
     },
   });
   const terminal = new Terminal({

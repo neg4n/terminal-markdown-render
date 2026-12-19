@@ -17,6 +17,10 @@ const headless =
     ? ['--ozone-platform=headless', '--screen-info={8192x8192}']
     : [];
 
+// The engine starts the app with a few of the run's variables only; a system that finds Electron's libraries through
+// LD_LIBRARY_PATH needs it passed on.
+const env: Record<string, string> = process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {};
+
 export default {
   tests: 'test/e2e/**/*.e2e.ts',
   workers: 2,
@@ -27,7 +31,7 @@ export default {
   targets: [
     {
       name: 'preview',
-      engine: electron({ executablePath }),
+      engine: electron({ executablePath, env }),
       app: { appPath: 'test/e2e/support/main.cjs', launchArguments: headless },
     },
   ],
