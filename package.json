@@ -24,7 +24,8 @@
   ],
   "license": "MIT",
   "bin": {
-    "terminal-markdown-render": "dist/cli.js"
+    "terminal-markdown-render": "dist/cli.js",
+    "tmdr": "dist/cli.js"
   },
   "files": [
     "dist",
