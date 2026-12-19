@@ -9,7 +9,7 @@ import { CLI_PID_ENV } from "./alive";
 import { pixelDirectory } from "./runtime";
 
 // What pixel's launcher (dist/bin.js, which exports none of it) does around an Electron it starts, copied for a host
-// that is started without it. test/pixel-launcher.test.js fails when pixel's copy of any of these changes.
+// that is started without it. test/unit/pixel-launcher.test.ts fails when pixel's copy of any of these changes.
 
 type PixelSandbox = typeof import("../node_modules/@zenbu-labs/pixel/dist/sandbox.js");
 
