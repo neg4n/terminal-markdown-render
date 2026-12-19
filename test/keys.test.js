@@ -26,6 +26,12 @@ test("keys map to commands on press and repeat, never on release", () => {
     [["o", { ctrl: true }, "release"], null],
     [["i", { ctrl: true }], NEWER],
     [["i", { ctrl: true }, "release"], null],
+    [["left", { alt: true }], OLDER],
+    [["left", { alt: true }, "repeat"], OLDER],
+    [["left", { alt: true }, "release"], null],
+    [["right", { alt: true }], NEWER],
+    [["[", { ctrl: true }], OLDER],
+    [["]", { ctrl: true }], NEWER],
   ];
   for (const [event, command] of cases) assert.deepEqual(press(...event), command, JSON.stringify(event));
 });
@@ -43,6 +49,14 @@ test("tab, plain letters and other modifiers do nothing", () => {
     ["o", { ctrl: true, alt: true }],
     ["i", { ctrl: true, super: true }],
     ["j"],
+    ["left"],
+    ["right"],
+    ["left", { ctrl: true }],
+    ["left", { alt: true, ctrl: true }],
+    ["left", { super: true }],
+    ["escape"],
+    ["["],
+    ["[", { alt: true }],
   ];
   for (const event of cases) assert.equal(press(...event), null, JSON.stringify(event));
 });
@@ -54,6 +68,10 @@ test("while a text field has focus, keys without ctrl are typed and ctrl keys st
   assert.deepEqual(typing("c", { ctrl: true }), QUIT);
   assert.deepEqual(typing("o", { ctrl: true }), OLDER);
   assert.deepEqual(typing("i", { ctrl: true }), NEWER);
+  assert.equal(typing("left", { alt: true }), null);
+  assert.equal(typing("right", { alt: true }), null);
+  assert.deepEqual(typing("[", { ctrl: true }), OLDER);
+  assert.deepEqual(typing("]", { ctrl: true }), NEWER);
 });
 
 test("a step goes one entry from the active one and stops at either end", () => {
