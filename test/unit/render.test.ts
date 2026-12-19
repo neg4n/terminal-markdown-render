@@ -258,6 +258,19 @@ describe("emphasis delimiters", () => {
     expect(took).toBeLessThan(1000);
   }, 120_000);
 
+  it("keeps the emphasis of a paragraph with 400 delimiters, eight times the busiest of 69,000 real documents", async () => {
+    const doc = await page("*a* _b_ ".repeat(100) + "\n");
+    expect(main(doc).querySelectorAll("em")).toHaveLength(200);
+  });
+
+  it("shows the delimiters of a paragraph with thousands of them as written, and only that paragraph", async () => {
+    const doc = await page("*a* ".repeat(1000) + "`*b*` **c**\n\n*d*\n");
+    const [crowded, next] = main(doc).querySelectorAll("p");
+    expect(crowded?.querySelectorAll("em, strong")).toHaveLength(0);
+    expect(crowded?.textContent).toMatch(/^\*a\* \*a\* .* \*b\* \*\*c\*\*$/);
+    expect(crowded?.querySelector("code")?.textContent).toBe("*b*");
+    expect(next?.querySelector("em")?.textContent).toBe("d");
+  });
 });
 
 describe("math", () => {
