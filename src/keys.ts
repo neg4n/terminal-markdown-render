@@ -6,25 +6,34 @@ export type Command = { kind: "quit" } | { kind: "travel"; travel: Travel };
 
 export interface Binding {
   key: string;
-  ctrl: boolean;
+  modifier: "ctrl" | "alt" | null;
   command: Command;
 }
 
+const OLDER: Command = { kind: "travel", travel: { kind: "older" } };
+const NEWER: Command = { kind: "travel", travel: { kind: "newer" } };
+
 // ctrl+i is the i key with ctrl, which only a terminal with the Kitty keyboard protocol reports. Elsewhere it
-// arrives as tab, which stays the page's own key.
+// arrives as tab, which stays the page's own key. ctrl+[ is the same: elsewhere it arrives as escape. alt+left
+// and alt+right are a browser's back and forward keys.
 export const BINDINGS: readonly Binding[] = [
-  { key: "q", ctrl: false, command: { kind: "quit" } },
-  { key: "c", ctrl: true, command: { kind: "quit" } },
-  { key: "o", ctrl: true, command: { kind: "travel", travel: { kind: "older" } } },
-  { key: "i", ctrl: true, command: { kind: "travel", travel: { kind: "newer" } } },
+  { key: "q", modifier: null, command: { kind: "quit" } },
+  { key: "c", modifier: "ctrl", command: { kind: "quit" } },
+  { key: "o", modifier: "ctrl", command: OLDER },
+  { key: "i", modifier: "ctrl", command: NEWER },
+  { key: "left", modifier: "alt", command: OLDER },
+  { key: "right", modifier: "alt", command: NEWER },
+  { key: "[", modifier: "ctrl", command: OLDER },
+  { key: "]", modifier: "ctrl", command: NEWER },
 ];
 
-// While a text field has focus, a key without ctrl is typed into it.
+// While a text field has focus, a key without ctrl is typed into it, and alt+left moves its caret.
 export function commandFor({ kind, key, mods }: EngineKeyEvent, typing: boolean): Command | null {
-  if (kind === "release" || mods.alt || mods.super || (typing && !mods.ctrl)) return null;
-  return BINDINGS.find((binding) => binding.key === key && binding.ctrl === mods.ctrl)?.command ?? null;
+  if (kind === "release" || mods.super || (mods.ctrl && mods.alt) || (typing && !mods.ctrl)) return null;
+  const modifier = mods.ctrl ? "ctrl" : mods.alt ? "alt" : null;
+  return BINDINGS.find((binding) => binding.key === key && binding.modifier === modifier)?.command ?? null;
 }
 
-export function keyName({ key, ctrl }: Binding): string {
-  return ctrl ? `ctrl+${key}` : key;
+export function keyName({ key, modifier }: Binding): string {
+  return modifier === null ? key : `${modifier}+${key}`;
 }

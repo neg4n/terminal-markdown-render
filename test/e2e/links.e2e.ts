@@ -86,3 +86,19 @@ test('ctrl+o goes back in a terminal without the Kitty keyboard protocol', async
 
   await expect(screen.getByRole('heading', heading('Setup'))).toBeInViewport();
 });
+
+test("a browser's back and forward keys step through the history too", async ({ preview, screen }) => {
+  twoDocuments(preview);
+  const terminal = await preview.open('guide.md');
+  await screen.getByRole('link', 'the reference').tap();
+  await expect(screen.getByRole('heading', heading('Reference'))).toBeVisible();
+
+  terminal.press('alt+left');
+  await expect(screen.getByRole('heading', heading('Setup'))).toBeInViewport();
+  terminal.press('alt+right');
+  await expect(screen.getByRole('heading', heading('Reference'))).toBeVisible();
+  terminal.press('ctrl+[');
+  await expect(screen.getByRole('heading', heading('Setup'))).toBeInViewport();
+  terminal.press('ctrl+]');
+  await expect(screen.getByRole('heading', heading('Reference'))).toBeVisible();
+});

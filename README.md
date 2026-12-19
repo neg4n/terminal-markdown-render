@@ -105,12 +105,12 @@ Coding agents can run `terminal-markdown-render --skill` to print a guide on how
 | Key | Action |
 | --- | --- |
 | `q` or `ctrl+c` | Quit. While the outline's filter field has focus, `q` types into it. |
-| `ctrl+o` | Go back to the document or heading you came from. |
-| `ctrl+i` | Go forward again. |
+| `ctrl+o`, `alt+left` or `ctrl+[` | Go back to the document or heading you came from. |
+| `ctrl+i`, `alt+right` or `ctrl+]` | Go forward again. |
 
-`ctrl+o` and `ctrl+i` step through the places links took you, one at a time, like Neovim's jump list. A link to a heading in the same document is a step too. Each place opens where you left it. If Neovim shows the file, the preview goes to Neovim's line instead.
+`ctrl+o` and `ctrl+i` step through the places links took you, one at a time, like Neovim's jump list. `alt+left` and `alt+right` do the same, as in a browser, except while the outline's filter field has focus, where they move the caret. A link to a heading in the same document is a step too. Each place opens where you left it. If Neovim shows the file, the preview goes to Neovim's line instead.
 
-`ctrl+i` needs a terminal that tells it apart from `tab` through the Kitty keyboard protocol, such as Rex. In other terminals, follow the link again to go forward.
+`ctrl+i` and `ctrl+[` need a terminal that tells them apart from `tab` and `escape` through the Kitty keyboard protocol, such as Kitty or Rex. In other terminals, use `alt+right` or follow the link again to go forward, and `ctrl+o` or `alt+left` to go back.
 
 ## Share one process between previews
 

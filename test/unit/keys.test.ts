@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { entryFor, type Travel } from "../../src/history";
-import { commandFor } from "../../src/keys";
+import { BINDINGS, commandFor, keyName } from "../../src/keys";
 
 const QUIT = { kind: "quit" };
 const OLDER = { kind: "travel", travel: { kind: "older" } };
@@ -21,6 +24,10 @@ describe("key bindings", () => {
     ["c", { ctrl: true }, QUIT],
     ["o", { ctrl: true }, OLDER],
     ["i", { ctrl: true }, NEWER],
+    ["left", { alt: true }, OLDER],
+    ["right", { alt: true }, NEWER],
+    ["[", { ctrl: true }, OLDER],
+    ["]", { ctrl: true }, NEWER],
   ] as const)("%s with %j runs its command on press and on repeat", (key, mods, command) => {
     expect(press(key, mods)).toEqual(command);
     expect(press(key, mods, { kind: "repeat" })).toEqual(command);
@@ -37,6 +44,14 @@ describe("key bindings", () => {
     ["q", { super: true }],
     ["o", { ctrl: true, alt: true }],
     ["j", {}],
+    ["left", {}],
+    ["right", {}],
+    ["left", { ctrl: true }],
+    ["left", { alt: true, ctrl: true }],
+    ["left", { super: true }],
+    ["escape", {}],
+    ["[", {}],
+    ["[", { alt: true }],
   ] as const)("%s with %j reaches the page", (key, mods) => {
     expect(press(key, mods)).toBeNull();
   });
@@ -45,6 +60,14 @@ describe("key bindings", () => {
     expect(press("q", {}, { typing: true })).toBeNull();
     expect(press("c", { ctrl: true }, { typing: true })).toEqual(QUIT);
     expect(press("o", { ctrl: true }, { typing: true })).toEqual(OLDER);
+    expect(press("left", { alt: true }, { typing: true })).toBeNull();
+    expect(press("right", { alt: true }, { typing: true })).toBeNull();
+    expect(press("[", { ctrl: true }, { typing: true })).toEqual(OLDER);
+  });
+
+  it.each(["README.md", "skills/terminal-markdown-render/SKILL.md"])("every key is named in %s", (file) => {
+    const text = fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8");
+    for (const binding of BINDINGS) expect(text).toContain(`\`${keyName(binding)}\``);
   });
 });
 
