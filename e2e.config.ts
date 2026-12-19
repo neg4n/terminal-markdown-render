@@ -21,6 +21,7 @@ export default {
   tests: 'test/e2e/**/*.e2e.ts',
   workers: 2,
   timeout: 60_000,
+  actionTimeout: 10_000,
   trace: 'retain-on-failure',
   reporters: process.env.CI ? ['list', 'junit', 'markdown'] : ['list'],
   targets: [

@@ -14,6 +14,7 @@ test('tabs that do not fit go to the More menu and come back when the terminal w
 
   await expect(tabs.getByText(names[6]!)).toBeInViewport();
   await expect(tabs.getByRole('link', names[0]!)).toBeHidden();
+  await expect(more).toBeVisible();
   await more.tap();
   await expect(tabs.getByRole('group').getByRole('link')).toHaveCount(6);
   await more.tap();
