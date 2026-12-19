@@ -102,7 +102,7 @@ test("every key is in the README and the skill", () => {
 test("every key is in the usage text", () => {
   const usage = spawnSync(process.execPath, [path.join(root, "dist", "cli.js"), "--help"], { encoding: "utf8" }).stdout;
   for (const binding of BINDINGS) {
-    const name = keyName(binding).replace("+", "\\+");
+    const name = keyName(binding).replace(/[+[\]]/g, "\\$&");
     assert.match(usage, new RegExp(`(?<![\\w+])${name}(?![\\w+])`), `the usage names ${keyName(binding)}`);
   }
 });
