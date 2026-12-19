@@ -53,6 +53,7 @@ export function stylesheet(colors: PageColors): string {
   li:has(> input[type="checkbox"]), li:has(> p > input[type="checkbox"]) { list-style: none; }
   li > input[type="checkbox"], li > p > input[type="checkbox"] { margin: 0 0.4em 0 -1.3em; }
   a[href] { color: ${accent}; text-decoration: none; } a[href]:hover { text-decoration: underline; }
+  main a[href] { text-decoration: underline; }
   code, pre { font: 13px/1.5 ${MONO_FONT}; }
   code { background: ${field}; padding: 0.1em 0.35em; border-radius: 4px; }
   pre { background: ${field}; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }

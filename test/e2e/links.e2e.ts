@@ -102,3 +102,23 @@ test("a browser's back and forward keys step through the history too", async ({ 
   terminal.press('ctrl+]');
   await expect(screen.getByRole('heading', heading('Reference'))).toBeVisible();
 });
+
+// The terminal's palette sets the colour of a link, which can be the colour of the text, so the underline is what
+// marks a link. The tabs and the outline are links too, and stay plain.
+test('a link in the document is underlined even when its colour is the colour of the text', async ({ preview, electron }) => {
+  preview.write('links.md', '# Links\n\nSee [the website](https://example.com/docs).\n\n## More\n\nThe end.\n');
+  await preview.open('links.md', { background: 'grey' });
+
+  const look = () =>
+    electron.activeWindow().evaluate(() => {
+      const decoration = (selector: string) => getComputedStyle(document.querySelector(selector)!).textDecorationLine;
+      const link = getComputedStyle(document.querySelector('main a[href^="https:"]')!);
+      return {
+        link: link.textDecorationLine,
+        sameColour: link.color === getComputedStyle(document.body).color,
+        tab: decoration('.tab'),
+        outline: decoration('.outline a[href]'),
+      };
+    });
+  await expect.poll(look).toEqual({ link: 'underline', sameColour: true, tab: 'none', outline: 'none' });
+});
