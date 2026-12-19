@@ -152,9 +152,9 @@ interface LinePrefix {
 }
 
 // A blank line or paragraph line, after any quote and list markers: the markers' columns, or undefined for another
-// line. A line that starts a list with a digit can go on a paragraph instead, so only a later marker on the line may be
-// one. The text must start with a letter or digit. A digit can also start an ordered list marker; the text then starts
-// at the last place after a marker where a letter or digit stands.
+// line. The text after the markers must start with a letter or digit. A line that starts a list with a digit can go on
+// a paragraph instead, so its markers are not counted; but the text after them is checked all the same, since in a list
+// item it can open an HTML block or code block.
 function plainLine(line: string): LinePrefix | undefined {
   let column = 0;
   while (line.charCodeAt(column) === SPACE) column += 1;
@@ -162,16 +162,14 @@ function plainLine(line: string): LinePrefix | undefined {
   let at = column;
   if (code === QUOTE) at = column + (line.charCodeAt(column + 1) === SPACE ? 2 : 1);
   else if (LIST_MARKS.has(code) && line.charCodeAt(column + 1) === SPACE) at = column + 2;
-  if (at === column) return isAlphanumeric(line.charCodeAt(column)) ? { column, markers: [], opensItem: false } : undefined;
-  const chain = [column];
-  let text = isAlphanumeric(line.charCodeAt(at)) ? 1 : 0;
+  const counted = at !== column;
+  const markers = counted ? [column] : [];
   for (let marker = laterMarker(line, at); marker; marker = laterMarker(line, at)) {
-    chain.push(marker.column);
+    if (counted) markers.push(marker.column);
     at = marker.end;
-    if (isAlphanumeric(line.charCodeAt(at))) text = chain.length;
   }
-  if (text === 0) return undefined;
-  return { column, markers: chain.slice(0, text), opensItem: code !== QUOTE };
+  if (!isAlphanumeric(line.charCodeAt(at))) return undefined;
+  return { column, markers, opensItem: counted && code !== QUOTE };
 }
 
 // A quote or list marker after up to three spaces, read in one pass: a space after a quote marker always goes with it.
