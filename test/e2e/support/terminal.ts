@@ -26,16 +26,25 @@ export interface Frame {
   pixel(x: number, y: number): readonly [number, number, number, number];
 }
 
+// A dark terminal with xterm's colours, and a light one with GitHub Light's.
 const COLOURS = {
-  dark: { fg: 'e6/ed/f3', bg: '0d/11/17' },
-  light: { fg: '1f/23/28', bg: 'ff/ff/ff' },
+  dark: {
+    fg: 'e6/ed/f3',
+    bg: '0d/11/17',
+    palette: [
+      '00/00/00', 'cd/00/00', '00/cd/00', 'cd/cd/00', '00/00/ee', 'cd/00/cd', '00/cd/cd', 'e5/e5/e5',
+      '7f/7f/7f', 'ff/00/00', '00/ff/00', 'ff/ff/00', '5c/5c/ff', 'ff/00/ff', '00/ff/ff', 'ff/ff/ff',
+    ],
+  },
+  light: {
+    fg: '1f/23/28',
+    bg: 'ff/ff/ff',
+    palette: [
+      '24/29/2f', 'cf/22/2e', '11/63/29', '4d/2d/00', '09/69/da', '82/50/df', '1b/7c/83', '6e/77/81',
+      '57/60/6a', 'a4/0e/26', '1a/7f/37', '63/3c/01', '21/8b/ff', 'a4/75/f9', '31/92/aa', '8c/95/9f',
+    ],
+  },
 } as const;
-
-// xterm's 16 colours.
-const PALETTE = [
-  '00/00/00', 'cd/00/00', '00/cd/00', 'cd/cd/00', '00/00/ee', 'cd/00/cd', '00/cd/cd', 'e5/e5/e5',
-  '7f/7f/7f', 'ff/00/00', '00/ff/00', 'ff/ff/00', '5c/5c/ff', 'ff/00/ff', '00/ff/ff', 'ff/ff/ff',
-];
 
 const ARROWS: Record<string, string> = { up: 'A', down: 'B', right: 'C', left: 'D' };
 const NAMED: Record<string, number> = { enter: 13, tab: 9, escape: 27, backspace: 127, space: 32 };
@@ -159,7 +168,7 @@ export class Terminal {
     else if (body === '11;?') this.send(`\x1b]11;rgb:${colours.bg}\x1b\\`);
     else {
       const index = /^4;(\d+);\?$/.exec(body)?.[1];
-      if (index !== undefined) this.send(`\x1b]4;${index};rgb:${PALETTE[Number(index)] ?? '00/00/00'}\x1b\\`);
+      if (index !== undefined) this.send(`\x1b]4;${index};rgb:${colours.palette[Number(index)] ?? colours.fg}\x1b\\`);
     }
   }
 

@@ -40,6 +40,8 @@ export const test = base.extend<{ preview: Preview }>({
         const { terminal, server, socket } = await listen(dir, { ...DEFAULT_SETUP, ...setup });
         servers.push(server);
         await electron.launch({ launchArguments: [path.join(dir, name)], env: streamEnv(dir, socket, terminal) });
+        // The app's hidden windows for highlighting and diagrams can load before the page.
+        await (await electron.window({ url: /^md:/ })).activate();
         return terminal;
       },
     });
