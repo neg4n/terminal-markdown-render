@@ -15,3 +15,18 @@ test('frames fill the terminal, and the next frame after a resize has the new si
 
   await expect.poll(size).toEqual({ width: 60 * CELL.width, height: 20 * CELL.height });
 });
+
+for (const [background, bright] of [['dark', false], ['light', true]] as const) {
+  test(`a ${background} terminal gets a ${background} page`, async ({ preview }) => {
+    preview.write('notes.md', '# Notes\n');
+    const terminal = await preview.open('notes.md', { background });
+    // A corner of the frame, away from the text.
+    const brightness = () => {
+      const [r, g, b] = terminal.frame()?.pixel(4, 4) ?? [NaN, NaN, NaN];
+      return (r + g + b) / 3;
+    };
+
+    if (bright) await expect.poll(brightness).toBeGreaterThan(200);
+    else await expect.poll(brightness).toBeLessThan(50);
+  });
+}
