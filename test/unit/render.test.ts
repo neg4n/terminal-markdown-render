@@ -236,8 +236,21 @@ describe("nesting limit", () => {
     ["unclosed spans in 2,000 paragraphs", "a <span> b\n\n".repeat(2000)],
     ["a deep quote inside a code fence", `\`\`\`\n${quote(150)}\`\`\`\n`],
     ["a deep quote inside a math block", `$$\n${quote(150)}$$\n`],
+    // Issue #58: a list item that opens an HTML block turns the deep lines after it into HTML.
+    ["deep lines in the HTML block of an ordered item", `1. <div>\n    > > - b c\n   ${"- > ".repeat(100)}x y z\n`],
+    ["deep lines in the HTML block of an item with a ) marker", `2) <div>\n   ${"- > ".repeat(100)}x\n`],
+    ["deep lines in the HTML block of an ordered item in a list", `- 1. <div>\n     ${"- > ".repeat(100)}x\n`],
   ])("renders %s, which only looks deep", async (_name, source) => {
     await expect(page(source)).resolves.toBeDefined();
+  });
+
+  // Issue #57: each quote marker before a character other than a letter or digit used to double the render time.
+  it("renders a line of quote markers before a tag in linear time", async () => {
+    await page("> a\n");
+    const started = performance.now();
+    await page(`${"> ".repeat(27)}<div>\n`);
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(main(await page(`${"> ".repeat(100)}<div>\n`)).querySelectorAll("blockquote")).toHaveLength(100);
   });
 });
 
