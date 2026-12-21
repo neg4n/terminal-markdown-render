@@ -43,7 +43,7 @@ npx terminal-markdown-render README.md
 - **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document. A paragraph with more than 500 `*` and `_` shows them as written, without bold or italics. A document nested more than 100 levels deep gets a notice.
 - **Odd files.** Any extension renders as Markdown. A byte-order mark is skipped, and UTF-16 with a byte-order mark is read as text.
 - **No leftovers.** The preview quits when its command is killed, even with `kill -9`.
-- **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs. Their findings are in the [issues](https://github.com/neg4n/terminal-markdown-render/issues?q=is%3Aissue).
+- **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs.
 
 ## Install
 
