@@ -13,7 +13,7 @@ tech-stack|name="typescript, electron, webgpu"|href=#how-it-works
 
 <!-- promat:end:badges top -->
 
-Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open.
+Markdown as GitHub shows it, in a terminal pane next to your editor. It's a real Chromium page drawn as pixels, and it updates on every save without losing your place.
 
 ```sh
 npx terminal-markdown-render README.md
@@ -23,27 +23,38 @@ npx terminal-markdown-render README.md
 
 <a href=".github/assets/release-1.0.mp4"><img src=".github/assets/release-1.0.gif" alt="A 33 second tour of terminal-markdown-render 1.0. One command opens the preview in a pane, Neovim opens it next to the buffer, saves update it in place, the page controls work as on GitHub, and Neovim and the preview scroll together." width="340" align="right"></a>
 
-- **It looks like GitHub.** A real Chromium page, drawn in your terminal as pixels, renders what a README on GitHub renders: alerts, math, Mermaid diagrams, footnotes, front matter, emoji shortcodes, tables, task lists and colored `diff` blocks. Headings get GitHub's anchors, so a link that works on GitHub works here. Raw HTML keeps only the tags and attributes GitHub keeps, so `<details>`, `<kbd>`, `<picture>` and centered images look as they do there.
-- **Saves update in place.** Only the changed blocks of the page are replaced. Code blocks, formulas and diagrams that did not change keep their rendering instead of being drawn again.
-- **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first, and the colors appear when the model answers.
-- **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
-- **Page controls.** An outline button stays in the top right corner while you scroll. It opens the headings, indented by level, with the section you are reading marked. With eight or more headings, a field at the top of the outline filters them by name. Each heading has a link icon and each code block a copy button.
-- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. Once you follow a link to a second document, a row of tabs at the top shows the documents you came through. Click one to go back to it.
+- **Looks like GitHub.** Alerts, math, Mermaid, footnotes, front matter, emoji, task lists, colored diffs, and GitHub's heading anchors and HTML rules.
+- **Updates in place.** A save redraws only the blocks that changed. Your scroll position and open sections stay.
+- **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), colors every code block with no grammars.
+- **Scrolls with Neovim.** In both directions, through the bundled plugin.
+- **Page controls.** An outline button in the corner, a filter for the headings, heading links and copy buttons.
+- **A jump list.** `ctrl+o` and `ctrl+i` step back and forward through links, as in Neovim. From the second document on, tabs show the documents you came through.
 
 > [!NOTE]
 > Coding agents can run `terminal-markdown-render --skill` to print a usage guide that matches the installed version. The same guide is in [`skills/terminal-markdown-render/SKILL.md`](skills/terminal-markdown-render/SKILL.md).
 
 ## Edge cases it handles
 
-- **Your terminal's colors.** The page takes its background, text and accent colors from the terminal and follows a switch between light and dark. Diagrams are drawn for the theme in use, and images marked `#gh-dark-mode-only` or `#gh-light-mode-only` show only in theirs.
-- **Safe with files you did not write.** No script from a document runs. Links and images lose `javascript:`, `vbscript:` and `data:` URLs, and a document cannot restyle the page or put anything outside its own container.
-- **Every way of saving.** A plain overwrite, a temporary file renamed over the original, `sed -i`, an append and a retargeted symlink all update the preview. On Linux each took 4 to 21 ms to show.
-- **Dollar amounts stay text.** Math is typeset with [KaTeX](https://katex.org), but `$5 and $10` is not a formula.
-- **A reason when it cannot show a file.** A missing file, a directory, a file without read permission or a file over 32 MiB gets a page that names it and says why.
-- **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document. A paragraph with more than 500 `*` and `_` shows them as written, without bold or italics. A document nested more than 100 levels deep gets a notice.
-- **Odd files.** Any extension renders as Markdown. A byte-order mark is skipped, and UTF-16 with a byte-order mark is read as text.
-- **No leftovers.** The preview quits when its command is killed, even with `kill -9`.
-- **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs.
+- Takes your terminal's colors and follows its switch between light and dark.
+- Runs no scripts from a document, and drops `javascript:` and `data:` links.
+- Catches every way of saving, including `sed -i` and a temporary file renamed over the original, in 4 to 21 ms.
+- Leaves `$5 and $10` as text, not math.
+- Says why when it can't show a file.
+- Shows huge code blocks, formulas and diagrams plainly, so a big document never freezes it.
+- Reads any extension, files with a byte-order mark, and UTF-16.
+- Quits with its command, even on `kill -9`.
+- Tested against 1.5 million fuzzed documents.
+
+<details>
+<summary>Exact limits</summary>
+
+- A code block over 100,000 characters shows uncolored.
+- A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document.
+- A paragraph with more than 500 `*` and `_` shows them as written, without bold or italics.
+- A document nested more than 100 levels deep gets a notice.
+- A file over 32 MiB gets a page that says why it isn't shown.
+
+</details>
 
 ## Install
 
