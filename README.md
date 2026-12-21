@@ -13,7 +13,9 @@ tech-stack|name="typescript, electron, webgpu"|href=#how-it-works
 
 <!-- promat:end:badges top -->
 
-Markdown as GitHub shows it, in a terminal pane next to your editor. It's a real Chromium page drawn as pixels, and it updates on every save without losing your place.
+Markdown as GitHub shows it, in a terminal pane next to your editor. It updates on every save without losing your place.
+
+The page is real Chromium, drawn in your terminal by [pixel](https://www.npmjs.com/package/@zenbu-labs/pixel), the library behind [terminal-browser](https://github.com/zenbu-labs/terminal-browser). Code is colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) from [Vercel Labs][vercel-labs].
 
 ```sh
 npx terminal-markdown-render README.md
@@ -35,7 +37,7 @@ npx terminal-markdown-render README.md
 
 ## Edge cases it handles
 
-- Takes your terminal's colors and follows its switch between light and dark.
+- Takes your terminal's colors and follows its switch between light and dark. Images made for one theme switch with it, as on GitHub: `#gh-dark-mode-only`, `#gh-light-mode-only` and `<picture>` with `prefers-color-scheme`.
 - Runs no scripts from a document, and drops `javascript:` and `data:` links.
 - Catches every way of saving, including `sed -i` and a temporary file renamed over the original, in 4 to 21 ms.
 - Leaves `$5 and $10` as text, not math.
