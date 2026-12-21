@@ -27,6 +27,8 @@ const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|dow
 Previews a Markdown file in this terminal pane. With --split, or when stdout is
 not a terminal, the preview opens in a new pane next to this one.
 
+tmdr is a shorter name for the same command.
+
 AI agents: run terminal-markdown-render --skill to print the usage guidelines.
 
 Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
