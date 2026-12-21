@@ -5,6 +5,7 @@ import { alertOptions } from "./alerts";
 import { infoWord, isMathBlock } from "./code-fences";
 import { copyHref } from "./page-links";
 import { emojiExtension } from "./emoji";
+import { emphasisLimit } from "./emphasis";
 import { footnotes, type Footnotes } from "./footnotes";
 import { frontmatter, type Frontmatter } from "./frontmatter";
 import { escapeHtml } from "./html";
@@ -55,6 +56,7 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
     textRuns(emoji.starts + math.starts),
     notes.extension,
     nesting.extension,
+    emphasisLimit,
   ];
   const markdown = new Marked(...extensions, {
     gfm: true,
