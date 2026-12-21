@@ -13,7 +13,7 @@ tech-stack|name="typescript, electron, webgpu"|href=#how-it-works
 
 <!-- promat:end:badges top -->
 
-Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open. 
+Preview Markdown the way GitHub shows it, in a terminal pane next to your editor. Save the file and only the blocks you changed are redrawn, so you keep your scroll position and open sections stay open.
 
 ```sh
 npx terminal-markdown-render README.md
@@ -25,25 +25,25 @@ npx terminal-markdown-render README.md
 
 - **It looks like GitHub.** A real Chromium page, drawn in your terminal as pixels, renders what a README on GitHub renders: alerts, math, Mermaid diagrams, footnotes, front matter, emoji shortcodes, tables, task lists and colored `diff` blocks. Headings get GitHub's anchors, so a link that works on GitHub works here. Raw HTML keeps only the tags and attributes GitHub keeps, so `<details>`, `<kbd>`, `<picture>` and centered images look as they do there.
 - **Saves update in place.** Only the changed blocks of the page are replaced. Code blocks, formulas and diagrams that did not change keep their rendering instead of being drawn again.
-- **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first and the colors follow.
+- **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first, and the colors appear when the model answers.
 - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
 - **Page controls.** An outline button stays in the top right corner while you scroll. It opens the headings, indented by level, with the section you are reading marked. With eight or more headings, a field at the top of the outline filters them by name. Each heading has a link icon and each code block a copy button.
 - **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. Once you follow a link to a second document, a row of tabs at the top shows the documents you came through. Click one to go back to it.
 
 > [!NOTE]
-> Ready for coding agents: `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
+> Coding agents can run `terminal-markdown-render --skill` to print a usage guide that matches the installed version. The same guide is in [`skills/terminal-markdown-render/SKILL.md`](skills/terminal-markdown-render/SKILL.md).
 
-## Attention to detail
+## Edge cases it handles
 
 - **Your terminal's colors.** The page takes its background, text and accent colors from the terminal and follows a switch between light and dark. Diagrams are drawn for the theme in use, and images marked `#gh-dark-mode-only` or `#gh-light-mode-only` show only in theirs.
 - **Safe with files you did not write.** No script from a document runs. Links and images lose `javascript:`, `vbscript:` and `data:` URLs, and a document cannot restyle the page or put anything outside its own container.
-- **Every way of saving.** A plain overwrite, a temporary file renamed over the original, `sed -i`, an append and a retargeted symlink all show, in 4 to 21 ms when measured on Linux.
+- **Every way of saving.** A plain overwrite, a temporary file renamed over the original, `sed -i`, an append and a retargeted symlink all update the preview. On Linux each took 4 to 21 ms to show.
 - **Dollar amounts stay text.** Math is typeset with [KaTeX](https://katex.org), but `$5 and $10` is not a formula.
 - **A reason when it cannot show a file.** A missing file, a directory, a file without read permission or a file over 32 MiB gets a page that names it and says why.
-- **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document. A document nested more than 100 levels deep gets a notice.
+- **Limits in place of freezes.** A code block over 100,000 characters shows uncolored. A formula over 10,000 characters or a diagram over 50,000 shows as its source, and so do the formulas after the first 8 MB of typeset math in a document. A paragraph with more than 500 `*` and `_` shows them as written, without bold or italics. A document nested more than 100 levels deep gets a notice.
 - **Odd files.** Any extension renders as Markdown. A byte-order mark is skipped, and UTF-16 with a byte-order mark is read as text.
 - **No leftovers.** The preview quits when its command is killed, even with `kill -9`.
-- **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs. The [issues](https://github.com/neg4n/terminal-markdown-render/issues) list what is still open.
+- **Fuzzed.** 1.5 million generated documents went through the renderer in two fuzzing runs. Their findings are in the [issues](https://github.com/neg4n/terminal-markdown-render/issues?q=is%3Aissue).
 
 ## Install
 
@@ -77,7 +77,7 @@ bun add -g terminal-markdown-render
 
 The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. npm 12 and pnpm skip the install scripts of dependencies unless they are allowed, so their commands allow that one. When an install skips it anyway, as bun does, the first run prints the command that downloads the runtime and offers to run it.
 
-It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is made with [Rex][rex] in mind and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
+It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
 To run from a checkout:
 
@@ -99,8 +99,6 @@ terminal-markdown-render README.md --split down --size 0.4
 Without `--split` the preview takes over the current pane. With `--split right|left|down|up` it opens in a new pane next to the current one. It also opens a new pane when stdout is not a terminal, for example when a coding agent runs the command. `--size` sets the new pane's share of the split, from 0.2 to 0.95. In a terminal it needs `--split`, since without it there is no new pane to size.
 
 The file named on the command line renders as Markdown whatever its extension. Relative links to other Markdown files (`.md`, `.markdown`, `.mdown`, `.mkdn`, `.mkd`, `.mdx`) open in the preview, and relative images load from disk. Web links open in your default browser, `mailto:` links in the mail app, and links to other local files are revealed in the file manager. A root-relative link or image such as `/LICENSE` points at the repository root, as on GitHub, when no such path exists from the filesystem root.
-
-Coding agents can run `terminal-markdown-render --skill` to print a guide on how to use the previewer. The same guide is in [`skills/terminal-markdown-render/SKILL.md`](skills/terminal-markdown-render/SKILL.md).
 
 ### Keys
 
@@ -124,7 +122,7 @@ export TERMINAL_MARKDOWN_RENDER_SHARE=1
 
 On one Linux machine, a second preview of the same document appeared in 0.43 to 0.52 s instead of 0.92 to 0.94 s, and the two previews together used about 840 MB instead of about 1010 MB. [Performance](docs/performance.md) has the measurements.
 
-Sharing is opt-in for now. The first shared preview starts the background process, and the process exits 30 seconds after its last preview closes. If anything goes wrong, for example the background process cannot start or stops while a preview is open, the preview runs in its own process, as it does without the variable.
+Sharing is opt-in. The first shared preview starts the background process, and the process exits 30 seconds after its last preview closes. If the background process cannot start, or stops while a preview is open, the preview runs in its own process, as it does without the variable.
 
 ## Neovim
 
