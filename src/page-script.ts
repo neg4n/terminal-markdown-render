@@ -1,5 +1,5 @@
 import { pageApi, type PageIds, type PatchCall } from "./page-api";
-import { MORE_ID, OUTLINE_FILTER_ID, OUTLINE_ID, TABS_ID } from "./page-ids";
+import { MORE_ID, OUTLINE_FILTER_ID, OUTLINE_ID, TABS_ID, TRAIL_CLASS } from "./page-ids";
 import { LINE_MARKER } from "./page-parts";
 import type { Patch } from "./plan";
 
@@ -11,6 +11,7 @@ const PAGE_IDS: PageIds = {
   tabs: TABS_ID,
   more: MORE_ID,
   outlineFilter: OUTLINE_FILTER_ID,
+  trailClass: TRAIL_CLASS,
   generationMeta: GENERATION_META,
   lineMarker: LINE_MARKER,
 };

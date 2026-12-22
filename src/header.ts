@@ -39,7 +39,7 @@ const MORE_HTML =
 
 export function headerHtml(tabs: DocumentTabs, outline: string): string {
   return (
-    `<header class="box-header"><nav id="${TABS_ID}" class="tabs" aria-label="Documents"><ul>${tabsHtml(tabs)}</ul>${MORE_HTML}</nav>` +
+    `<header class="page-header"><nav id="${TABS_ID}" class="tabs" aria-label="Documents"><ul>${tabsHtml(tabs)}</ul>${MORE_HTML}</nav>` +
     `${outlineAround(outline)}</header>`
   );
 }

@@ -5,6 +5,7 @@ import type { Notice } from "./notice";
 import type { PageCalls } from "./page-calls";
 import { PageRenders } from "./page-renders";
 import type { Purpose, Rendered } from "./page-renders";
+import { TRAIL_CLASS } from "./page-ids";
 import { joinParts } from "./page-parts";
 import type { PageParts } from "./page-parts";
 import { generationMeta } from "./page-script";
@@ -59,6 +60,8 @@ export interface PreviewOptions {
   files: LocalFiles;
   scroll: ScrollSync;
   colors(): PageColors;
+  // Whether the history holds a document other than file.
+  hasTrail(file: string): boolean;
   onOpened(file: string): void;
 }
 
@@ -67,6 +70,7 @@ export class Preview {
   readonly #files: LocalFiles;
   readonly #scroll: ScrollSync;
   readonly #colors: () => PageColors;
+  readonly #hasTrail: (file: string) => boolean;
   readonly #onOpened: (file: string) => void;
   readonly #renders: PageRenders;
   readonly #served = new ServedAnswers<Answer>();
@@ -85,6 +89,7 @@ export class Preview {
     this.#files = options.files;
     this.#scroll = options.scroll;
     this.#colors = options.colors;
+    this.#hasTrail = options.hasTrail;
     this.#onOpened = options.onOpened;
     this.#renders = new PageRenders(options.render, options.colors);
     this.#file = new FileWatch(() => this.#updates.request("save"));
@@ -106,7 +111,7 @@ export class Preview {
       case "page": {
         const generation = ++this.#generations;
         this.#served.remember(target, generation, { page: reading.page, stat: reading.stat }, visit);
-        return { kind: "page", status: 200, html: stamped(joinParts(reading.page.parts), generation) };
+        return { kind: "page", status: 200, html: this.#withTrail(target, stamped(joinParts(reading.page.parts), generation)) };
       }
       case "notice": {
         const generation = ++this.#generations;
@@ -117,6 +122,12 @@ export class Preview {
       case "stopped":
         return { kind: "stopped" };
     }
+  }
+
+  // The tabs arrive once the page has loaded. Room made for them only then would push a heading the page opened at
+  // under the header.
+  #withTrail(target: string, html: string): string {
+    return this.#hasTrail(target) ? html.replace("<html>", `<html class="${TRAIL_CLASS}">`) : html;
   }
 
   leaving(): void {

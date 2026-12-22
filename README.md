@@ -27,8 +27,8 @@ npx terminal-markdown-render README.md
 - **Saves update in place.** Only the changed blocks of the page are replaced. Code blocks, formulas and diagrams that did not change keep their rendering instead of being drawn again.
 - **Every language highlighted.** One small GPU model, [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) by [Vercel Labs][vercel-labs], colors all code blocks of a document in one pass, with no grammars. The page shows first and the colors follow.
 - **Scrolls with Neovim.** The bundled plugin keeps Neovim and the preview on the same line, in both directions.
-- **Page controls.** GitHub's README header stays at the top while you scroll. Its outline button opens the headings, indented by level, with the section you are reading marked. With eight or more headings, a field at the top of the outline filters them by name. Each heading has a link icon and each code block a copy button.
-- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. The header's tabs are the documents you came through. Click one to go back to it.
+- **Page controls.** An outline button stays in the top right corner while you scroll. It opens the headings, indented by level, with the section you are reading marked. With eight or more headings, a field at the top of the outline filters them by name. Each heading has a link icon and each code block a copy button.
+- **A way back.** `ctrl+o` returns to the document or heading a link took you from, and `ctrl+i` goes forward again, like Neovim's jump list. Once you follow a link to a second document, a row of tabs at the top shows the documents you came through. Click one to go back to it.
 
 > [!NOTE]
 > Ready for coding agents: `terminal-markdown-render --skill` prints a usage guide that matches the installed version.
