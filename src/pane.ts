@@ -134,6 +134,11 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
       files,
       scroll,
       colors: () => pageColors(root.info.colors),
+      hasTrail: (file) =>
+        history.urls().some((url) => {
+          const visited = files.markdownAt(url);
+          return visited !== null && visited !== file;
+        }),
       onOpened: (opened) => root.setTitle(path.basename(opened)),
     });
     taken.push(() => preview.close());

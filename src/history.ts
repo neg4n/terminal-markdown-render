@@ -39,8 +39,12 @@ export class History {
     if (target !== null) this.#entries.goToIndex(target);
   }
 
+  urls(): string[] {
+    return this.#entries.getAllEntries().map(({ url }) => url);
+  }
+
   paint(): void {
-    const urls = this.#entries.getAllEntries().map(({ url }) => url);
+    const urls = this.urls();
     const trail = trailOf(urls, this.#entries.getActiveIndex());
     if (trail === null) return;
     const link = ({ label, entry }: Stop) => ({ label, href: historyHref(entry) });

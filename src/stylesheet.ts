@@ -1,10 +1,10 @@
+import { TRAIL_CLASS } from "./page-ids";
 import type { PageColors } from "./render";
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
 const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 const TEXT_WIDTH = 860;
-const MAIN_PADDING = 32;
-const NARROW_MAIN_PADDING = 24;
+const SIDE_PADDING = 36;
 const HEADER_GAP = 50;
 
 export function stylesheet(colors: PageColors): string {
@@ -13,11 +13,12 @@ export function stylesheet(colors: PageColors): string {
   return `
   :root { color-scheme: ${scheme}; }
   html, body { margin: 0; background: ${bg}; color: ${fg}; }
-  html { scroll-padding-top: ${HEADER_GAP}px; }
-  body { font: 15px/1.6 ${BODY_FONT}; padding: 16px 16px 64px; }
-  .box { max-width: ${TEXT_WIDTH + 2 * MAIN_PADDING}px; margin: 0 auto; border: 1px solid ${hairline}; border-radius: 6px; overflow: clip; }
-  main { padding: ${MAIN_PADDING}px; }
-  .box-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 8px; background: ${bg}; border-bottom: 1px solid ${hairline}; }
+  html.${TRAIL_CLASS} { scroll-padding-top: ${HEADER_GAP}px; }
+  body { font: 15px/1.6 ${BODY_FONT}; }
+  main { max-width: ${TEXT_WIDTH}px; padding: 28px ${SIDE_PADDING}px 64px; }
+  .page-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; min-height: 48px; padding-right: 4px; background: ${bg}; border-bottom: 1px solid ${hairline}; }
+  html:not(.${TRAIL_CLASS}) .page-header { align-items: flex-start; height: 0; min-height: 0; border: 0; } html:not(.${TRAIL_CLASS}) .tabs { display: none; }
+  html:not(.${TRAIL_CLASS}) .outline-toggle { margin-top: 10px; }
   .tabs { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; padding: 0 8px; }
   .tabs > ul { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
   .tabs li + li { margin-top: 0; } .tabs > ul > li { flex: none; } .tabs > ul > li:only-child { flex: 0 1 auto; min-width: 0; }
@@ -33,7 +34,7 @@ export function stylesheet(colors: PageColors): string {
   .more-toggle:hover, .more-toggle:focus-visible, .more:has(.more-menu:popover-open) .more-toggle { background: ${field}; } .more-toggle svg { flex: none; margin-right: -4px; fill: ${muted}; }
   .more-menu { position-anchor: --tmr-more; position-try-fallbacks: flip-inline; inset: auto; top: anchor(bottom); left: anchor(left); margin: 4px 0 0; padding: 8px; min-width: 192px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 66px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 12px; }
   .more-menu ul { list-style: none; margin: 0; padding: 0; } .more-menu .tab { height: auto; padding: 6px 8px; } .more-menu .tab svg { display: none; }
-  @media (width < 48rem) { main { padding: ${NARROW_MAIN_PADDING}px; } .tab svg { display: none; } }
+  @media (width < 48rem) { .tab svg { display: none; } }
   h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.5em; font-weight: 600; }
   h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid ${hairline}; }
   h2 { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid ${hairline}; }
@@ -76,9 +77,9 @@ export function stylesheet(colors: PageColors): string {
   .katex-display { overflow-x: auto; overflow-y: hidden; } .math-block > .katex-display { margin: 0; }
   img[src$="#gh-${otherScheme}-mode-only"] { display: none; }
   img[align="left"] { margin-right: 1em; } img[align="right"] { margin-left: 1em; }
-  .outline-toggle { flex: none; display: flex; align-items: center; height: 28px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: ${muted}; cursor: pointer; anchor-name: --tmr-outline; }
+  .outline-toggle { flex: none; display: flex; align-items: center; height: 28px; margin-left: auto; padding: 0 8px; border: 0; border-radius: 6px; background: ${bg}; color: ${muted}; cursor: pointer; anchor-name: --tmr-outline; }
   .outline-toggle:hover, .outline-toggle:focus-visible { background: ${field}; color: ${fg}; } .outline-toggle svg { fill: currentColor; }
-  .box-header:not(:has(.outline li + li)) .outline-toggle { display: none; }
+  .page-header:not(:has(.outline li + li)) .outline-toggle { display: none; }
   .outline { position-anchor: --tmr-outline; inset: auto; top: anchor(bottom); right: anchor(right); margin: 4px 0 0; padding: 8px; min-width: 256px; max-width: min(400px, calc(100vw - 16px)); max-height: calc(100vh - 66px); overflow-y: auto; background: ${bg}; color: ${fg}; border: 1px solid ${hairline}; border-radius: 12px; font: 14px/20px ${BODY_FONT}; }
   .outline-filter { display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 32px; margin-bottom: 8px; padding: 0 12px; border: 1px solid ${hairline}; border-radius: 6px; background: ${bg}; color: ${muted}; cursor: text; }
   .outline-filter:focus-within { border-color: ${accent}; box-shadow: inset 0 0 0 1px ${accent}; } .outline-filter svg { flex: none; fill: currentColor; }

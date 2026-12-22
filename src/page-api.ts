@@ -27,6 +27,7 @@ export interface PageIds {
   tabs: string;
   more: string;
   outlineFilter: string;
+  trailClass: string;
   generationMeta: string;
   lineMarker: string;
 }
@@ -225,6 +226,7 @@ export function pageApi(ids: PageIds): PageApi {
     const same = next.innerHTML === tabs.map((tab) => tab.outerHTML).join("");
     if (same && watching) return;
     if (!same) tabs = [...next.content.children];
+    document.documentElement.classList.toggle(ids.trailClass, tabs.length > 1);
     fitTabs();
     if (watching) return;
     watching = true;

@@ -118,7 +118,7 @@ function pageShell(title: string, style: string): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>${style}</style></head>
-<body>${ICON_SPRITE}<div class="box">${headerHtml(soleTab(title), OUTLINE)}<main>${BLOCKS}${TAIL}</main></div></body></html>`;
+<body>${ICON_SPRITE}${headerHtml(soleTab(title), OUTLINE)}<main>${BLOCKS}${TAIL}</main></body></html>`;
 }
 
 type Content =
