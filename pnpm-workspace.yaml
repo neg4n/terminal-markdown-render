@@ -1,3 +1,7 @@
+# The repository root is terminal-markdown-render. packages/tmdr publishes the same command under the name tmdr.
+packages:
+  - .
+  - packages/*
 allowBuilds:
   '@zenbu-labs/pixel': true
 minimumReleaseAgeExclude:

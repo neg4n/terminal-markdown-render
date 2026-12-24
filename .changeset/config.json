@@ -6,7 +6,7 @@
   "changelog": "@changesets/cli/changelog",
   "commit": false,
   "ignore": [],
-  "fixed": [],
+  "fixed": [["terminal-markdown-render", "tmdr"]],
   "linked": [],
   "updateInternalDependencies": "patch",
   "stagedPublishing": true
