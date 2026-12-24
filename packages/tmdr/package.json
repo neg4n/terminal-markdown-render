@@ -1,0 +1,37 @@
+{
+  "name": "tmdr",
+  "version": "1.2.0",
+  "description": "Keeps the name tmdr for terminal-markdown-render. Install terminal-markdown-render itself: it adds the tmdr command.",
+  "keywords": [
+    "terminal-markdown-render",
+    "markdown",
+    "markdown-preview",
+    "terminal",
+    "cli",
+    "neovim"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tmdr": "bin/tmdr.js",
+    "terminal-markdown-render": "bin/tmdr.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "terminal-markdown-render": "workspace:>=1.2.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neg4n/terminal-markdown-render.git",
+    "directory": "packages/tmdr"
+  },
+  "homepage": "https://github.com/neg4n/terminal-markdown-render/tree/main/packages/tmdr#readme",
+  "bugs": {
+    "url": "https://github.com/neg4n/terminal-markdown-render/issues"
+  }
+}
