@@ -32,6 +32,9 @@ pub const SLOT_SENT: u32 = 0
 pub const SLOT_TAKEN: u32 = 1
 pub const SLOT_PROBE_SHM: u32 = 2
 pub const SLOT_PROBE_FILE: u32 = 3
+/// And the strips taken ahead (ahead.blood).
+pub const SLOT_AHEAD_SENT: u32 = 4
+pub const SLOT_AHEAD_TAKEN: u32 = 5
 
 /// A shared memory object (`shm`) or a temp file made for the terminal; an empty name is none.
 pub struct Upload { pub name: str, pub shm: bool }
@@ -175,7 +178,7 @@ pub fn cell_image_id(pid: i32) -> u32 { 16 + (pid.to_u32() % 240) }
 pub fn cells_reset(id: u32) -> str { tmux_passthrough("\u{1b}_Ga=d,d=I,i=$id,q=2\u{1b}\\") }
 
 /// Writes `ESC _G <body> ESC \`, wrapped in tmux's passthrough when `wrap`.
-priv fn push_apc(mut out: std.bytes.Bytes, body: str, wrap: bool) {
+pub fn push_apc(mut out: std.bytes.Bytes, body: str, wrap: bool) {
     if wrap {
         out.push_str("\u{1b}Ptmux;\u{1b}\u{1b}_G")
         out.push_str(body)
@@ -239,16 +242,16 @@ pub fn placeholder_grid(id: u32, cols: u32, rows: u32) -> str {
 }
 
 /// Hands `rgba` (w x h) to the terminal under `head` by the medium chosen: a fresh shared memory object, a temp file,
-/// or inline zlib in 4096-byte chunks. The object made, if any, becomes the frame's (`sent`).
-pub fn Presenter.transmit(mut p: Presenter, rgba: [u8], w: u32, h: u32, head: str, medium: Medium, mut out: std.bytes.Bytes) needs { Plat } {
+/// or inline zlib in 4096-byte chunks. Answers the object made, if any.
+pub fn Presenter.transmit(mut p: Presenter, rgba: [u8], w: u32, h: u32, head: str, medium: Medium, mut out: std.bytes.Bytes) -> Upload needs { Plat } {
     let wrap = p.cells
+    let made = Upload.none()
     let len = w.to_u64() * h.to_u64() * 4
     let handed = false
     if medium == .Shm {
-        p.uploads += 1
-        let name = "/tmdr-${Plat.pid()}-${p.uploads % 100000}"
+        let name = p.shm_name()
         if Plat.shm_put(std.bytes.of_str(name), rgba[0..len]) == 0 {
-            p.sent = Upload { name: name.clone(), shm: true }
+            made = Upload { name: name.clone(), shm: true }
             push_apc(mut out, "$head,t=s,S=$len;${b64(std.bytes.of_str(name).view_of())}", wrap)
             handed = true
         }
@@ -258,7 +261,7 @@ pub fn Presenter.transmit(mut p: Presenter, rgba: [u8], w: u32, h: u32, head: st
         path.resize(1024, 0)
         let n = Plat.temp_put(rgba[0..len], mut path.slice_mut(0, 1024))
         if n > 0 {
-            p.sent = Upload { name: std.text.from_utf8_lossy(path.view_range(0, n.to_u64())), shm: false }
+            made = Upload { name: std.text.from_utf8_lossy(path.view_range(0, n.to_u64())), shm: false }
             push_apc(mut out, "$head,t=t,S=$len;${b64(path.view_range(0, n.to_u64()))}", wrap)
             handed = true
         }
@@ -277,15 +280,27 @@ pub fn Presenter.transmit(mut p: Presenter, rgba: [u8], w: u32, h: u32, head: st
             first = false
         }
     }
-    p.sent.own(SLOT_SENT)
+    made
+}
+
+/// A name no other upload of this run has.
+pub fn Presenter.shm_name(mut p: Presenter) -> str needs { Plat } {
+    p.uploads += 1
+    "/tmdr-${Plat.pid()}-${p.uploads % 100000}"
+}
+
+/// Appends an `a=q` query, whose OK says the terminal took everything before it, and answers its id.
+pub fn Presenter.ask_ack(mut p: Presenter, mut out: std.bytes.Bytes) -> u32 {
+    p.next_ack = (p.next_ack + 1) % ACK_SPAN
+    let id = ACK_BASE + p.next_ack
+    push_apc(mut out, "a=q,i=$id,t=d,f=24,s=1,v=1;AAAA", p.cells)
+    id
 }
 
 /// Ends a frame: the `a=q` query whose OK is its ack, and the end of the synchronized update.
 priv fn Presenter.finish_frame(mut p: Presenter, now: f64, mut out: std.bytes.Bytes) {
-    p.next_ack = (p.next_ack + 1) % ACK_SPAN
-    p.ack = ACK_BASE + p.next_ack
+    p.ack = p.ask_ack(mut out)
     p.ack_since = now
-    push_apc(mut out, "a=q,i=${p.ack},t=d,f=24,s=1,v=1;AAAA", p.cells)
     out.push_str("\u{1b}[?2026l")
     p.frames += 1
 }
@@ -300,7 +315,8 @@ pub fn Presenter.frame(mut p: Presenter, w: u32, h: u32, cols: u32, rows: u32, m
     out.push_str("\u{1b}[?2026h\u{1b}[H")
     let head = if p.cells { "a=T,U=1,c=$cols,r=$rows,f=32,s=$w,v=$h,i=$image,q=2" } else { "a=T,f=32,s=$w,v=$h,i=$image,p=1,C=1,q=1" }
     let rgba = std.mem.take(mut p.rgba)
-    p.transmit(rgba.view_of(), w, h, head, medium, mut out)
+    p.sent = p.transmit(rgba.view_of(), w, h, head, medium, mut out)
+    p.sent.own(SLOT_SENT)
     p.rgba = rgba
     if p.cells {
         if cols != p.grid_cols || rows != p.grid_rows {
@@ -328,6 +344,13 @@ pub fn Sprite.shown(s: Sprite) -> bool { s.x1 > s.x0 && s.y1 > s.y0 }
 @derive(Copy, Eq)
 pub struct Rect64 { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
+/// What frees the images `cmds` say to.
+pub fn push_frees(cmds: Vec<Cmd>, mut out: std.bytes.Bytes) {
+    for c in cmds {
+        if c is .Free { img } { out.push_str("\u{1b}_Ga=d,d=I,i=$img,q=2\u{1b}\\") }
+    }
+}
+
 /// Writes one frame of bands: the upload of `rgba` (w x h) as image `id` when `id` is not 0, then `cmds`, each
 /// placement at its pane row with cells `cell_w` x `cell_h` pixels. `sprite`, when its id is `sprite_new`, is uploaded
 /// from `sprite_rgba` and placed above the bands; image `sprite_free` goes. The flat frame's image, if any, goes.
@@ -336,7 +359,10 @@ pub fn Presenter.band_frame(mut p: Presenter, id: u32, rgba: [u8], w: u32, h: u3
     p.sent.remove(SLOT_SENT)
     p.resent = resend
     out.push_str("\u{1b}[?2026h")
-    if id != 0 { p.transmit(rgba, w, h, "a=t,f=32,s=$w,v=$h,i=$id,q=1", medium, mut out) }
+    if id != 0 {
+        p.sent = p.transmit(rgba, w, h, "a=t,f=32,s=$w,v=$h,i=$id,q=1", medium, mut out)
+        p.sent.own(SLOT_SENT)
+    }
     let cw = std.num.max(cell_w, 1)
     let ch = std.num.max(cell_h, 1)
     let places: u64 = 0
@@ -353,7 +379,7 @@ pub fn Presenter.band_frame(mut p: Presenter, id: u32, rgba: [u8], w: u32, h: u3
     if sprite_new && sprite.id != 0 {
         let sw = sprite.x1 - sprite.x0
         let sh = sprite.y1 - sprite.y0
-        p.transmit(sprite_rgba, sw, sh, "a=t,f=32,s=$sw,v=$sh,i=${sprite.id},q=1", .Direct, mut out)
+        let _ = p.transmit(sprite_rgba, sw, sh, "a=t,f=32,s=$sw,v=$sh,i=${sprite.id},q=1", .Direct, mut out)
         out.push_str("\u{1b}[${sprite.y0 / ch + 1};${sprite.x0 / cw + 1}H\u{1b}_Ga=p,i=${sprite.id},p=1,X=${sprite.x0 % cw},Y=${sprite.y0 % ch},z=1,C=1,q=2\u{1b}\\")
         places += 1
     }

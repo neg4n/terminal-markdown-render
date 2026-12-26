@@ -41,7 +41,7 @@ int32_t plat_isatty(int32_t fd);
 void plat_crash_reset(int32_t fd, const uint8_t *reset, size_t len);
 // A shared memory object (shm 1) or file (shm 0) made for the terminal that the crash handler removes, in one of
 // PLAT_OWNED_SLOTS slots; an empty name empties the slot.
-#define PLAT_OWNED_SLOTS 4
+#define PLAT_OWNED_SLOTS 6
 void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t len);
 
 // ---- fds

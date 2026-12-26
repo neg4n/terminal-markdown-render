@@ -379,6 +379,7 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
             if app.watches.vnode(token) is .Some(id) { app.tell_changed(id) }
         }
         .Signal { token } => app.signalled(token.to_i32())
+        .Peeked { request, ok, shm, json } => app.peeked(request, ok, shm, json)
     }
 }
 
@@ -461,5 +462,6 @@ priv fn describe(ev: WebEvent) -> str {
         .FdReady { token } => "fd ready $token"
         .PathChanged { token } => "path changed $token"
         .Signal { token } => "signal $token"
+        .Peeked { request, ok, shm, json } => "peeked $request ok=$ok shm=$shm $json"
     }
 }

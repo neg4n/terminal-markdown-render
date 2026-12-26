@@ -26,10 +26,10 @@ pub const FIRST_BAND_IMAGE: u32 = 20000
 @derive(Copy, Eq)
 pub struct Band { pub img: u32, pub place: u32, pub src: u32, pub dst: u32, pub h: u32 }
 
-/// Image rows [row, row + h) were pane rows of a snapshot whose row 0 showed document row `doc`; the first `pinned`
-/// of them were the pinned header and hold no document row.
+/// Image rows [row, row + h) were pane rows of a snapshot taken at offset `y`, whose row `row` showed document row
+/// `doc`; the first `pinned` of them were the pinned header, or under the sprite, and are good only at that offset.
 @derive(Copy, Eq)
-pub struct Seg { pub row: u32, pub h: u32, pub doc: i64, pub pinned: u32 }
+pub struct Seg { pub row: u32, pub h: u32, pub doc: i64, pub pinned: u32, pub y: i64 }
 
 /// `hashes` hash its rows whole, `masked` without the sprite's columns.
 pub struct Img { pub id: u32, pub h: u32, pub segs: Vec<Seg>, pub hashes: Vec<u64>, pub masked: Vec<u64>, pub cacheable: bool, pub used: u64 }
@@ -69,10 +69,12 @@ pub struct Bands {
     pub valid: bool
     /// Images the terminal holds that no longer belong to the model (a resize, a lost frame): freed by the next frame.
     pub orphans: Vec<u32>
+    /// The last scroll went down: rows below are wanted before rows above.
+    pub down: bool
 }
 
 pub fn Bands.new() -> Bands {
-    Bands { w: 0, h: 0, pin: 0, mask_top: 0, over: 0, y: 0, bands: [], imgs: [], front: [], next_img: FIRST_BAND_IMAGE, next_place: 1, seq: 0, valid: false, orphans: [] }
+    Bands { w: 0, h: 0, pin: 0, mask_top: 0, over: 0, y: 0, bands: [], imgs: [], front: [], next_img: FIRST_BAND_IMAGE, next_place: 1, seq: 0, valid: false, orphans: [], down: true }
 }
 
 /// Forgets the screen: every image is freed by the next frame, which is whole.
@@ -127,8 +129,9 @@ pub fn Bands.top(b: Bands) -> u32 { std.num.max(b.pin, b.over) }
 /// Whether pane row `r` is hashed without the sprite's columns.
 pub fn Bands.masked_row(b: Bands, r: u32) -> bool { r >= b.mask_top && r < b.over }
 
-/// Where document rows can come from: the content rows the screen shows (checked), then every cacheable image.
-pub fn Bands.spans(b: Bands) -> Vec<Span> {
+/// Where the document rows of a screen at offset `y2` can come from: the content rows the screen shows (checked), then
+/// every cacheable image. Rows under the sprite count only in an image taken at `y2` itself: the sprite is in them.
+pub fn Bands.spans(b: Bands, y2: i64) -> Vec<Span> {
     let out: Vec<Span> = []
     let top = b.top()
     for band in b.bands {
@@ -140,8 +143,10 @@ pub fn Bands.spans(b: Bands) -> Vec<Span> {
     for img in b.imgs {
         if !img.cacheable { continue }
         for seg in img.segs {
-            if seg.pinned >= seg.h { continue }
-            out.push(Span { img: img.id, src: seg.row + seg.pinned, doc: seg.doc + seg.pinned.to_i64(), h: seg.h - seg.pinned })
+            let skip = seg.pinned
+            if seg.y == y2 { skip = std.num.min(skip, std.num.max(b.pin.to_i64() - (seg.doc - seg.y), 0).to_u32()) }
+            if skip >= seg.h { continue }
+            out.push(Span { img: img.id, src: seg.row + skip, doc: seg.doc + skip.to_i64(), h: seg.h - skip })
         }
     }
     out
@@ -160,7 +165,7 @@ pub fn Bands.plan_scroll(b: Bands, y2: i64) -> (Vec<Band>, Vec<Run>) {
             out.push(Band { img: band.img, place: 0, src: band.src, dst: band.dst, h: b.pin - band.dst })
         }
     }
-    let spans = b.spans()
+    let spans = b.spans(y2)
     let r = b.pin
     while r < b.h {
         let d = y2 + r.to_i64()
@@ -189,6 +194,108 @@ pub fn Bands.plan_scroll(b: Bands, y2: i64) -> (Vec<Band>, Vec<Run>) {
         }
     }
     (keep_places(b.bands, out), gaps)
+}
+
+/// An offset no image was taken at, for `spans`: only the rows good at any offset.
+priv const NO_OFFSET: i64 = -1
+
+/// How far beyond the screen rows are taken ahead of a scroll: the document rows [lo, hi), and the rows of one strip.
+@derive(Copy, Eq)
+pub struct Window { pub lo: i64, pub hi: i64, pub strip: u32 }
+
+/// Rows wanted above and below a screen of `h` rows: a pane and a half the way of the last scroll, a pane the other way.
+priv fn Bands.reach(b: Bands) -> (i64, i64) {
+    let h = b.h.to_i64()
+    if b.down { (h, h + h / 2) } else { (h + h / 2, h) }
+}
+
+/// The window around the screen when the largest offset is `max_y`.
+pub fn Bands.window(b: Bands, max_y: i64, strip: u32) -> Window {
+    let h = b.h.to_i64()
+    let (above, below) = b.reach()
+    Window { lo: std.num.max(b.y - above, b.pin.to_i64()), hi: std.num.min(b.y + h + below, max_y + h), strip }
+}
+
+/// The document rows nearest the screen that no image holds, at most a strip of them, the way of the last scroll first:
+/// (first row, rows).
+pub fn Bands.missing(b: Bands, w: Window) -> Option<(i64, u32)> {
+    if b.down {
+        if b.missing_below(w) is .Some(m) { return .Some(m) }
+        return b.missing_above(w)
+    }
+    if b.missing_above(w) is .Some(m) { return .Some(m) }
+    b.missing_below(w)
+}
+
+priv fn Bands.missing_below(b: Bands, w: Window) -> Option<(i64, u32)> {
+    let spans = b.spans(NO_OFFSET)
+    let at = b.y + b.h.to_i64()
+    loop {
+        if at >= w.hi { return .None }
+        let end = at
+        let next = std.i64.MAX
+        for s in spans {
+            let s_end = s.doc + s.h.to_i64()
+            if s.doc <= at { end = std.num.max(end, s_end) } else { next = std.num.min(next, s.doc) }
+        }
+        if end > at {
+            at = end
+            continue
+        }
+        // The strip runs past the window's edge, so a scroll that goes on asks for one now and then, not every tick;
+        // never past the document's end, which hi is when the document ends inside the window.
+        let last = if w.hi < b.y + 2 * b.h.to_i64() { w.hi } else { std.i64.MAX }
+        let stop = std.num.min(std.num.min(at + w.strip.to_i64(), next), last)
+        return .Some((at, (stop - at).to_u32()))
+    }
+}
+
+priv fn Bands.missing_above(b: Bands, w: Window) -> Option<(i64, u32)> {
+    let spans = b.spans(NO_OFFSET)
+    // The first rows of the document lie under the sprite at offset 0: only a strip taken there has them.
+    for s in b.spans(0) { spans.push(s) }
+    let at = b.y + b.top().to_i64()
+    loop {
+        if at <= w.lo { return .None }
+        let start = at
+        let prev = b.pin.to_i64()
+        for s in spans {
+            let s_end = s.doc + s.h.to_i64()
+            if s_end >= at { start = std.num.min(start, s.doc) } else { prev = std.num.max(prev, s_end) }
+        }
+        if start < at {
+            at = start
+            continue
+        }
+        let stop = std.num.max(at - w.strip.to_i64(), prev)
+        return .Some((stop, (at - stop).to_u32()))
+    }
+}
+
+/// How far the nearest document row of an image is from the screen, in thousandths of how far the window reaches that
+/// way: 0 when they meet, 1000 and up outside the window.
+priv fn Bands.distance(b: Bands, img: Img) -> i64 {
+    let best = std.i64.MAX
+    let (up, down) = b.reach()
+    for s in img.segs {
+        let above = (b.y - (s.doc + s.h.to_i64())) * 1000 / std.num.max(up, 1)
+        let below = (s.doc - (b.y + b.h.to_i64())) * 1000 / std.num.max(down, 1)
+        best = std.num.min(best, std.num.max(std.num.max(above, below), 0))
+    }
+    best
+}
+
+/// Whether `rows` more rows fit `budget` bytes once the images outside the window are gone.
+pub fn Bands.room(b: Bands, w: Window, rows: u32, budget: u64) -> bool {
+    let total = rows.to_u64()
+    for img in b.imgs {
+        let near = b.shows(img.id)
+        for s in img.segs {
+            if s.doc < w.hi && w.lo < s.doc + s.h.to_i64() { near = true }
+        }
+        if near { total += img.h.to_u64() }
+    }
+    total * b.w.to_u64() * 4 <= budget
 }
 
 /// Bands of `next` equal to one of `old` (same image and rows) keep its placement.
@@ -326,7 +433,7 @@ pub fn run_segs(runs: Vec<Run>, y: i64, pin: u32) -> Vec<Seg> {
     let at: u32 = 0
     for run in runs {
         let pinned = if run.row < pin { std.num.min(pin - run.row, run.h) } else { 0 }
-        out.push(Seg { row: at, h: run.h, doc: y + run.row.to_i64(), pinned })
+        out.push(Seg { row: at, h: run.h, doc: y + run.row.to_i64(), pinned, y })
         at += run.h
     }
     out
@@ -346,7 +453,7 @@ pub fn sort_bands(mut bands: Vec<Band>) {
 
 /// Makes `next` the screen at offset `y2`: new bands get placement ids, the commands that turn the old screen into
 /// the new one come out in order (unplace, place, free), the front hashes follow, and images past `budget` bytes that
-/// no band shows are freed, least recently used first, as are images that are neither shown nor cacheable.
+/// no band shows are freed, the farthest from the screen first, as are images that are neither shown nor cacheable.
 pub fn Bands.commit(mut b: Bands, move next: Vec<Band>, y2: i64, budget: u64) -> Vec<Cmd> {
     sort_bands(mut next)
     let cmds: Vec<Cmd> = []
@@ -383,18 +490,46 @@ pub fn Bands.commit(mut b: Bands, move next: Vec<Band>, y2: i64, budget: u64) ->
     b.bands = next
     b.y = y2
     b.valid = true
-    // Images no band shows: those that are not cacheable go at once, the rest when over the budget, oldest first.
+    b.evict(budget, mut cmds)
+    cmds
+}
+
+/// After a diff frame the rows on screen are what the page shows: an image a change made stale is good again for the
+/// rows of it that the screen shows, and holds no others.
+pub fn Bands.keep_shown(mut b: Bands) {
+    let top = b.top()
+    for i in 0..b.imgs.len() {
+        if b.imgs[i].cacheable { continue }
+        let segs: Vec<Seg> = []
+        for band in b.bands {
+            if band.img != b.imgs[i].id { continue }
+            let pinned = if band.dst < top { std.num.min(top - band.dst, band.h) } else { 0 }
+            segs.push(Seg { row: band.src, h: band.h, doc: b.y + band.dst.to_i64(), pinned, y: b.y })
+        }
+        if segs.is_empty() { continue }
+        b.imgs[i].segs = segs
+        b.imgs[i].cacheable = true
+    }
+}
+
+/// Frees images no band shows: those that are not cacheable at once, the rest when over the budget, the farthest from
+/// the screen first and of two as far the least recently used.
+pub fn Bands.evict(mut b: Bands, budget: u64, mut cmds: Vec<Cmd>) {
     loop {
         let total = b.bytes()
         let victim: Option<u64> = .None
         let oldest: u64 = std.u64.MAX
+        let farthest: i64 = -1
         for i in 0..b.imgs.len() {
             if b.shows(b.imgs[i].id) { continue }
             if !b.imgs[i].cacheable {
                 victim = .Some(i)
                 break
             }
-            if total > budget && b.imgs[i].used < oldest {
+            if total <= budget { continue }
+            let away = b.distance(b.imgs[i])
+            if away > farthest || away == farthest && b.imgs[i].used < oldest {
+                farthest = away
                 oldest = b.imgs[i].used
                 victim = .Some(i)
             }
@@ -403,7 +538,6 @@ pub fn Bands.commit(mut b: Bands, move next: Vec<Band>, y2: i64, budget: u64) ->
         let gone = b.imgs.remove(i) catch { _ => break }
         cmds.push(Cmd.Free { img: gone.id })
     }
-    cmds
 }
 
 pub fn Bands.shows(b: Bands, img: u32) -> bool {
@@ -558,4 +692,128 @@ test "too many thin bands: the thinnest neighbours are snapshot again as one" {
     assert merged == [Run { row: 0, h: 15 }, Run { row: 50, h: 25 }]
     let clipped = clip_bands([Band { img: 1, place: 3, src: 0, dst: 0, h: 100 }], [Run { row: 40, h: 10 }])
     assert clipped == [Band { img: 1, place: 0, src: 0, dst: 0, h: 40 }, Band { img: 1, place: 0, src: 50, dst: 50, h: 50 }]
+}
+
+/// Adds a strip of document rows (first row, rows), taken with the pane's row 20 on its first row.
+priv fn take_rows(mut b: Bands, m: (i64, u32)) {
+    let (doc, h) = m
+    let id = b.new_image_id()
+    b.add_image(id, h, move run_segs([Run { row: 20, h }], doc - 20, 10), move hashes_of(9, h.to_u64()), move hashes_of(9, h.to_u64()))
+}
+
+test "strips ahead: the side of the last scroll first, up to the window and the document's ends" {
+    let b = test_bands(100, 10)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 500, 10), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 500, 1000000)
+    let down = b.window(10000, 40)
+    assert down == Window { lo: 400, hi: 750, strip: 40 }
+    let seen: Vec<(i64, u32)> = []
+    while b.missing(down) is .Some(m) {
+        seen.push(m)
+        take_rows(mut b, m)
+    }
+    assert seen == [(600, 40), (640, 40), (680, 40), (720, 40), (470, 40), (430, 40), (390, 40)]
+    // A tick then needs no snapshot, either way.
+    let (_, gaps) = b.plan_scroll(540)
+    assert gaps.is_empty()
+    let (_, gaps2) = b.plan_scroll(420)
+    assert gaps2.is_empty()
+    // One tick on, the strip that ran past the window still covers it.
+    b.y = 510
+    assert b.missing(b.window(10000, 40)) == .None
+    b.y = 511
+    assert b.missing(b.window(10000, 40)) == .Some((760, 40))
+    // The document's ends stop it.
+    b.y = 500
+    assert b.window(560, 40) == Window { lo: 400, hi: 660, strip: 40 }
+    let c = test_bands(100, 10)
+    let id2 = c.new_image_id()
+    c.add_image(id2, 100, move run_segs([Run { row: 0, h: 100 }], 30, 10), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = c.commit([Band { img: id2, place: 0, src: 0, dst: 0, h: 100 }], 30, 1000000)
+    c.down = false
+    let up = c.window(45, 40)
+    assert c.missing(up) == .Some((10, 30))
+    take_rows(mut c, (10, 30))
+    assert c.missing(up) == .Some((130, 15))
+    // Room: the images in the window and the new rows, four bytes a pixel, four pixels a row.
+    assert c.room(up, 15, 145 * 16)
+    assert !c.room(up, 16, 145 * 16)
+}
+
+test "the document's first rows under a sprite come from a strip taken at offset 0" {
+    let b = test_bands(100, 0)
+    b.mask_top = 2
+    b.over = 6
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 50, 6), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 50, 1000000)
+    b.down = false
+    let up = b.window(1000, 60)
+    assert b.missing(up) == .Some((0, 56))
+    let top = b.new_image_id()
+    b.add_image(top, 56, move run_segs([Run { row: 0, h: 56 }], 0, 6), move hashes_of(0, 56), move hashes_of(0, 56))
+    assert b.missing(up) == .Some((150, 60))
+    let (_, gaps) = b.plan_scroll(0)
+    assert gaps.is_empty()
+    // At any other offset the rows the sprite was drawn on are no document rows.
+    let (_, gaps2) = b.plan_scroll(4)
+    assert gaps2 == [Run { row: 0, h: 2 }]
+}
+
+test "a strip just taken is never the one freed: what lies outside the window goes first" {
+    let b = test_bands(100, 0)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 0, 0), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 0, 1000000)
+    // Four panes of four-pixel rows.
+    let budget: u64 = 400 * 16
+    let taken: u64 = 0
+    for step in 0..120 {
+        let y = (if step < 60 { step } else { 120 - step }).to_i64() * 20
+        b.down = step <= 60
+        let (next, gaps) = b.plan_scroll(y)
+        assert gaps.is_empty()
+        let _ = b.commit(next, y, budget)
+        let w = b.window(5000, 30)
+        while b.missing(w) is .Some((doc, rows)) {
+            if !b.room(w, rows, budget) { break }
+            let img = b.new_image_id()
+            b.add_image(img, rows, move run_segs([Run { row: 0, h: rows }], doc, 0), move hashes_of(9, rows.to_u64()), move hashes_of(9, rows.to_u64()))
+            let cmds: Vec<Cmd> = []
+            b.evict(budget, mut cmds)
+            for c in cmds { assert freed(c) != img }
+            taken += 1
+        }
+        assert b.bytes() <= budget
+    }
+    // 1200 rows down and the window past them, then the rows above that were freed on the way: no strip twice a way.
+    assert taken < 90
+}
+
+test "after a diff an image the page changed under keeps the rows the screen shows" {
+    let b = test_bands(100, 10)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 200, 10), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 200, 1000000)
+    b.invalidate()
+    let now = hashes_of(0, 100)
+    for r in 40..60 { now[r] = 7 }
+    let (kept, runs) = b.plan_diff(now, now)
+    let patch = b.new_image_id()
+    b.add_image(patch, 20, move run_segs(runs, 200, 10), move hashes_of(7, 20), move hashes_of(7, 20))
+    let next = kept
+    for band in run_bands(patch, runs) { next.push(band) }
+    let _ = b.commit(move next, 200, 1000000)
+    b.keep_shown()
+    let (_, gaps) = b.plan_scroll(230)
+    assert gaps == [Run { row: 70, h: 30 }]
+    let (next2, _) = b.plan_scroll(230)
+    let _ = b.commit(next2, 230, 1000000)
+    // Back up: the rows that left the screen are still there, and the stale ones under the patch are not used.
+    let (back, gaps2) = b.plan_scroll(200)
+    assert gaps2.is_empty()
+    for band in back {
+        if band.dst >= 40 && band.dst < 60 { assert band.img == patch } else { assert band.img == id }
+    }
 }

@@ -59,6 +59,9 @@ extern service Web {
     fn key(view: u32, k: WebKey, text: [u8]) = "web_key"
     fn insert_text(view: u32, text: [u8]) = "web_insert_text"
     fn snapshot(view: u32, rect: Rect, mut rgba: [u8], mut info: FrameInfo) -> i32 = "web_snapshot"
+    fn peek(view: u32, rect: Rect, px_w: u32, skip: u32, rows: u32, x0: u32, x1: u32, before: [u8], after: [u8], shm: [u8], request: u64) = "web_peek"
+    fn peek_take(request: u64, mut hashes: [u64], mut masked: [u64], mut rgba: [u8], mut info: FrameInfo) -> i32 = "web_peek_take"
+    fn peek_stop() = "web_peek_stop"
 }
 
 /// Files carried inside the binary (shim/assets.c).
@@ -129,6 +132,9 @@ pub enum WebEvent {
     FdReady { token: u32 }
     PathChanged { token: u32 }
     Signal { token: u32 }
+    /// A snapshot `Web.peek` asked for; `shm`: its shared memory object is made. `json` holds what the scripts around
+    /// it answered.
+    Peeked { request: u64, ok: bool, shm: bool, json: str }
 }
 
 /// The next queued event, or `.None`. `scratch` grows to fit the payload.
@@ -161,6 +167,7 @@ pub fn next_web_event(mut scratch: std.bytes.Bytes) -> Option<WebEvent> needs { 
         12 => .ProcessGone { view: head.view }
         13 => .FdReady { token: head.id.to_u32() }
         14 => .PathChanged { token: head.id.to_u32() }
+        16 => .Peeked { request: head.id, ok: head.flag == 1, shm: head.extra == 1, json: text }
         _ => .Signal { token: head.id.to_u32() }
     }
     .Some(ev)
