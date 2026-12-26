@@ -573,7 +573,7 @@ With rows taken ahead, 40 ticks down and 40 up on README.md, 3 alternating runs,
 | CPU per tick of the whole tmdr process, the scroll and 2 s after | 13.4 to 14.3 ms | 2.8 to 3.0 ms | 2.7 to 3.0 ms |
 | CPU per tick of the WebContent process | 8.6 to 9.3 ms | 7.5 to 8.0 ms | 7.8 to 8.8 ms |
 
-The work of the snapshots moved off the tick, it did not go away. The WebContent process uses 80 to 90 ms of CPU per second for README.md's animated GIF, scrolling or not. A hover frame takes 1.0 to 1.1 ms, against 5.0 to 6.1 ms for a whole snapshot. A key typed into the outline's filter takes 5 to 10 ms, most of it WebKit's layout of the list.
+The work of the snapshots moved off the tick, it did not go away. The WebContent process uses 80 to 90 ms of CPU per second for README.md's animated GIF, scrolling or not. A hover frame takes 1.0 to 1.1 ms, against 5.0 to 6.1 ms for a whole snapshot. A key typed into the outline's filter takes 5 to 8 ms on README.md and 8 to 15 ms on DESIGN.md (one run each), most of it WebKit's layout of the list.
 
 For a 1800×1656 px pane (11.9 MB of RGBA). "Measured" is from the spike or a probe; "estimate" is arithmetic on those.
 
