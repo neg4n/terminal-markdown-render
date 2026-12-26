@@ -128,6 +128,8 @@ function openPreview(port: Native, boot: Boot): void {
     shownUrl = url;
     history.paint();
     preview.parsed(url);
+    // After the tabs' page.eval, so the runtime's next snapshot comes after them.
+    tell("page.present");
   });
   port.on("page.loaded", () => preview.loaded());
   port.on("page.restored", ({ url }) => {

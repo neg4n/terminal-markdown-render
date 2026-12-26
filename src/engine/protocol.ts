@@ -106,6 +106,11 @@ export interface Calls {
   "page.load"(url: string): void;
   "page.reload"(): void;
   "page.goTo"(index: number): void;
+  /**
+   * The document that page.ready announced is ready to show: its tabs are drawn. The runtime keeps the last frame on
+   * screen from the moment the page view leaves a document until this call.
+   */
+  "page.present"(): void;
 
   "nav.decide"(nav: number, allow: boolean): void;
 
@@ -179,7 +184,7 @@ export interface Events {
 export const CALLS = [
   "ready", "listening", "log", "quit", "dump.write",
   "fs.stat", "fs.lstat", "fs.watchDir", "fs.watchFile", "fs.unwatch",
-  "page.eval", "page.load", "page.reload", "page.goTo",
+  "page.eval", "page.load", "page.reload", "page.goTo", "page.present",
   "nav.decide",
   "serve.html", "serve.file", "serve.stopped",
   "worker.open", "worker.eval", "worker.close",

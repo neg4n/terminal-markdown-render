@@ -8,6 +8,8 @@ pub const CLICK_PX: f64 = 4.0
 /// The one snapshot after the last dirt, for paints that follow no event (image decode, font swap).
 pub const TRAILING_MS: f64 = 100.0
 pub const PARENT_CHECK_MS: f64 = 1000.0
+/// A hold that no page.present ends lets frames through after this long, so the pane never freezes.
+pub const HOLD_MAX_MS: f64 = 3000.0
 /// A sequence cut off for this long is what was typed (a lone ESC).
 pub const INPUT_SETTLE_MS: f64 = 50.0
 
@@ -22,8 +24,10 @@ pub struct Screen {
     pub dirty: bool
     pub trailing: bool
     pub last_dirt: f64
-    /// The page came back from the page cache: no frame until the reload's first dirt.
+    /// The page view is on its way to another document: the terminal keeps the last frame until the engine says the
+    /// new one is ready to show (page.present), as Chromium holds the last frame until the next document paints.
     pub held: bool
+    pub held_since: f64
     /// The page sent its first dirt: before that there is nothing worth a frame.
     pub painted: bool
     pub wheel_busy: bool
@@ -62,6 +66,7 @@ pub fn Screen.inactive() -> Screen {
         trailing: false
         last_dirt: 0.0
         held: false
+        held_since: 0.0
         painted: false
         wheel_busy: false
         wheel_dx: 0
@@ -139,14 +144,22 @@ pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
     app.screen.dirty = true
     app.screen.painted = true
     app.screen.trailing = true
-    app.screen.held = false
     app.screen.last_dirt = Web.now_ms()
 }
 
-pub fn App.page_restored(mut app: App) {
+/// The page view leaves its document (a link, history, a reload, the page cache): no frame until page.present.
+pub fn App.hold_frames(mut app: App) needs { Web } {
+    if !app.screen.held { app.screen.held_since = Web.now_ms() }
     app.screen.held = true
-    app.screen.dirty = false
-    app.screen.trailing = false
+}
+
+/// The engine laid the new document out, tabs and all: show it.
+pub fn App.present_page(mut app: App) needs { Web } {
+    app.screen.held = false
+    app.screen.painted = true
+    app.screen.dirty = true
+    app.screen.trailing = true
+    app.screen.last_dirt = Web.now_ms()
 }
 
 /// pageNative.pointer's answer: the CSS cursor, mirrored with OSC 22.
@@ -441,6 +454,7 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
     let wait = PARENT_CHECK_MS - (now - app.screen.parent_checked)
     if !app.screen.term.input.is_empty() { wait = std.f64.min(wait, INPUT_SETTLE_MS) }
     if app.screen.term.probe == .Waiting { wait = std.f64.min(wait, PROBE_TIMEOUT_MS - (now - app.screen.term.probe_started)) }
+    if app.screen.held { wait = std.f64.min(wait, HOLD_MAX_MS - (now - app.screen.held_since) + 1.0) }
     // No frame goes before the last one's ack, which wakes the loop by itself, or its timeout.
     if app.screen.presenter.ack != 0 {
         wait = std.f64.min(wait, app.screen.presenter.ack_timeout() - (now - app.screen.presenter.ack_since))
@@ -453,6 +467,10 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
 
 /// The pacer: a frame on dirt when the terminal took the last one, and once more 100 ms after the last dirt.
 priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
+    if app.screen.held && now - app.screen.held_since > HOLD_MAX_MS {
+        if app.debug { print_err("tmdr: no page.present for ${HOLD_MAX_MS} ms, showing the page") }
+        app.present_page()
+    }
     if app.page == 0 || app.screen.held || app.screen.term.probe != .Supported || app.exit is .Some(_) { return }
     if app.screen.px_w == 0 { return }
     if app.screen.presenter.busy(now) { return }

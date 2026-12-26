@@ -308,7 +308,7 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
                 // The page says where focus is before the dirt of the same change, in order with the keys.
                 app.keys.set_typing(json_field_bool(json, "typing"))
             } else if t == "restored" {
-                app.page_restored()
+                app.hold_frames()
                 app.tells.push(Tell.PageRestored { url: json_field_str(json, "url") })
             }
         }
@@ -330,7 +330,12 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
                 Web.decide(nav, 1)
             }
         }
-        .NavStarted { view } => { if view == app.page { app.tells.push(Tell.NavStarted) } }
+        .NavStarted { view } => {
+            if view == app.page {
+                app.hold_frames()
+                app.tells.push(Tell.NavStarted)
+            }
+        }
         .NavCommitted { view, url } => { if view == app.page { app.tells.push(Tell.NavCommitted { url }) } }
         .NavInPage { view, url } => { if view == app.page { app.tells.push(Tell.NavInPage { url }) } }
         .NavFinished { view } => {
@@ -347,6 +352,8 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
         }
         .NavFailed { view, url } => {
             if view == app.page {
+                // The document on screen stays.
+                if app.screen.held { app.present_page() }
                 app.tells.push(Tell.NavFailed { url })
             } else if view != app.engine {
                 worker_failed(mut app, view, "tmdr: the worker page failed to load $url")

@@ -44,6 +44,8 @@ export interface App {
   press(key: string, mods?: readonly Modifier[]): void;
   /** Moves the pointer to a pixel of the frame and clicks there, as an SGR mouse reports it in cells. */
   click(x: number, y: number): void;
+  /** Moves the pointer to a pixel of the frame with no button down. */
+  move(x: number, y: number): void;
   /** Turns the wheel over a pixel of the frame, one report for each tick. */
   wheel(x: number, y: number, direction: 'up' | 'down', ticks: number): void;
   resize(cols: number, rows: number): void;
@@ -56,6 +58,8 @@ export interface App {
   waitForFrame(predicate?: (frame: Frame) => boolean, timeoutMs?: number): Promise<Frame>;
   /** The latest frame once no other followed it for a moment, so that what comes next answers what the test does. */
   settle(quietMs?: number): Promise<Frame>;
+  /** Keeps every frame drawn from now on, until `stop`, which answers them in order. */
+  record(): { stop(): Frame[] };
 }
 
 const FIRST_FRAME_MS = 8000;
@@ -131,8 +135,12 @@ export function start(file: string, options: StartOptions = {}): App {
   const write = (bytes: string) => {
     if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
   };
+  let recorders: Frame[][] = [];
   const terminal = new Terminal({
     setup,
+    onFrame: (frame) => {
+      for (const frames of recorders) frames.push(frame);
+    },
     composes: true,
     placeholders: options.tmux === true,
     media: options.media,
@@ -194,6 +202,7 @@ export function start(file: string, options: StartOptions = {}): App {
     terminal,
     pid: pty.pid,
     click: (x, y) => write(mouse(35, x, y) + mouse(0, x, y) + mouse(0, x, y, 'm')),
+    move: (x, y) => write(mouse(35, x, y)),
     wheel: (x, y, direction, ticks) => write(mouse(direction === 'up' ? 64 : 65, x, y).repeat(ticks)),
     exited,
     output,
@@ -201,6 +210,16 @@ export function start(file: string, options: StartOptions = {}): App {
     press: (key, mods = []) => terminal.press([...mods, key].join('+')),
     resize: (cols, rows) => terminal.resize(cols, rows),
     signal: (name) => terminal.signal(name),
+    record() {
+      const frames: Frame[] = [];
+      recorders.push(frames);
+      return {
+        stop: () => {
+          recorders = recorders.filter((r) => r !== frames);
+          return frames;
+        },
+      };
+    },
     async settle(quietMs = 300) {
       await waitForFrame();
       const deadline = Date.now() + FIRST_FRAME_MS;
