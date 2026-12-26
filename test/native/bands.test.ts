@@ -152,3 +152,14 @@ describe('rows taken ahead of the scroll', () => {
     for (const line of after) if (line.includes(' before-settle')) expect(field(line, 'rows'), line).toBe(0);
   });
 });
+
+// 1010 pixels are no whole number of CSS pixels at four pixels each, as an odd width is none at two. Such a pane once
+// had no whole scale, so every tick was a resampled whole frame.
+test('a pane whose width is no whole number of CSS pixels scrolls with bands too', async () => {
+  const { a, log } = files();
+  const app = start(a, { terminal: 'light', size: { cols: 101, rows: 40 }, env: { PIXEL_DISPLAY_SCALE: '4', TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log } });
+  await app.settle();
+  await scrollAbout(app);
+  await app.settle();
+  expectBandsRight(log);
+});
