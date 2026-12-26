@@ -2,7 +2,7 @@
 
 This is the design for the native rewrite on the `experimental/blood-webview` branch. Two candidate designs were written independently and scored by a separate judge against one rubric (parity, speed, feasibility in Blood 0.0.23, boundaries, verification, simplicity). This one scored 23 against 18 and is the base. The other candidate kept the preview coordinator in Blood; four of its ideas are folded in here and listed in "Changes from the base candidate" below.
 
-**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), in the form section 6.2 describes, which differs from the plan. The watch rectangles of section 6.1 are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `native/README.md` lists what is not done.
+**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), as are rows taken ahead of a scroll (`ahead.blood`, section 6.5), in the form section 6.2 describes, which differs from the plan. The watch rectangles of section 6.1 are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `native/README.md` lists what is not done.
 
 ## Changes from the base candidate
 
@@ -198,6 +198,9 @@ void     web_insert_text(uint32_t view, const uint8_t *text, size_t);           
 
 // ---- frames ----
 int32_t  web_snapshot(uint32_t view, const WebRect *css_rect, uint8_t *rgba, size_t cap, WebFrameInfo *out);  // blocks 1–6 ms
+int32_t  web_peek(uint32_t view, …);                        // script, snapshot, script in one go, without blocking → Peeked
+int32_t  web_peek_take(uint64_t request, …);                // the row hashes of a finished peek; its pixels are in shared memory
+void     web_peek_stop(void);
 ```
 
 `plat.h`:
@@ -522,11 +525,16 @@ There is no paint event in WKWebView, so the page says when it changed. `page.js
 
 ### 6.2 Present: bands
 
-**What is built** (`bands.blood` is the model, `frames.blood` the driver, `present.blood` writes the commands). It differs from the plan below in four ways:
+**What is built** (`bands.blood` is the model, `frames.blood` the driver, `present.blood` writes the commands). It differs from the plan below in these ways:
 
-- A scroll of the root scroller is not found by comparing rows. The page says what changed with each dirt message (`kind`: `scroll`, `hover` or `change`) and where the pinned header ends (`pin`). When only the root scroller moved, the frame is made without a whole snapshot. Every image keeps which document rows its rows show, so the bands move to the new offset. Rows that no image holds come from a strip snapshot (`WKSnapshotConfiguration.rect`) of only those rows, about 1 ms for 80 device rows. Images that no band shows stay in the terminal, up to three panes of bytes, so scrolling back over them uploads nothing.
+- A scroll of the root scroller is not found by comparing rows. The page says what changed with each dirt message (`kind`: `scroll`, `rows` or `change`) and where the pinned header ends (`pin`). When only the root scroller moved, the frame is made without a whole snapshot. Every image keeps which document rows its rows show, so the bands move to the new offset. Rows that no image holds come from a strip snapshot (`WKSnapshotConfiguration.rect`) of only those rows, about 1 ms for 80 device rows. Images that no band shows stay in the terminal, up to four panes of bytes, so scrolling back over them uploads nothing.
+- Most scrolls need no snapshot at all, because the rows around the screen are taken ahead (`ahead.blood`, section 6.5).
 - A wheel tick is drawn before the page answers. The offset it will leave is predicted from the last answer and clamped to the largest offset. The strip snapshot goes into WebKit's queue after the `wheel()` call, so it shows the scrolled page. The answer confirms the prediction or corrects the next frame.
 - Any other change is a diff frame: a whole snapshot, row hashes (`shim/frame.c`) compared with what the terminal shows, and the changed runs uploaded as one image. A diff frame also runs 100 ms after the last change and corrects anything a scroll frame trusted that was not so (an image painted after its strip, an animated GIF). Rows it finds changed are dropped from the cache too. More than 24 bands make one whole image. When a strip would bring the count past 24, the thinnest neighbouring bands come again in the same strip.
+- When the page knows which rows changed (`rows`, with `y0` and `y1`), the diff frame is a snapshot of those rows and a margin of 16 CSS px. For a hover the rows come from the style sheet: `page.js` reads its `:hover` rules and finds the elements they style among those the pointer left and entered. A selector it cannot read counts as every row on the screen. An open popover and a scroller inside the page report their own box. Cached images forget only the rows that changed. The frame 100 ms later still compares the whole pane.
+- A frame that finds more than 12 bands 100 ms after the last change joins the thinnest neighbours, so the next changes find room under 24.
+- The snapshot is a whole number of device pixels per CSS pixel wide. A pane an odd number of pixels wide leaves its last column empty. A resampled snapshot has no rows that a scroll could move.
+- Writes to the tty wait for room with `select()`. macOS's `poll()` answers `POLLNVAL` at once for `/dev/tty`, and a loop around it uses a whole core until the terminal reads on.
 - Something pinned that floats over rows that scroll (the outline button while the header is hidden) is a separate image placed above the bands (`z=1`). Its columns are left out of the hashes of the rows it covers.
 
 Inside tmux (placeholders) and with `TMDR_FLAT=1` every frame is still one whole image. `TMDR_VERIFY_BANDS=1` composes the bands after every diff frame and logs the rows that differ from the snapshot. `TMDR_PERF_LOG` logs every frame. `scripts/perf` drives a Rex tab and reports from those logs.
@@ -553,7 +561,19 @@ Media, chosen once by the probe: `t=s` (a fresh POSIX shm object per upload, whi
 
 ### 6.3 Expected cost
 
-These are the design's estimates for the band presenter, written before it existed. Measured with `scripts/perf` in a 161×40 Rex tab (2898×1480 px, 2 device pixels per CSS pixel), median of 3 runs, at a load average of 5 to 7. A wheel tick of 40 px takes 1.2 to 1.3 ms of wall time on our side, of which about 0.55 ms is CPU and the rest is waiting for WebKit's strip snapshot. The first graphics byte reaches the tty 1.3 to 1.4 ms after the wheel report, against 3.7 to 4.0 ms for the Electron app. The tick uploads 0.93 MB (80 rows), or nothing when it scrolls back over cached rows. A whole snapshot, which hover and typing still take, is 3.5 to 5.5 ms.
+These are the design's estimates for the band presenter, written before it existed. Measured with `scripts/perf` in a 161×40 Rex tab (2898×1480 px, 2 device pixels per CSS pixel), median of 3 runs, at a load average of 5 to 7. Before rows were taken ahead, a wheel tick of 40 px took 1.2 to 1.3 ms of wall time on our side, and the first graphics byte reached the tty 1.3 to 1.4 ms after the wheel report, against 3.7 to 4.0 ms for the Electron app.
+
+With rows taken ahead, 40 ticks down and 40 up on README.md, 3 alternating runs, at a load average of 3.6 to 4.1:
+
+| | First version | Strip snapshots | Rows taken ahead |
+|---|---|---|---|
+| Wheel to first graphics byte, median | 8.9 to 9.7 ms | 1.1 to 1.3 ms | 0.1 ms |
+| CPU per tick, all frames with the settle | 10.8 to 11.4 ms | 0.40 to 0.42 ms | 0.05 ms |
+| CPU of a scroll frame, median | none, all whole | 0.39 to 0.41 ms | 0.013 ms |
+| CPU per tick of the whole tmdr process, the scroll and 2 s after | 13.4 to 14.3 ms | 2.8 to 3.0 ms | 2.7 to 3.0 ms |
+| CPU per tick of the WebContent process | 8.6 to 9.3 ms | 7.5 to 8.0 ms | 7.8 to 8.8 ms |
+
+The work of the snapshots moved off the tick, it did not go away. The WebContent process uses 80 to 90 ms of CPU per second for README.md's animated GIF, scrolling or not. A hover frame takes 1.0 to 1.1 ms, against 5.0 to 6.1 ms for a whole snapshot. A key typed into the outline's filter takes 5 to 10 ms, most of it WebKit's layout of the list.
 
 For a 1800×1656 px pane (11.9 MB of RGBA). "Measured" is from the spike or a probe; "estimate" is arithmetic on those.
 
@@ -570,9 +590,25 @@ One wheel tick is about 6–9 ms on our side, under one 120 Hz refresh. If a lar
 
 ### 6.4 Why not a view as tall as the document
 
-Rows past the view cannot be prefetched either. Probes on macOS 26: a snapshot rectangle below the view comes back blank. `obscuredContentInsets` gives the page the right `innerHeight`, fixed positions and largest offset, but WebKit does not paint the content under the inset into snapshots. The `_snapshotRect:` SPI does not exist. So a strip is taken when a scroll reveals it, after the scroll, in the same WebKit queue.
+Rows past the view cannot be snapshot while the view stays where it is. Probes on macOS 26: a snapshot rectangle below the view comes back blank. `obscuredContentInsets` gives the page the right `innerHeight`, fixed positions and largest offset, but WebKit does not paint the content under the inset into snapshots. The `_snapshotRect:` SPI does not exist. `WKSnapshotConfiguration._usesContentsRect` ignores the rectangle and paints the whole document. Section 6.5 scrolls the page there and back instead.
 
 A tall view makes scrolling free (move a crop, no WebKit work) and the coordinator's probe shows any rectangle of it renders in 1.3–3.7 ms. I rejected it: sticky and fixed elements pin to the view, so the header, the outline button and both popovers would need to be captured and placed as separate layers with their own hit-testing; `topLine`, `scrollToLine`, fragment jumps, `scroll-padding-top` and the outline's current section would all need a virtual scroll offset; a 32 MiB document is millions of pixels tall, so a viewport-sized fallback would have to exist anyway, and then there are two transports. The band presenter already brings a wheel tick under one refresh.
+
+### 6.5 Rows taken ahead
+
+While nothing else happens, `ahead.blood` fills the terminal with the rows a scroll would show next: a pane and a half in the direction of the last scroll, one pane the other way, in strips of 384 device rows.
+
+A strip is a peek (`web_peek`). Three calls go into WebKit's queue back to back: scroll the page to the strip, take a snapshot of its rectangle, scroll back. The pixels equal those of a real scroll. The snapshot covers 16 CSS px more above and below, and those rows are thrown away, because WebKit leaves out ink that reaches into the rectangle from a box outside it. The conversion to RGBA, the row hashes and the copy into shared memory run on a queue of their own. The main thread only sends the upload, about 0.02 ms for each strip. The image waits in the terminal without a placement.
+
+The page must not notice. While a peek is on, `page.js` keeps reporting the offset it had, reports no scroll at an offset the runtime already knows, and leaves the outline's current section alone. Each script answers the offset it saw, and the runtime throws a strip away when something else moved the page.
+
+- A tick over such rows is a list of placements. It goes out before the `wheel()` call to the page.
+- A strip starts 150 ms after the last change, scroll or key, one at a time, and never with a popover open, a button pressed or a frame waiting for its ack.
+- A change of kind `change` throws every strip away. One of kind `rows` drops the rows it names.
+- When the images exceed four panes, the one furthest from the window goes first. Four panes of 2898×1480 px are 67 MB in the terminal. The first version kept one pane, the version with strip snapshots three.
+- Taking rows ahead needs shared memory or temp files. With inline images (ssh) and inside tmux it is off. `TMDR_AHEAD=0` turns it off elsewhere, `TMDR_AHEAD=1` turns it on for inline images.
+
+A page that shows a cached or prepared row differently from what the terminal holds, such as an animated GIF, is right again 100 ms after the last change.
 
 ## 7. Flows
 

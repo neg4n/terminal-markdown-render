@@ -64,9 +64,11 @@ node scripts/rex-check.mjs [--clean-env]
 ## Not done yet
 
 - Only scrolling has been measured against the Electron app (DESIGN.md section 6.3). Start-up, hover and typing
-  have no comparison. Hover and typing take a whole snapshot (3.5 to 5.5 ms) and upload only the rows that changed.
-- An animated GIF moves only when a frame is taken for another reason. Scrolling can show a cached frame of it, which
-  the frame 100 ms after the last change replaces. The watch rectangles of DESIGN.md section 6.1 are not written.
+  have no comparison. A key typed into the outline's filter takes 5 to 10 ms, most of it WebKit's layout of the list.
+- Rows are taken ahead of a scroll only where images go by shared memory or temp files. Over ssh and inside tmux a
+  scroll waits for its snapshot. A page that was just opened or saved has none for the first 150 ms.
+- An animated GIF moves only when a frame is taken for another reason. Scrolling shows the frame of it that was
+  current when its rows were taken, which the frame 100 ms after the last change replaces. The watch rectangles of DESIGN.md section 6.1 are not written.
 - Inside tmux every frame is one whole image: the band presenter needs pixel offsets, which placeholders lack.
 - There is no shared-process mode. `TERMINAL_MARKDOWN_RENDER_SHARE=1`, which makes the Node CLI reuse one running
   Electron process, does nothing here: every run starts its own process.
