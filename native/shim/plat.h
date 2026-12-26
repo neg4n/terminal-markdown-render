@@ -79,4 +79,10 @@ void plat_sleep_ms(uint32_t ms);
 int64_t plat_tty_ask(int32_t in_fd, int32_t out_fd, const uint8_t *query, size_t len, uint8_t end, uint8_t *out,
                      size_t cap, uint32_t timeout_ms);
 
+// ---- frames (frame.c)
+int32_t plat_log_open(const uint8_t *path, size_t len);  // O_APPEND, truncated first; the fd or -1
+double plat_cpu_ms(void);  // this thread's CPU time
+// The hash of each of `rows` rows from row `from` of a `w`-pixel-wide RGBA image into out[0 .. rows); 0 past `len`.
+void plat_row_hashes(const uint8_t *rgba, size_t len, uint32_t w, uint32_t from, uint64_t *out, size_t rows);
+
 #endif

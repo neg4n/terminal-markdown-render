@@ -57,6 +57,9 @@ extern service Plat {
     fn write_path(path: [u8], data: [u8]) -> i32 = "plat_write_path"
     fn hostname(mut out: [u8]) -> i64 = "plat_hostname"
     fn sleep_ms(ms: u32) = "plat_sleep_ms"
+    fn log_open(path: [u8]) -> i32 = "plat_log_open"
+    fn cpu_ms() -> f64 = "plat_cpu_ms"
+    fn row_hashes(rgba: [u8], w: u32, from: u32, mut out: [u64]) = "plat_row_hashes"
     fn tty_ask(in_fd: i32, out_fd: i32, query: [u8], end: u8, mut out: [u8], timeout_ms: u32) -> i64 = "plat_tty_ask"
 }
 

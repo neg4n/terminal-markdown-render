@@ -4,12 +4,15 @@
 #   in  <n> wheel=<k> press=<k>   bytes from the terminal (keys, mouse), wheel ticks and button presses counted
 #   img <bytes> <ctrl>            one Kitty graphics command from the app (control keys only)
 #   ok  <text>                    a Kitty graphics reply from the terminal
+#   t0  <ms>                      the first line: the start, in time.monotonic ms
 import os, pty, select, sys, time, termios, tty, fcntl, struct, signal, re
 
 log = open(sys.argv[1], "w", buffering=1)
 cmd = sys.argv[sys.argv.index("--") + 1:]
 t0 = time.monotonic()
 def now(): return f"{(time.monotonic() - t0) * 1000:.1f}"
+# The start on the clock the app's TMDR_PERF_LOG uses (mach_absolute_time, which time.monotonic reads on macOS).
+log.write(f"0.0 t0 {t0 * 1000:.3f}\n")
 
 def winsize(fd):
     return fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
