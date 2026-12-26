@@ -89,6 +89,18 @@ pub fn Bands.invalidate(mut b: Bands) {
     for i in 0..b.imgs.len() { b.imgs[i].cacheable = false }
 }
 
+/// Document rows [d0, d1) showed something else than the page has now (an image that painted late, say): no cached
+/// image that holds any of them counts any more.
+pub fn Bands.forget_docs(mut b: Bands, d0: i64, d1: i64) {
+    for i in 0..b.imgs.len() {
+        for seg in b.imgs[i].segs {
+            let from = seg.doc + seg.pinned.to_i64()
+            let to = seg.doc + seg.h.to_i64()
+            if from < d1 && d0 < to { b.imgs[i].cacheable = false }
+        }
+    }
+}
+
 pub fn Bands.new_image_id(mut b: Bands) -> u32 {
     let id = b.next_img
     b.next_img = if b.next_img >= 4000000000 { FIRST_BAND_IMAGE } else { b.next_img + 1 }

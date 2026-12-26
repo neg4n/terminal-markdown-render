@@ -11,6 +11,8 @@ log = os.path.join(logdir, f"{name}.log")
 drv = open(os.path.join(logdir, f"{name}.drive"), "w", buffering=1)
 cwd = os.environ.get("RUN_CWD", os.getcwd())
 TICKS, GAP = int(os.environ.get("TICKS", "40")), float(os.environ.get("GAP", "0.033"))
+# UP=N: after the ticks down, N ticks back up, for scrolling back over rows already shown.
+UP = int(os.environ.get("UP", "0"))
 
 # EXTRA_ENV="A=1 B=2" passes more settings to the command (TMDR_VERIFY_BANDS=1, ...).
 extra_env = "".join(f"{kv} " for kv in os.environ.get("EXTRA_ENV", "").split() if "=" in kv)
@@ -36,6 +38,9 @@ try:
     mark("scroll-start")
     for i in range(TICKS):
         subprocess.run(["rex", "send", "-b", block, "\x1b[<65;1400;700M"], check=True)
+        time.sleep(GAP)
+    for i in range(UP):
+        subprocess.run(["rex", "send", "-b", block, "\x1b[<64;1400;700M"], check=True)
         time.sleep(GAP)
     mark("scroll-end")
     time.sleep(2)
