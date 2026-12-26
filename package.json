@@ -39,6 +39,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:native": "tsc -p test/native && vitest run --config test/native/vitest.config.mts",
     "test:e2e": "pnpm build && tsc -p test/e2e && e2e run",
     "test:e2e:update": "pnpm build && e2e run --update-snapshots",
     "changeset": "changeset"

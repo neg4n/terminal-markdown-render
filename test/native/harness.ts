@@ -1,0 +1,206 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { spawn } from '@lydell/node-pty';
+import { onTestFinished } from 'vitest';
+
+import { DEFAULT_SETUP, Terminal } from '../e2e/support/terminal.ts';
+import type { Background, Frame } from '../e2e/support/terminal.ts';
+
+// The native binary in a pseudo-terminal that the fake terminal of the e2e tests reads and answers.
+
+export const ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+export interface Size {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+export type Modifier = 'ctrl' | 'alt' | 'shift';
+
+export interface StartOptions {
+  readonly terminal?: Background;
+  readonly size?: Size;
+  readonly env?: Readonly<Record<string, string>>;
+  /** Arguments before the file. */
+  readonly args?: readonly string[];
+}
+
+export interface App {
+  readonly terminal: Terminal;
+  press(key: string, mods?: readonly Modifier[]): void;
+  resize(cols: number, rows: number): void;
+  signal(name: NodeJS.Signals): void;
+  /** The exit code, or minus the signal's number when a signal ended the process before it could exit. */
+  readonly exited: Promise<number>;
+  /** Everything the app wrote, image data included. */
+  output(): string;
+  /** The first frame, from the latest one on, that satisfies `predicate`. */
+  waitForFrame(predicate?: (frame: Frame) => boolean, timeoutMs?: number): Promise<Frame>;
+  /** The latest frame once no other followed it for a moment, so that what comes next answers what the test does. */
+  settle(quietMs?: number): Promise<Frame>;
+}
+
+const FIRST_FRAME_MS = 8000;
+const POLL_MS = 10;
+
+export function binary(): string {
+  const file = path.resolve(ROOT, process.env.TMDR_BIN || path.join('native', 'build', 'tmdr'));
+  if (!fs.existsSync(file)) {
+    throw new Error(`no tmdr binary at ${file}. Build it with \`pnpm build:native\`, or set TMDR_BIN to one.`);
+  }
+  return file;
+}
+
+/** A directory of the test's own, removed when it ends. Short, so that a socket path inside it fits 103 bytes. */
+export function tempDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync('/tmp/tmdr-'));
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A document in a directory of its own. */
+export function document(name: string, text: string): string {
+  const file = path.join(tempDir(), name);
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+// Nothing of the surrounding terminal is passed on: with it, a binary that wrongly decides to open a pane would open
+// one next to whoever runs the tests.
+function environment(extra: Readonly<Record<string, string>> = {}): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? '',
+    HOME: os.homedir(),
+    TMPDIR: os.tmpdir(),
+    LANG: 'en_US.UTF-8',
+    TERM: 'xterm-kitty',
+    XDG_STATE_HOME: path.join(tempDir(), 'state'),
+    // Two device pixels to a CSS pixel on every machine, so a page lays out the same everywhere.
+    PIXEL_DISPLAY_SCALE: '2',
+    ...extra,
+  };
+}
+
+/** Runs the binary with pipes rather than a terminal, for what it prints and exits with. */
+export function run(args: readonly string[], cwd: string = ROOT) {
+  const result = spawnSync(binary(), args, {
+    cwd,
+    env: environment(),
+    timeout: 10_000,
+    killSignal: 'SIGKILL',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.error) throw new Error(`tmdr ${args.join(' ')}: ${result.error.message}`);
+  return { status: result.status, stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
+}
+
+/** Starts the binary on a file in a terminal; the process is killed when the test ends. */
+export function start(file: string, options: StartOptions = {}): App {
+  const setup = { ...DEFAULT_SETUP, ...options.size, background: options.terminal ?? DEFAULT_SETUP.background };
+  const chunks: string[] = [];
+  let code: number | undefined;
+
+  const pty = spawn(binary(), [...(options.args ?? []), file], {
+    cols: setup.cols,
+    rows: setup.rows,
+    cwd: path.dirname(file),
+    encoding: null,
+    env: environment(options.env),
+  });
+  const terminal = new Terminal({
+    setup,
+    composes: true,
+    send: (bytes) => {
+      if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
+    },
+    exitCode: () => code,
+    resize: (cols, rows) => pty.resize(cols, rows),
+    signal: (name) => process.kill(pty.pid, name),
+  });
+  pty.onData((chunk) => {
+    const bytes = Buffer.from(chunk);
+    chunks.push(bytes.toString('latin1'));
+    terminal.receive(bytes);
+  });
+  const exited = new Promise<number>((resolve) => {
+    pty.onExit(({ exitCode, signal }) => {
+      code = signal ? -signal : exitCode;
+      resolve(code);
+    });
+  });
+  onTestFinished(async () => {
+    if (code === undefined) pty.kill('SIGKILL');
+    await within(exited, 2000, 'the process to die after SIGKILL');
+  });
+
+  const output = () => chunks.join('');
+
+  // Why a wait failed: what the app drew and the last of what it said.
+  const state = () => {
+    const frame = terminal.frame();
+    const drawn = frame ? `${terminal.frames} frames, the latest ${frame.width}x${frame.height}` : 'no frame';
+    const ended = code === undefined ? 'still running' : `exited with ${code}`;
+    return `${drawn}; ${ended}; output ends ${JSON.stringify(terminal.output().slice(-400))}`;
+  };
+
+  const waitForFrame = async (predicate: (frame: Frame) => boolean = () => true, timeoutMs = FIRST_FRAME_MS) => {
+    const deadline = Date.now() + timeoutMs;
+    let seen = 0;
+    for (;;) {
+      if (terminal.frames > seen) {
+        seen = terminal.frames;
+        const frame = terminal.frame();
+        if (frame && predicate(frame)) return frame;
+      }
+      if (code !== undefined || Date.now() > deadline) {
+        throw new Error(`no such frame within ${timeoutMs} ms: ${state()}`);
+      }
+      await sleep(POLL_MS);
+    }
+  };
+
+  return {
+    terminal,
+    exited,
+    output,
+    waitForFrame,
+    press: (key, mods = []) => terminal.press([...mods, key].join('+')),
+    resize: (cols, rows) => terminal.resize(cols, rows),
+    signal: (name) => terminal.signal(name),
+    async settle(quietMs = 300) {
+      await waitForFrame();
+      const deadline = Date.now() + FIRST_FRAME_MS;
+      let frames = terminal.frames;
+      let since = Date.now();
+      while (Date.now() - since < quietMs) {
+        if (Date.now() > deadline) throw new Error(`frames never stopped: ${state()}`);
+        await sleep(POLL_MS);
+        if (terminal.frames !== frames) {
+          frames = terminal.frames;
+          since = Date.now();
+        }
+      }
+      return waitForFrame();
+    },
+  };
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The promise's value, or an error that names what did not happen in time. */
+export async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`waited ${ms} ms for ${what}`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
