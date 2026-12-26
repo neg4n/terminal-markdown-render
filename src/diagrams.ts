@@ -1,11 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
-
 import type { Diagram } from "./drawings";
 import { hiddenWindow } from "./hidden-window";
+import type { WindowPort } from "./hidden-window";
 import { createTextSet } from "./lru";
 import { TOO_SLOW_BUDGET } from "./queue";
 import type { ColorScheme } from "./scheme";
@@ -23,14 +18,14 @@ const MAX_DIAGRAM_LENGTH = 50_000;
 const START_UP_MS = 15_000;
 const DRAW_MS = 10_000;
 
-export function createDiagrams(): Diagrams {
+// window opens a page with Mermaid loaded as the global mermaid, and nothing else allowed to load.
+export function createDiagrams(window: WindowPort): Diagrams {
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
   let drawn = 0;
   const drawer = hiddenWindow<DiagramCall, string | null>({
     says: { off: "Mermaid diagrams are off", timedOut: "a Mermaid diagram timed out" },
     doing: { startingUp: "starting the diagram window", calling: "drawing a diagram" },
-    open: openDrawer,
-    load: loadDrawer,
+    window,
     startUpMs: START_UP_MS,
     callMs: DRAW_MS,
     script: ({ code, scheme }) => {
@@ -64,37 +59,4 @@ function renderScript(code: string, scheme: ColorScheme, id: string): string {
     document.body.replaceChildren();
   }
 })()`;
-}
-
-function openDrawer(): BrowserWindow {
-  const window = new BrowserWindow({ show: false, webPreferences: { partition: "diagrams" } });
-  window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !details.url.startsWith("file:") });
-  });
-  return window;
-}
-
-async function loadDrawer(window: BrowserWindow): Promise<Electron.WebContents> {
-  try {
-    await window.loadFile(drawerPage());
-    const ready: unknown = await window.webContents.executeJavaScript(`typeof mermaid === "object"`);
-    if (ready !== true) throw new Error("the Mermaid bundle did not load");
-    return window.webContents;
-  } catch (error) {
-    if (!window.isDestroyed()) window.destroy();
-    throw error;
-  }
-}
-
-const DRAWER_CSP = "default-src 'none'; script-src file:; style-src 'unsafe-inline'";
-
-function drawerPage(): string {
-  const bundle = path.join(__dirname, "vendor", "mermaid", "mermaid.min.js");
-  const file = path.join(app.getPath("userData"), "diagrams.html");
-  fs.writeFileSync(
-    file,
-    `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${DRAWER_CSP}">` +
-      `<title>diagrams</title><body></body><script src="${pathToFileURL(bundle).href}"></script>`,
-  );
-  return file;
 }

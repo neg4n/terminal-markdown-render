@@ -1,10 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-
-import { app, BrowserWindow } from "@zenbu-labs/pixel/electron";
-
 import type { Highlight, Span } from "./code-colours";
 import { hiddenWindow } from "./hidden-window";
+import type { WindowPort } from "./hidden-window";
 import { createTextSet } from "./lru";
 import { splitByLength, TOO_SLOW_BUDGET } from "./queue";
 
@@ -18,13 +14,13 @@ const MAX_CALL_LENGTH = MAX_CODE_LENGTH;
 const START_UP_MS = 15_000;
 const LEX_MS = 10_000;
 
-export function createHighlighter(): Highlighter {
+// window opens a page where a global lex(code) resolves with gpu-lexer's spans for code, its pipeline already set up.
+export function createHighlighter(window: WindowPort): Highlighter {
   const tooSlow = createTextSet(TOO_SLOW_BUDGET);
   const lexer = hiddenWindow<readonly string[], Span[][]>({
     says: { off: "code highlighting is off", timedOut: "code highlighting timed out" },
     doing: { startingUp: "starting the lexer", calling: "lexing" },
-    open: openLexer,
-    load: loadLexer,
+    window,
     startUpMs: START_UP_MS,
     callMs: LEX_MS,
     script: lexScript,
@@ -60,46 +56,6 @@ function lexScript(codes: readonly string[]): string {
 
 function totalLength(codes: readonly string[]): number {
   return codes.reduce((total, code) => total + code.length, 0);
-}
-
-function openLexer(): BrowserWindow {
-  return new BrowserWindow({ show: false, webPreferences: { partition: "highlighter" } });
-}
-
-async function loadLexer(window: BrowserWindow): Promise<Electron.WebContents> {
-  try {
-    // gpu-lexer needs WebGPU, which only exists in a secure context; a file:// page is one, data: and about:blank are not.
-    await window.loadFile(blankPage());
-    const bundle = await lexerBundle();
-    // gpu-lexer has no ready signal, so a one-character lex sets up its pipeline before the first call.
-    await window.webContents.executeJavaScript(
-      `import("data:text/javascript;base64,${bundle}").then(async (lexer) => {
-  globalThis.lex = lexer.parse;
-  await lexer.parse("x");
-})`,
-    );
-    return window.webContents;
-  } catch (error) {
-    if (!window.isDestroyed()) window.destroy();
-    throw error;
-  }
-}
-
-let bundleRead: Promise<string> | undefined;
-
-// A replacement window reuses the bundle the first one read; a failed read is tried again next time.
-function lexerBundle(): Promise<string> {
-  bundleRead ??= fs.promises.readFile(require.resolve("gpu-lexer"), "base64").catch((error: unknown) => {
-    bundleRead = undefined;
-    throw error;
-  });
-  return bundleRead;
-}
-
-function blankPage(): string {
-  const file = path.join(app.getPath("userData"), "highlighter.html");
-  fs.writeFileSync(file, "<!doctype html><title>highlighter</title>");
-  return file;
 }
 
 function toSpanLists(value: unknown, codes: readonly string[]): Span[][] {

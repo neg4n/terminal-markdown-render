@@ -1,9 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-
 import type { MarkedExtension, RendererThis, Token, Tokens } from "marked";
 
 import { escapeHtml } from "./html";
+import { KATEX_FILES } from "./katex-files";
 import { lazy } from "./lazy";
 import { createRenderCache, textLength, type Renders } from "./lru";
 import { pageOf, type PageWriting } from "./page-writing";
@@ -185,13 +183,10 @@ export function mathStyle(): Promise<string> {
 }
 
 async function embedFonts(): Promise<string> {
-  const dist = path.dirname(require.resolve("katex"));
-  const css = await fs.promises.readFile(path.join(dist, "katex.min.css"), "utf8");
+  const css = await KATEX_FILES.css();
   const fonts = new Map<string, string>();
   for (const [, file] of css.matchAll(FONT_SOURCES)) {
-    if (file !== undefined && !fonts.has(file)) {
-      fonts.set(file, await fs.promises.readFile(path.join(dist, "fonts", file), "base64"));
-    }
+    if (file !== undefined && !fonts.has(file)) fonts.set(file, await KATEX_FILES.font(file));
   }
   return css.replace(FONT_SOURCES, (_sources, file: string) => `src:url(data:font/woff2;base64,${fonts.get(file)}) format("woff2")`);
 }

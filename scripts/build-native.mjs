@@ -1,0 +1,110 @@
+// Builds what the native runtime embeds, into native/gen/ (native/DESIGN.md, section 8):
+//   engine.js      src/engine/main.ts as one IIFE for the engine view, with node:fs, node:path, node:url, node:os and
+//                  node:net aliased to src/engine/node-*.ts, `process` from src/engine/node-process.ts, and KaTeX's
+//                  stylesheet and fonts built in
+//   engine.html    the engine view's document; the runtime evaluates engine.js in it
+//   page.js        the page view's user script (src/engine/page-js.ts)
+//   lexer.js       gpu-lexer as an IIFE that sets the global lex(code)
+//   mermaid.min.js Mermaid, as the Electron app vendors it
+//   SKILL.md       the agent guidelines tmdr --skill prints
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { build } from "esbuild";
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const out = path.join(root, "native", "gen");
+const require = createRequire(path.join(root, "package.json"));
+const katexDist = path.dirname(require.resolve("katex"));
+const engine = (file) => path.join(root, "src", "engine", file);
+
+const NODE_MODULES = { fs: "node-fs.ts", path: "node-path.ts", url: "node-url.ts", os: "node-os.ts", net: "node-net.ts" };
+
+const engineModules = {
+  name: "tmdr-engine-modules",
+  setup(build) {
+    build.onResolve({ filter: /^node:(fs|path|url|os|net)$/ }, ({ path: name }) => ({
+      path: engine(NODE_MODULES[name.slice("node:".length)]),
+    }));
+    build.onResolve({ filter: /^node:/ }, ({ path: name, importer }) => ({
+      errors: [{ text: `${name}, imported by ${path.relative(root, importer)}, has no engine module` }],
+    }));
+    // src/katex-files.ts reads the katex package from disk; the engine has its files built in.
+    build.onResolve({ filter: /\/katex-files$/ }, ({ importer }) =>
+      importer === engine("katex-files.ts") ? undefined : { path: engine("katex-files.ts") },
+    );
+    build.onResolve({ filter: /^katex\/dist\/katex\.min\.css$/ }, () => ({ path: path.join(katexDist, "katex.min.css") }));
+    build.onResolve({ filter: /^tmdr:katex-fonts$/ }, () => ({ path: "katex-fonts", namespace: "tmdr" }));
+    build.onLoad({ filter: /^katex-fonts$/, namespace: "tmdr" }, () => {
+      const fonts = Object.fromEntries(
+        fs
+          .readdirSync(path.join(katexDist, "fonts"))
+          .filter((file) => file.endsWith(".woff2"))
+          .map((file) => [file, fs.readFileSync(path.join(katexDist, "fonts", file)).toString("base64")]),
+      );
+      return { contents: `export default ${JSON.stringify(fonts)};`, loader: "js" };
+    });
+    // The Electron app's modules must not reach the engine.
+    build.onResolve({ filter: /^@zenbu-labs\/pixel/ }, ({ path: name, importer, kind }) => ({
+      errors: [{ text: `${name} (${kind}) is imported by ${path.relative(root, importer)}` }],
+    }));
+  },
+};
+
+const browser = { bundle: true, format: "iife", platform: "browser", target: "safari18", charset: "utf8", logLevel: "warning" };
+
+async function buildEngine() {
+  await build({
+    ...browser,
+    entryPoints: [engine("main.ts")],
+    outfile: path.join(out, "engine.js"),
+    plugins: [engineModules],
+    inject: [engine("node-process.ts")],
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".css": "text" },
+    legalComments: "none",
+  });
+}
+
+// page.js is text: pageApi and pageNative stringified, as page-script.ts's INSTALL is. The module that makes the text
+// is bundled for Node and run here.
+async function buildPageScript() {
+  const cache = path.join(root, "node_modules", ".cache", "tmdr-native");
+  fs.mkdirSync(cache, { recursive: true });
+  const bundled = path.join(cache, "page-js.cjs");
+  await build({
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    target: "node22",
+    entryPoints: [engine("page-js.ts")],
+    outfile: bundled,
+    logLevel: "warning",
+  });
+  delete require.cache[bundled];
+  const { PAGE_SCRIPT } = require(bundled);
+  fs.writeFileSync(path.join(out, "page.js"), PAGE_SCRIPT);
+}
+
+async function buildLexer() {
+  await build({
+    ...browser,
+    stdin: { contents: `import { parse } from "gpu-lexer";\nglobalThis.lex = parse;\n`, resolveDir: root, loader: "js" },
+    outfile: path.join(out, "lexer.js"),
+  });
+}
+
+function copyFiles() {
+  fs.copyFileSync(path.join(root, "node_modules", "mermaid", "dist", "mermaid.min.js"), path.join(out, "mermaid.min.js"));
+  fs.copyFileSync(path.join(root, "skills", "terminal-markdown-render", "SKILL.md"), path.join(out, "SKILL.md"));
+  fs.writeFileSync(path.join(out, "engine.html"), `<!doctype html><meta charset="utf-8"><title>tmdr engine</title>\n`);
+}
+
+fs.mkdirSync(out, { recursive: true });
+await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
+copyFiles();
+for (const file of fs.readdirSync(out).sort()) {
+  console.log(`native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);
+}

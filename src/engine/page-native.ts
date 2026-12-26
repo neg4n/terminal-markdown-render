@@ -1,0 +1,252 @@
+// What the page view of the native runtime adds to pageApi. Like pageApi it is stringified into the page script
+// (native/gen/page.js, built from page-js.ts), so it refers to nothing outside its own body.
+
+export interface PageNativeIds {
+  // The outline popover, whose links name the sections.
+  outline: string;
+  // The class that marks the outline entry of the section at the top, where :target-current does not exist.
+  currentClass: string;
+  // The message handler of the page script's world.
+  handler: string;
+}
+
+export interface Scrolled {
+  // The root scroller's offset, in CSS pixels.
+  sx: number;
+  sy: number;
+}
+
+export type Cursor = "pointer" | "text" | "default";
+
+export interface PageNative {
+  // Scrolls what a wheel at (x, y) would scroll: the nearest scroller under the point that can move that way, then its
+  // ancestors, then the root. Returns the root's offset afterwards.
+  wheel(x: number, y: number, dx: number, dy: number): Scrolled;
+  // The cursor a browser would show over (x, y).
+  pointer(x: number, y: number): Cursor;
+  // The selected text, in a text field or in the page.
+  selection(): string;
+}
+
+// The page view's globals. Declared here, for this module only.
+declare const webkit: { messageHandlers: Record<string, { postMessage(message: unknown): void } | undefined> };
+
+export function pageNative(ids: PageNativeIds): PageNative {
+  const EDGE = 0.5;
+
+  function post(message: { t: string } & Record<string, unknown>): void {
+    try {
+      webkit.messageHandlers[ids.handler]?.postMessage(message);
+    } catch {
+      // A page torn down mid-call has no handler left to tell.
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- dirt
+  // Whatever may have changed what the page shows. Many events in one task send one message.
+  let dirtQueued = false;
+  function dirty(): void {
+    if (dirtQueued) return;
+    dirtQueued = true;
+    queueMicrotask(() => {
+      dirtQueued = false;
+      post({ t: "dirt", sx: scrollX, sy: scrollY });
+    });
+  }
+
+  const DIRT_EVENTS = [
+    "scroll",
+    "mouseover",
+    "mouseout",
+    "focusin",
+    "focusout",
+    "input",
+    "toggle",
+    "load",
+    "error",
+    "selectionchange",
+    "transitionrun",
+    "transitionstart",
+    "transitionend",
+    "transitioncancel",
+    "animationstart",
+    "animationiteration",
+    "animationend",
+    "animationcancel",
+    "hashchange",
+  ];
+  for (const type of DIRT_EVENTS) {
+    // Capture: scroll, toggle, load and error do not bubble.
+    document.addEventListener(type, dirty, { capture: true, passive: true });
+  }
+  addEventListener("hashchange", dirty, { passive: true });
+  new MutationObserver(dirty).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+
+  // WebKit restores an earlier document from its page cache without loading it, so this script does not run again.
+  addEventListener("pageshow", (event) => {
+    if (event.persisted) post({ t: "restored", url: location.href });
+  });
+
+  // ---------------------------------------------------------------------------------------------- the current section
+  // Chromium marks the outline entry of the section at the top with :target-current (scroll-target-group). Elsewhere
+  // the entry gets ids.currentClass: the last section whose heading is at or above the top edge, or the first.
+  if (!CSS.supports("selector(:target-current)")) {
+    let shown: Element | null = null;
+    let queued = false;
+    const observed = new Set<Element>();
+    const targets = new IntersectionObserver(() => mark());
+
+    const targetOf = (link: Element): Element | null => {
+      const href = link.getAttribute("href") ?? "";
+      if (!href.startsWith("#")) return null;
+      try {
+        return document.getElementById(decodeURIComponent(href.slice(1)));
+      } catch {
+        return null;
+      }
+    };
+
+    const current = (): Element | null => {
+      const outline = document.getElementById(ids.outline);
+      if (!outline) return null;
+      const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      let found: Element | null = null;
+      let first: Element | null = null;
+      for (const link of outline.querySelectorAll("a[href]")) {
+        const target = targetOf(link);
+        if (!target) continue;
+        if (!observed.has(target)) {
+          observed.add(target);
+          targets.observe(target);
+        }
+        first ??= link;
+        if (target.getBoundingClientRect().top <= edge + 1) found = link;
+      }
+      return found ?? first;
+    };
+
+    const mark = (): void => {
+      queued = false;
+      const next = current();
+      if (next === shown) return;
+      shown?.classList.remove(ids.currentClass);
+      next?.classList.add(ids.currentClass);
+      shown = next;
+    };
+
+    const markSoon = (): void => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(mark);
+    };
+
+    document.addEventListener("scroll", markSoon, { capture: true, passive: true });
+    addEventListener("resize", markSoon, { passive: true });
+    // A patch replaces headings: forget the ones that left, and look again.
+    new MutationObserver(() => {
+      for (const target of observed) {
+        if (target.isConnected) continue;
+        targets.unobserve(target);
+        observed.delete(target);
+      }
+      markSoon();
+    }).observe(document.body ?? document.documentElement, { subtree: true, childList: true });
+    mark();
+  }
+
+  // ---------------------------------------------------------------------------------------------- wheel
+  type Axis = "x" | "y";
+
+  function scrollable(element: Element, axis: Axis): boolean {
+    const style = getComputedStyle(element);
+    const overflow = axis === "x" ? style.overflowX : style.overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") return false;
+    return axis === "x" ? element.scrollWidth > element.clientWidth : element.scrollHeight > element.clientHeight;
+  }
+
+  function canMove(element: Element, axis: Axis, delta: number): boolean {
+    if (delta === 0 || !scrollable(element, axis)) return false;
+    const at = axis === "x" ? element.scrollLeft : element.scrollTop;
+    const room =
+      axis === "x" ? element.scrollWidth - element.clientWidth - at : element.scrollHeight - element.clientHeight - at;
+    return delta < 0 ? at > EDGE : room > EDGE;
+  }
+
+  // overscroll-behavior other than auto keeps a scroller's leftover delta from its ancestors.
+  function stopsChaining(element: Element, axis: Axis): boolean {
+    const style = getComputedStyle(element);
+    const behavior = axis === "x" ? style.overscrollBehaviorX : style.overscrollBehaviorY;
+    return behavior !== "" && behavior !== "auto" && scrollable(element, axis);
+  }
+
+  function parentOf(element: Element): Element | null {
+    if (element.parentElement) return element.parentElement;
+    const root = element.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+  }
+
+  function wheel(x: number, y: number, dx: number, dy: number): Scrolled {
+    const root = document.scrollingElement ?? document.documentElement;
+    let left = dx;
+    let top = dy;
+    for (let element = document.elementFromPoint(x, y); element && (left !== 0 || top !== 0); element = parentOf(element)) {
+      if (element === root || element === document.body) break;
+      // A scroller that can move takes the whole delta of that axis, as a browser latches a gesture to one scroller.
+      const byX = canMove(element, "x", left) ? left : 0;
+      const byY = canMove(element, "y", top) ? top : 0;
+      if (byX !== 0 || byY !== 0) element.scrollBy({ left: byX, top: byY, behavior: "instant" });
+      left = byX !== 0 || stopsChaining(element, "x") ? 0 : left;
+      top = byY !== 0 || stopsChaining(element, "y") ? 0 : top;
+    }
+    if (left !== 0 || top !== 0) scrollBy({ left, top, behavior: "instant" });
+    return { sx: scrollX, sy: scrollY };
+  }
+
+  // ---------------------------------------------------------------------------------------------- pointer
+  const TEXT_FIELDS =
+    'textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]), ' +
+    'input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], ' +
+    'input[type="password"], input[type="number"]';
+
+  function overText(x: number, y: number): boolean {
+    const range = document.caretRangeFromPoint(x, y);
+    const node = range?.startContainer;
+    if (!range || !node || node.nodeType !== Node.TEXT_NODE) return false;
+    const length = node.textContent?.length ?? 0;
+    const around = document.createRange();
+    around.setStart(node, Math.max(0, range.startOffset - 1));
+    around.setEnd(node, Math.min(length, range.startOffset + 1));
+    for (const rect of around.getClientRects()) {
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+    }
+    return false;
+  }
+
+  function pointer(x: number, y: number): Cursor {
+    const element = document.elementFromPoint(x, y);
+    if (!element) return "default";
+    const style = getComputedStyle(element);
+    if (style.cursor === "pointer") return "pointer";
+    if (style.cursor === "text" || style.cursor === "vertical-text") return "text";
+    if (style.cursor !== "auto") return "default";
+    if (element.closest("a[href]")) return "pointer";
+    if (element.closest(TEXT_FIELDS)) return "text";
+    if (style.userSelect === "none" || style.webkitUserSelect === "none") return "default";
+    return overText(x, y) ? "text" : "default";
+  }
+
+  // ---------------------------------------------------------------------------------------------- selection
+  function selection(): string {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      const { selectionStart, selectionEnd, value } = active;
+      if (selectionStart !== null && selectionEnd !== null && selectionEnd > selectionStart) {
+        return value.slice(selectionStart, selectionEnd);
+      }
+    }
+    return getSelection()?.toString() ?? "";
+  }
+
+  post({ t: "ready", url: location.href });
+  return { wheel, pointer, selection };
+}

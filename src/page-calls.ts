@@ -1,5 +1,3 @@
-import type { WebViewHandle } from "@zenbu-labs/pixel";
-
 import { copyHref } from "./page-links";
 import { applyPatch, CLOSE_OUTLINE, GENERATION, INSTALL, scrollToLine, showTabs, TOP_LINE, TYPING } from "./page-script";
 import type { Patch } from "./plan";
@@ -8,18 +6,30 @@ const CALL_MS = 500;
 const PATCH_MS = 2000;
 const COPIED_MS = 2000;
 
-// webContents.executeJavaScript holds a call until the page and its images have loaded, so calls go to the main
-// frame, which runs them at once.
+// The page view as PageCalls uses it: Electron's webContents in pane.ts, the native runtime's page view in the engine.
+export interface PagePort {
+  // Runs a script in the page and resolves with its value, a promise's value once it settles. Throws or rejects when
+  // the view is gone.
+  run(script: string): Promise<unknown>;
+  // Throws when the view is gone.
+  reload(): void;
+  // Whether a navigation of the page view is still in flight.
+  isLoading(): boolean;
+  // A navigation to another document started, and the new document was parsed.
+  onDocumentStarted(listener: () => void): void;
+  onDocumentParsed(listener: () => void): void;
+}
+
 export class PageCalls {
-  readonly #view: WebViewHandle;
+  readonly #view: PagePort;
   #parsed = false;
 
-  constructor(view: WebViewHandle) {
+  constructor(view: PagePort) {
     this.#view = view;
-    view.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
-      if (isMainFrame && !isSameDocument) this.#parsed = false;
+    view.onDocumentStarted(() => {
+      this.#parsed = false;
     });
-    view.webContents.on("dom-ready", () => {
+    view.onDocumentParsed(() => {
       this.#parsed = true;
     });
   }
@@ -62,7 +72,7 @@ export class PageCalls {
   }
 
   isParsing(): boolean {
-    return this.#view.webContents.isLoading() && !this.#parsed;
+    return this.#view.isLoading() && !this.#parsed;
   }
 
   reload(): void {
@@ -76,7 +86,7 @@ export class PageCalls {
         clearTimeout(timer);
         resolve(value);
       };
-      const sent = unlessDestroyed(() => this.#view.webContents.mainFrame.executeJavaScript(script));
+      const sent = unlessDestroyed(() => this.#view.run(script));
       if (sent === undefined) answer(unanswered);
       else sent.then((answered: unknown) => answer(read(answered)), () => answer(unanswered));
     });
