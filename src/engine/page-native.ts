@@ -14,6 +14,8 @@ export interface Scrolled {
   // The root scroller's offset, in CSS pixels.
   sx: number;
   sy: number;
+  // No scroller but the root moved, so a frame taken at (sx, sy) shows the scroll.
+  scroll: boolean;
 }
 
 export type Cursor = "pointer" | "text" | "default";
@@ -59,16 +61,22 @@ export function pageNative(ids: PageNativeIds): PageNative {
   document.addEventListener("focusout", () => queueMicrotask(sayTyping), { capture: true, passive: true });
 
   // ---------------------------------------------------------------------------------------------- dirt
-  // Whatever may have changed what the page shows. Many events in one task send one message.
+  // Whatever may have changed what the page shows. Many events in one task send one message. `scroll: true` says
+  // that the only change was the root scroller moving to (sx, sy): a frame the runtime already took there shows it.
   let dirtQueued = false;
-  function dirty(): void {
+  let onlyRootScroll = true;
+  function dirty(event?: Event): void {
+    const rootScroll = event?.type === "scroll" && (event.target === document || event.target === document.scrollingElement);
+    if (!rootScroll) onlyRootScroll = false;
     if (dirtQueued) return;
     dirtQueued = true;
     queueMicrotask(() => {
       dirtQueued = false;
+      const scroll = onlyRootScroll;
+      onlyRootScroll = true;
       // A focused field that a change hides loses the focus without a focusout event.
       sayTyping();
-      post({ t: "dirt", sx: scrollX, sy: scrollY });
+      post({ t: "dirt", sx: scrollX, sy: scrollY, scroll });
     });
   }
 
@@ -97,8 +105,8 @@ export function pageNative(ids: PageNativeIds): PageNative {
     // Capture: scroll, toggle, load and error do not bubble.
     document.addEventListener(type, dirty, { capture: true, passive: true });
   }
-  addEventListener("hashchange", dirty, { passive: true });
-  new MutationObserver(dirty).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener("hashchange", () => dirty(), { passive: true });
+  new MutationObserver(() => dirty()).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   // WebKit restores an earlier document from its page cache without loading it, so this script does not run again.
   addEventListener("pageshow", (event) => {
@@ -210,17 +218,21 @@ export function pageNative(ids: PageNativeIds): PageNative {
     const root = document.scrollingElement ?? document.documentElement;
     let left = dx;
     let top = dy;
+    let nested = false;
     for (let element = document.elementFromPoint(x, y); element && (left !== 0 || top !== 0); element = parentOf(element)) {
       if (element === root || element === document.body) break;
       // A scroller that can move takes the whole delta of that axis, as a browser latches a gesture to one scroller.
       const byX = canMove(element, "x", left) ? left : 0;
       const byY = canMove(element, "y", top) ? top : 0;
-      if (byX !== 0 || byY !== 0) element.scrollBy({ left: byX, top: byY, behavior: "instant" });
+      if (byX !== 0 || byY !== 0) {
+        element.scrollBy({ left: byX, top: byY, behavior: "instant" });
+        nested = true;
+      }
       left = byX !== 0 || stopsChaining(element, "x") ? 0 : left;
       top = byY !== 0 || stopsChaining(element, "y") ? 0 : top;
     }
     if (left !== 0 || top !== 0) scrollBy({ left, top, behavior: "instant" });
-    return { sx: scrollX, sy: scrollY };
+    return { sx: scrollX, sy: scrollY, scroll: !nested };
   }
 
   // ---------------------------------------------------------------------------------------------- pointer

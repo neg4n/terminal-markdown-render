@@ -30,6 +30,11 @@ pub struct Screen {
     pub held_since: f64
     /// The page sent its first dirt: before that there is nothing worth a frame.
     pub painted: bool
+    /// The root scroller's offset as the page last said it, and where it was when the last snapshot was asked for.
+    pub sx: f64
+    pub sy: f64
+    pub snap_sx: f64
+    pub snap_sy: f64
     pub wheel_busy: bool
     pub wheel_dx: i32
     pub wheel_dy: i32
@@ -68,6 +73,10 @@ pub fn Screen.inactive() -> Screen {
         held: false
         held_since: 0.0
         painted: false
+        sx: 0.0
+        sy: 0.0
+        snap_sx: -1.0
+        snap_sy: -1.0
         wheel_busy: false
         wheel_dx: 0
         wheel_dy: 0
@@ -139,9 +148,16 @@ pub fn App.apply_size(mut app: App) needs { Web } {
     if app.screen.painted { app.screen.dirty = true }
 }
 
-/// The page painted: dirt from page.js or a wheel answer.
+/// The page painted: dirt from page.js or a wheel answer. `"scroll":true` says the root scroller moving to (sx, sy)
+/// is all that changed, which needs no frame when the last snapshot was taken there: the wheel answer and the scroll
+/// event of one tick then make one frame, not two.
 pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
-    app.screen.dirty = true
+    let sx = json_field_f64(json, "sx", 0.0)
+    let sy = json_field_f64(json, "sy", 0.0)
+    app.screen.sx = sx
+    app.screen.sy = sy
+    let shown = json_field_bool(json, "scroll") && app.screen.painted && !app.screen.held && sx == app.screen.snap_sx && sy == app.screen.snap_sy
+    if !shown { app.screen.dirty = true }
     app.screen.painted = true
     app.screen.trailing = true
     app.screen.last_dirt = Web.now_ms()
@@ -410,7 +426,7 @@ priv fn App.send_wheel(mut app: App) needs { Web } {
     let x = app.screen.wheel_x
     let y = app.screen.wheel_y
     let request = app.await_reply(.Wheel)
-    let script = "globalThis.pageNative ? pageNative.wheel($x, $y, $dx, $dy) : (scrollBy($dx, $dy), { sx: scrollX, sy: scrollY })"
+    let script = "globalThis.pageNative ? pageNative.wheel($x, $y, $dx, $dy) : (scrollBy($dx, $dy), { sx: scrollX, sy: scrollY, scroll: true })"
     Web.eval(app.page, WORLD_ISOLATED, 0, std.bytes.of_str(script), request)
     if !app.screen.told_wheel {
         app.screen.told_wheel = true
@@ -490,12 +506,25 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
     if app.screen.presenter.rgba.len() < need { app.screen.presenter.rgba.resize(need, 0) }
     let started = Web.now_ms()
     let cpu0 = Plat.cpu_ms()
+    app.screen.snap_sx = app.screen.sx
+    app.screen.snap_sy = app.screen.sy
     let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
         f => {
             if app.debug { print_err("tmdr: snapshot failed ${f.code}") }
             return
         }
     }
+    // A frame equal to the one on screen is not sent: the trailing snapshot of a page that did not change, or one that
+    // a change no pixel shows asked for.
+    let len = info.width.to_u64() * info.height.to_u64() * 4
+    let hashes = row_hashes(app.screen.presenter.rgba.view_range(0, len), info.width, info.height)
+    let same = !resend && info.width == app.screen.presenter.front_w && same_hashes(hashes, app.screen.presenter.front)
+    if same {
+        app.perf("frame kind=same snap=${info.ms} diff=0 total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=0 out=0 places=0 uploads=0")
+        return
+    }
+    app.screen.presenter.front = hashes
+    app.screen.presenter.front_w = info.width
     let out = std.bytes.Bytes.new()
     app.screen.presenter.frame(info.width, info.height, app.screen.term.size.cols, app.screen.term.size.rows, app.screen.term.medium, resend, now, mut out)
     if !app.screen.term.write_bytes(out.view_of()) {
@@ -507,7 +536,6 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
     if app.debug && std.sys.Env.var_non_empty("TMDR_DEBUG_FRAMES") is .Some(_) {
         let path = std.bytes.Bytes.new()
         path.resize(1024, 0)
-        let len = info.width.to_u64() * info.height.to_u64() * 4
         let n = Plat.temp_put(app.screen.presenter.rgba.view_range(0, len), mut path.slice_mut(0, 1024))
         if n > 0 { print_err("tmdr frame file ${info.width}x${info.height} ${std.text.from_utf8_lossy(path.view_range(0, n.to_u64()))}") }
     }
