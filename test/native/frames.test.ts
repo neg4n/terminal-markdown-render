@@ -1,0 +1,65 @@
+import fs from 'node:fs';
+
+import { describe, expect, test } from 'vitest';
+
+import { CELL } from '../e2e/support/terminal.ts';
+import type { Frame } from '../e2e/support/terminal.ts';
+import { document, start } from './harness.ts';
+
+const size = ({ width, height }: Frame) => ({ width, height });
+const pane = (cols: number, rows: number) => ({ width: cols * CELL.width, height: rows * CELL.height });
+
+test('frames fill the terminal, and the next frame after a resize has the new size', async () => {
+  const app = start(document('notes.md', '# Notes\n'), { size: { cols: 100, rows: 40 } });
+  expect(size(await app.settle())).toEqual(pane(100, 40));
+
+  const before = app.terminal.frames;
+  app.resize(60, 20);
+
+  expect(size(await app.waitForFrame(() => app.terminal.frames > before, 3000))).toEqual(pane(60, 20));
+});
+
+describe.each([
+  { terminal: 'light', bright: true },
+  { terminal: 'dark', bright: false },
+] as const)('a $terminal terminal', ({ terminal, bright }) => {
+  test(`gets a ${terminal} page`, async () => {
+    const app = start(document('notes.md', '# Notes\n'), { terminal });
+
+    // A corner of the frame, away from the text.
+    const [r, g, b] = (await app.settle()).pixel(4, 4);
+    const brightness = (r + g + b) / 3;
+
+    if (bright) expect(brightness).toBeGreaterThan(200);
+    else expect(brightness).toBeLessThan(50);
+  });
+});
+
+test("the window title is the file's name", async () => {
+  const app = start(document('release notes.md', '# Notes\n'));
+  await app.waitForFrame();
+
+  await expect.poll(() => app.terminal.title(), { timeout: 2000 }).toBe('release notes.md');
+});
+
+// Editors save in one of two ways, and a watch can see one and miss the other.
+const SAVES: readonly { how: string; save: (file: string, text: string) => void }[] = [
+  { how: 'writing into the file', save: (file, text) => fs.writeFileSync(file, text) },
+  {
+    how: 'renaming a new file over it',
+    save: (file, text) => {
+      fs.writeFileSync(`${file}.new`, text);
+      fs.renameSync(`${file}.new`, file);
+    },
+  },
+];
+
+test.each(SAVES)('a save by $how shows in a new frame within a second', async ({ save }) => {
+  const file = document('notes.md', '# Before the save\n\nThe same text.\n');
+  const app = start(file);
+  const before = await app.settle();
+
+  save(file, '# AFTER THE SAVE, A LONGER HEADING\n\nThe same text.\n');
+
+  await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 1000);
+});
