@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -167,15 +168,18 @@ async function preview(file: string): Promise<number> {
 function previewAlone(file: string): Promise<number> {
   const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
   const app = path.join(__dirname, "app.js");
-  const child = spawn(process.execPath, [pixel, app, "--", file], {
+  // Chromium corrupts its disk caches when two processes share one profile, so each preview gets its own. Chromium
+  // reads the switch anywhere on the command line; after the file, it leaves process.argv[2] to app.js.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tmdr-profile-"));
+  const child = spawn(process.execPath, [pixel, app, "--", file, `--user-data-dir=${profile}`], {
     stdio: "inherit",
     env: { ...process.env, [CLI_PID_ENV]: String(process.pid) },
   });
   forwardSignals({ child, signals: FORWARDED_SIGNALS, source: process, graceMs: KILL_AFTER_MS });
-  return new Promise((resolve, reject) => {
+  return new Promise<number>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolve(code ?? 1));
-  });
+  }).finally(() => fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 }));
 }
 
 function fail(message: string): never {
