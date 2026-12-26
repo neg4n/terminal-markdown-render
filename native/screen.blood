@@ -19,8 +19,10 @@ pub struct Screen {
     pub presenter: Presenter
     /// Device pixels per CSS pixel.
     pub scale: f64
+    /// The snapshots' width in device pixels: the pane's, less the columns that make no whole CSS pixel.
     pub px_w: u32
-    pub px_h: u32
+    pub pane_w: u32
+    pub pane_h: u32
     pub dirty: bool
     pub trailing: bool
     pub last_dirt: f64
@@ -98,7 +100,8 @@ pub fn Screen.inactive() -> Screen {
         presenter: Presenter.new()
         scale: 1.0
         px_w: 0
-        px_h: 0
+        pane_w: 0
+        pane_h: 0
         dirty: false
         trailing: false
         last_dirt: 0.0
@@ -188,17 +191,21 @@ pub fn App.perf(app: App, line: str) needs { Web, Plat } {
     let _ = Plat.write_all(app.screen.perf, std.bytes.of_str("${Web.now_ms()} $line\n"))
 }
 
-/// Sizes the page view to the pane: CSS size = pane pixels / scale. Only a change resizes.
+/// Sizes the page view to the pane: CSS size = pane pixels / scale. Only a change resizes. A pane an odd number of
+/// pixels wide keeps its last column empty: a snapshot of 2737 pixels for 1368 CSS pixels would be resampled, and its
+/// rows would be no document rows that a scroll can move.
 pub fn App.apply_size(mut app: App) needs { Web } {
     let px_w = app.screen.term.pixels_wide()
     let px_h = app.screen.term.pixels_high()
     if px_w == 0 || px_h == 0 { return }
-    if px_w == app.screen.px_w && px_h == app.screen.px_h { return }
-    app.screen.px_w = px_w
-    app.screen.px_h = px_h
+    if px_w == app.screen.pane_w && px_h == app.screen.pane_h { return }
+    app.screen.pane_w = px_w
+    app.screen.pane_h = px_h
     let css_w = (px_w.to_f64() / app.screen.scale).floor().to_u32()
     let css_h = (px_h.to_f64() / app.screen.scale).floor().to_u32()
     app.page_size = ViewSize { css_w: std.num.max(css_w, 1), css_h: std.num.max(css_h, 1) }
+    let k = app.screen.scale.floor()
+    app.screen.px_w = if k == app.screen.scale && k >= 1.0 { app.page_size.css_w * k.to_u32() } else { px_w }
     app.screen.ahead.disturb(Web.now_ms(), true)
     if app.page != 0 { Web.resize(app.page, app.page_size) }
     if app.screen.painted { app.screen.dirty = true }
