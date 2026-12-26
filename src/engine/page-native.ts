@@ -28,14 +28,24 @@ export interface Layout {
   pop: boolean;
 }
 
-export interface Scrolled extends Layout {
-  // No scroller but the root moved, so a frame taken at (sx, sy) shows the scroll.
+// The rows of the view that may look different now, in CSS pixels from its top; they can lie past its edges. None when
+// y1 <= y0.
+export interface Rows {
+  y0: number;
+  y1: number;
+}
+
+export interface Scrolled extends Layout, Rows {
+  // No scroller but the root moved, so a frame taken at (sx, sy) shows the scroll. Otherwise the rows of the scrollers
+  // that did.
   scroll: boolean;
 }
 
-export interface Dirt extends Layout {
+export interface Dirt extends Layout, Rows {
   t: "dirt";
-  kind: "scroll" | "hover" | "change";
+  // "scroll": the root scroller moved. "rows": something changed, in the rows given and nowhere else. "change":
+  // anything may have.
+  kind: "scroll" | "rows" | "change";
 }
 
 export type Cursor = "pointer" | "text" | "default";
@@ -143,24 +153,157 @@ export function pageNative(ids: PageNativeIds): PageNative {
   // ---------------------------------------------------------------------------------------------- dirt
   // Whatever may have changed what the page shows. Many events in one task send one message, whose kind is the widest
   // change among them: "scroll" when the root scroller moving is all (a frame already taken at that offset shows it),
-  // "hover" when what the pointer is over changed too (rows on screen), "change" for anything else.
+  // "rows" when the rows it may show in are known (what the pointer is over, a scroller inside the page, an open
+  // popover), "change" for anything else.
   let dirtQueued = false;
   let kind: Dirt["kind"] = "scroll";
-  const HOVER_EVENTS = new Set(["mouseover", "mouseout", "transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationiteration", "animationend", "animationcancel"]);
-  function dirty(event?: Event): void {
-    const rootScroll = event?.type === "scroll" && (event.target === document || event.target === document.scrollingElement);
+  let rows: Rows = { y0: 0, y1: 0 };
+  function widen(more: Rows): void {
+    if (more.y1 <= more.y0) return;
+    rows = rows.y1 <= rows.y0 ? more : { y0: Math.min(rows.y0, more.y0), y1: Math.max(rows.y1, more.y1) };
+  }
+  // A focus ring, a shadow or the ink of a letter reaches a little past the box.
+  function widenBy(element: Element): void {
+    const box = element.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) widen({ y0: Math.floor(box.top) - 4, y1: Math.ceil(box.bottom) + 4 });
+  }
+
+  // The rules that style something when the pointer is over an element: which elements, and which of their descendants
+  // ("" is the element itself). Null when a selector uses :hover in a way this does not read.
+  interface HoverRule {
+    over: string;
+    styled: string;
+  }
+  function hoverRules(): HoverRule[] | null {
+    const found: HoverRule[] = [];
+    const read = (rules: CSSRuleList): boolean => {
+      for (const rule of rules) {
+        if (rule instanceof CSSStyleRule && rule.selectorText.includes(":hover")) {
+          // Commas inside parentheses do not end a selector.
+          for (const selector of rule.selectorText.split(/,(?![^(]*\))/)) {
+            if (!selector.includes(":hover")) continue;
+            const parts = /^([^()]*(?:\([^()]*\)[^()]*)*):hover([^\s>+~]*)(.*)$/.exec(selector.trim());
+            const [, before = "", after = "", rest = ""] = parts ?? [];
+            if (!parts || /:hover/.test(before + after + rest) || /^\s*[+~]/.test(rest)) return false;
+            const plain = (text: string) => text.replace(/::[\w-]+(\([^)]*\))?/g, "");
+            found.push({ over: plain(before + after) || "*", styled: plain(rest).trim() });
+          }
+        }
+        // A nested rule names its parent with &, which means nothing on its own.
+        if (rule instanceof CSSStyleRule && rule.cssRules?.length > 0) return false;
+        if (!(rule instanceof CSSStyleRule) && "cssRules" in rule && !read(rule.cssRules as CSSRuleList)) return false;
+      }
+      return true;
+    };
+    try {
+      return Array.from(document.styleSheets).every((sheet) => read(sheet.cssRules)) ? found : null;
+    } catch {
+      // A style sheet of another origin does not show its rules.
+      return null;
+    }
+  }
+  let hoverRead: { sheets: number; first: Node | null; rules: HoverRule[] | null } | null = null;
+  function currentHoverRules(): HoverRule[] | null {
+    const sheets = document.styleSheets.length;
+    const first = document.styleSheets[0]?.ownerNode ?? null;
+    if (hoverRead?.sheets !== sheets || hoverRead.first !== first) hoverRead = { sheets, first, rules: hoverRules() };
+    return hoverRead.rules;
+  }
+
+  // The pointer went from one element to another: the rows of what the style sheet changes for the elements it left
+  // and entered. Every row on the screen when that is not known.
+  function hovered(from: Element | null, to: Element | null): void {
+    const rules = currentHoverRules();
+    if (!rules) return widen({ y0: 0, y1: innerHeight });
+    const changed: Element[] = [];
+    for (let element = from; element && !element.contains(to); element = element.parentElement) changed.push(element);
+    for (let element = to; element && !element.contains(from); element = element.parentElement) changed.push(element);
+    for (const element of changed) {
+      for (const rule of rules) {
+        if (!element.matches(rule.over)) continue;
+        if (rule.styled === "") widenBy(element);
+        else for (const styled of element.querySelectorAll(`:scope ${rule.styled}`)) widenBy(styled);
+      }
+    }
+  }
+
+  // Where the open popover was at the last message, as a change may shrink it.
+  let popoverRows: Rows = { y0: 0, y1: 0 };
+  function widenByPopover(popover: Element): void {
+    widen(popoverRows);
+    widenBy(popover);
+  }
+  function notePopover(): void {
+    const box = document.querySelector(":popover-open")?.getBoundingClientRect();
+    popoverRows = box ? { y0: Math.floor(box.top) - 4, y1: Math.ceil(box.bottom) + 4 } : { y0: 0, y1: 0 };
+  }
+  const popoverOf = (node: unknown): Element | null =>
+    (node instanceof Element ? node : node instanceof Node ? node.parentElement : null)?.closest(":popover-open") ?? null;
+
+  // Adds the rows an event may have changed. False when they are not known.
+  function rowsOf(event: Event): boolean {
+    const target = event.target;
+    switch (event.type) {
+      case "mouseover":
+      case "mouseout": {
+        const { relatedTarget } = event as MouseEvent;
+        const other = relatedTarget instanceof Element ? relatedTarget : null;
+        // The mouseover that follows a mouseout names the same two elements.
+        if (event.type === "mouseover") hovered(other, target instanceof Element ? target : null);
+        else if (!other) hovered(target instanceof Element ? target : null, null);
+        return true;
+      }
+      case "transitionrun":
+      case "transitionstart":
+      case "transitionend":
+      case "transitioncancel":
+      case "animationstart":
+      case "animationiteration":
+      case "animationend":
+      case "animationcancel":
+        widen({ y0: 0, y1: innerHeight });
+        return true;
+      case "scroll":
+        if (!(target instanceof Element)) return false;
+        widenBy(target);
+        return true;
+      case "input":
+      case "focusin":
+      case "focusout":
+      case "selectionchange": {
+        const popover = popoverOf(event.type === "selectionchange" ? document.activeElement : target);
+        if (popover) widenByPopover(popover);
+        return popover !== null;
+      }
+      default:
+        return false;
+    }
+  }
+
+  function dirty(change?: Event | MutationRecord[]): void {
+    const rootScroll = change instanceof Event && change.type === "scroll" && (change.target === document || change.target === document.scrollingElement);
     if (rootScroll && nothingNew()) return;
-    const hover = event !== undefined && HOVER_EVENTS.has(event.type);
-    if (!rootScroll) kind = hover && kind !== "change" ? "hover" : "change";
+    if (!rootScroll && kind !== "change") {
+      let known = false;
+      if (change instanceof Event) known = rowsOf(change);
+      else if (change) {
+        const popover = popoverOf(change[0]?.target);
+        known = popover !== null && change.every((record) => popover.contains(record.target) && record.target !== popover);
+        if (popover && known) widenByPopover(popover);
+      }
+      kind = known ? "rows" : "change";
+    }
     if (dirtQueued) return;
     dirtQueued = true;
     queueMicrotask(() => {
       dirtQueued = false;
-      const said = kind;
+      const changed = { kind, ...(kind === "rows" ? rows : { y0: 0, y1: 0 }) };
       kind = "scroll";
+      rows = { y0: 0, y1: 0 };
       // A focused field that a change hides loses the focus without a focusout event.
       sayTyping();
-      post({ t: "dirt", kind: said, ...layout() });
+      notePopover();
+      post({ t: "dirt", ...changed, ...layout() });
     });
   }
 
@@ -197,7 +340,8 @@ export function pageNative(ids: PageNativeIds): PageNative {
     return outline !== null && !outline.matches(":popover-open");
   };
   new MutationObserver((records) => {
-    if (!records.every(unseen)) dirty();
+    const seen = records.filter((record) => !unseen(record));
+    if (seen.length > 0) dirty(seen);
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   // WebKit restores an earlier document from its page cache without loading it, so this script does not run again.
@@ -318,6 +462,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     let left = dx;
     let top = dy;
     let nested = false;
+    const moved: Rows = { y0: Infinity, y1: -Infinity };
     for (let element = document.elementFromPoint(x, y); element && (left !== 0 || top !== 0); element = parentOf(element)) {
       if (element === root || element === document.body) break;
       // A scroller that can move takes the whole delta of that axis, as a browser latches a gesture to one scroller.
@@ -326,12 +471,15 @@ export function pageNative(ids: PageNativeIds): PageNative {
       if (byX !== 0 || byY !== 0) {
         element.scrollBy({ left: byX, top: byY, behavior: "instant" });
         nested = true;
+        const box = element.getBoundingClientRect();
+        moved.y0 = Math.min(moved.y0, Math.floor(box.top));
+        moved.y1 = Math.max(moved.y1, Math.ceil(box.bottom));
       }
       left = byX !== 0 || stopsChaining(element, "x") ? 0 : left;
       top = byY !== 0 || stopsChaining(element, "y") ? 0 : top;
     }
     if (left !== 0 || top !== 0) scrollBy({ left, top, behavior: "instant" });
-    return { ...layout(), scroll: !nested };
+    return { ...layout(), scroll: !nested, ...(nested ? moved : { y0: 0, y1: 0 }) };
   }
 
   // ---------------------------------------------------------------------------------------------- pointer

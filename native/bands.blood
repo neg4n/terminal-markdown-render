@@ -17,6 +17,8 @@ namespace tmdr
 
 /// More bands than this make one whole image instead.
 pub const MAX_BANDS: u64 = 24
+/// More than this at the settle and the thinnest neighbours are joined, so the next changes find room.
+pub const SETTLED_BANDS: u64 = 12
 /// Changed runs this close join into one, so a frame of many small changes makes few bands.
 pub const JOIN_ROWS: u32 = 8
 /// Image ids of bands start here, away from the probes', the flat frames' (1, 2) and tmux's (16 to 255).
@@ -91,15 +93,31 @@ pub fn Bands.invalidate(mut b: Bands) {
     for i in 0..b.imgs.len() { b.imgs[i].cacheable = false }
 }
 
-/// Document rows [d0, d1) showed something else than the page has now (an image that painted late, say): no cached
-/// image that holds any of them counts any more.
+/// Document rows [d0, d1) show something else now (a hover, an image that painted late): no image counts for them any
+/// more. The bands on screen stay.
 pub fn Bands.forget_docs(mut b: Bands, d0: i64, d1: i64) {
+    if d1 <= d0 { return }
     for i in 0..b.imgs.len() {
+        let hit = false
         for seg in b.imgs[i].segs {
-            let from = seg.doc + seg.pinned.to_i64()
-            let to = seg.doc + seg.h.to_i64()
-            if from < d1 && d0 < to { b.imgs[i].cacheable = false }
+            if seg.doc < d1 && d0 < seg.doc + seg.h.to_i64() { hit = true }
         }
+        if !hit { continue }
+        let segs: Vec<Seg> = []
+        for seg in b.imgs[i].segs {
+            let end = seg.doc + seg.h.to_i64()
+            if seg.doc >= d1 || d0 >= end {
+                segs.push(seg)
+                continue
+            }
+            if seg.doc < d0 { segs.push(Seg { h: (d0 - seg.doc).to_u32(), pinned: std.num.min(seg.pinned, (d0 - seg.doc).to_u32()), ..seg }) }
+            if d1 < end {
+                let cut = (d1 - seg.doc).to_u32()
+                segs.push(Seg { row: seg.row + cut, h: seg.h - cut, doc: d1, pinned: if seg.pinned > cut { seg.pinned - cut } else { 0 }, y: seg.y })
+            }
+        }
+        if segs.is_empty() { b.imgs[i].cacheable = false }
+        b.imgs[i].segs = segs
     }
 }
 
@@ -391,10 +409,10 @@ pub fn merge_runs(move runs: Vec<Run>) -> Vec<Run> {
     out
 }
 
-/// When `bands` (sorted by row) and `gaps` would make more than MAX_BANDS, the rows of the run of consecutive bands
+/// When `bands` (sorted by row) and `gaps` would make more than `most` bands, the rows of the run of consecutive bands
 /// below `pin` with the fewest rows whose new snapshot brings the count down to `keep`; else none.
-pub fn compact_run(bands: Vec<Band>, gaps: u64, pin: u32, keep: u64) -> Option<Run> {
-    if bands.len() + gaps <= MAX_BANDS { return .None }
+pub fn compact_run(bands: Vec<Band>, gaps: u64, pin: u32, most: u64, keep: u64) -> Option<Run> {
+    if bands.len() + gaps <= most { return .None }
     let c = bands.len() + gaps - keep + 1
     let best: Option<Run> = .None
     for i in 0..bands.len() {
@@ -685,9 +703,9 @@ test "too many thin bands: the thinnest neighbours are snapshot again as one" {
     let bands: Vec<Band> = []
     for i in 0..30 { bands.push(Band { img: 1, place: 0, src: 0, dst: (i * 10).to_u32(), h: 10 }) }
     // Rows 0..10 are pinned; 30 bands and a gap make 31; keeping 12 snapshots 20 neighbours again.
-    let run = compact_run(bands, 1, 10, 12)
+    let run = compact_run(bands, 1, 10, MAX_BANDS, 12)
     assert run == .Some(Run { row: 10, h: 200 })
-    assert compact_run([Band { img: 1, place: 0, src: 0, dst: 0, h: 10 }], 1, 0, 12) == .None
+    assert compact_run([Band { img: 1, place: 0, src: 0, dst: 0, h: 10 }], 1, 0, MAX_BANDS, 12) == .None
     let merged = merge_runs(move [Run { row: 50, h: 10 }, Run { row: 0, h: 10 }, Run { row: 55, h: 20 }, Run { row: 10, h: 5 }])
     assert merged == [Run { row: 0, h: 15 }, Run { row: 50, h: 25 }]
     let clipped = clip_bands([Band { img: 1, place: 3, src: 0, dst: 0, h: 100 }], [Run { row: 40, h: 10 }])
@@ -816,4 +834,24 @@ test "after a diff an image the page changed under keeps the rows the screen sho
     for band in back {
         if band.dst >= 40 && band.dst < 60 { assert band.img == patch } else { assert band.img == id }
     }
+}
+
+test "rows that changed off the screen are forgotten, the rest of their image still counts" {
+    let b = test_bands(100, 0)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 0, 0), move hashes_of(1000, 100), move hashes_of(1000, 100))
+    let _ = b.commit(run_bands(id, [Run { row: 0, h: 100 }]), 0, 1000000)
+    let below = b.new_image_id()
+    b.add_image(below, 100, move run_segs([Run { row: 0, h: 100 }], 100, 0), move hashes_of(2000, 100), move hashes_of(2000, 100))
+    let _ = b.commit(run_bands(below, [Run { row: 0, h: 100 }]), 100, 1000000)
+    b.forget_docs(40, 50)
+    assert b.imgs[0].cacheable
+    // Back at offset 0 only the ten rows are missing.
+    let (_, gaps) = b.plan_scroll(0)
+    assert gaps == [Run { row: 40, h: 10 }]
+    // Nothing left of it.
+    b.forget_docs(0, 100)
+    assert !b.imgs[0].cacheable
+    // No rows, no change.
+    b.forget_docs(5, 5)
 }

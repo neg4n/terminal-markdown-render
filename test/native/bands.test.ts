@@ -4,8 +4,9 @@ import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import { sleep, start, tempDir } from './harness.ts';
+import type { Frame } from '../e2e/support/terminal.ts';
 import type { App } from './harness.ts';
-import { firstLink } from './pixels.ts';
+import { BLUE, boxes, firstLink, inkBox, middle } from './pixels.ts';
 
 // The band presenter moves what the terminal already holds on a scroll and sends only the rows it does not have. With
 // TMDR_VERIFY_BANDS=1 the binary composes the bands it believes the terminal shows and compares them with a whole
@@ -162,4 +163,75 @@ test('a pane whose width is no whole number of CSS pixels scrolls with bands too
   await scrollAbout(app);
   await app.settle();
   expectBandsRight(log);
+});
+
+// The page says which rows a hover or a popover changes, and the frame is a snapshot of those rows only.
+describe('part frames', () => {
+  const parts = (log: string) => lines(log, 'frame').filter((line) => / (kind|of)=part /.test(line));
+
+  // The first heading is right below the link. The mark that links to it shows only while the pointer is over it.
+  const heading = (page: Frame): [number, number] => [firstLink(page).x, firstLink(page).y + 110];
+
+  test('a hover over a heading is a frame of its rows, the same as a whole frame', async () => {
+    const run = async (flat: boolean) => {
+      const { a, log } = files();
+      const app = start(a, { terminal: 'light', env: { TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log, ...(flat ? { TMDR_FLAT: '1' } : {}) } });
+      const page = await app.settle();
+      app.move(...heading(page));
+      const over = await app.waitForFrame((frame) => !frame.rgba.equals(page.rgba), 2000);
+      const settled = await app.settle();
+      return { page, over, settled, log };
+    };
+    const bands = await run(false);
+    const flat = await run(true);
+
+    expect(bands.settled.rgba.equals(flat.settled.rgba), 'the same pixels as whole frames').toBe(true);
+    expect(bands.over.rgba.equals(bands.settled.rgba), 'the first frame of the hover shows all of it').toBe(true);
+    const [part] = parts(bands.log);
+    expect(part, 'a part frame').toBeDefined();
+    expect(field(part!, 'px') / 4 / bands.page.width, part).toBeLessThan(120);
+  });
+
+  test('a hover that ended off the screen does not come back with its rows', async () => {
+    const { a, log } = files();
+    const app = start(a, { terminal: 'light', env: { TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log } });
+    app.move(...heading(await app.settle()));
+    await expect.poll(() => parts(log).length, { timeout: 2000 }).toBeGreaterThan(0);
+    await app.settle();
+
+    app.wheel(990, 790, 'down', 6);
+    await app.settle();
+    app.move(990, 780);
+    await app.settle();
+    const seen = lines(log, 'verify').length;
+    app.wheel(990, 790, 'up', 6);
+    await app.settle();
+
+    const after = lines(log, 'verify').slice(seen).filter((line) => line.includes(' before-settle'));
+    expect(after.length, 'settles after the way back').toBeGreaterThan(0);
+    for (const line of after) expect(field(line, 'rows'), line).toBe(0);
+  });
+
+  test('typing into the outline filter ends in what a whole frame would show', async () => {
+    const run = async (flat: boolean) => {
+      const { a, log } = files();
+      const app = start(a, { terminal: 'light', env: { TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log, ...(flat ? { TMDR_FLAT: '1' } : {}) } });
+      const page = await app.settle();
+      const button = middle(inkBox(page, { left: page.width - 80, right: page.width - 1, top: 0, bottom: 79 })!);
+      app.click(button.x, button.y);
+      await app.waitForFrame((frame) => boxes(frame, BLUE).length > 0, 3000);
+      app.move(100, 780);
+      await app.settle();
+      for (const key of ['3', '3', 'backspace'] as const) {
+        app.press(key);
+        await app.settle();
+      }
+      return { settled: await app.settle(), log };
+    };
+    const bands = await run(false);
+    const flat = await run(true);
+    expect(parts(bands.log).length, 'part frames').toBeGreaterThan(1);
+    for (const line of lines(bands.log, 'verify')) if (line.includes(' after-')) expect(field(line, 'rows'), line).toBe(0);
+    expect(bands.settled.rgba.equals(flat.settled.rgba), 'the same pixels as whole frames').toBe(true);
+  });
 });

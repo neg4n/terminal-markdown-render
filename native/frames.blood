@@ -3,8 +3,9 @@
 /// - A scroll of the root scroller with nothing else changed is a scroll frame: the bands move (bands.blood), and a
 ///   strip snapshot covers only the rows no image the terminal holds has. A wheel tick makes one at once from its
 ///   predicted offset, before the page's answer, which then confirms it or corrects it.
-/// - Anything else is a diff frame: a whole snapshot, row hashes compared with what the terminal shows, and only the
-///   rows that changed go up, as one image. The trailing snapshot 100 ms after the last change is one too, and
+/// - Anything else is a diff frame: a snapshot, row hashes compared with what the terminal shows, and only the rows
+///   that changed go up, as one image. The snapshot is of the whole pane, or of the rows the page says changed when it
+///   knows them (a "part" frame: hover, a popover, a scroller inside the page). The trailing snapshot 100 ms after the last change is one too, and
 ///   corrects whatever a scroll frame trusted that was not so.
 /// - Inside tmux (Unicode placeholders) and with TMDR_FLAT=1 every frame is one whole image (flat_frame).
 ///
@@ -96,7 +97,47 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
         return
     }
     let kind = if lost { "whole" } else if late { "settle" } else { "diff" }
-    app.diff_frame(now, kind, resend)
+    let rows: Option<Run> = .None
+    if !late && !lost && !app.screen.change && !moved { rows = app.part_run() }
+    app.diff_frame(now, kind, resend, rows)
+}
+
+/// The pane rows that changed, when that is known and the frame can be made of them alone: whole CSS pixels, the
+/// sprite's rows all or none. No rows (h 0) when what changed is off the screen.
+priv fn App.part_run(app: App) -> Option<Run> {
+    let k = app.whole_scale()
+    let b = app.screen.bands
+    if k == 0 || !b.valid || !app.screen.aligned || b.w != app.screen.px_w || b.h != app.page_size.css_h * k { return .None }
+    let sprite = app.sprite_rect(k, b.w, b.h)
+    if app.pin_rows(k) != b.pin || !same_place(sprite, app.screen.sprite) { return .None }
+    let doc = CssRows { y0: app.screen.part_doc.y0 - app.screen.sy, y1: app.screen.part_doc.y1 - app.screen.sy }
+    let pane = CssRows { y0: 0.0, y1: app.page_size.css_h.to_f64() }
+    let rows = doc.shared(pane)
+    if rows.none() { rows = CssRows.empty() }
+    rows = rows.join(app.screen.part_pane.shared(pane))
+    if rows.none() { return .Some(Run { row: 0, h: 0 }) }
+    let r0 = rows.y0.floor().to_u32() * k
+    let r1 = std.num.min(rows.y1.ceil().to_u32() * k, b.h)
+    if sprite.shown() && r0 < sprite.y1 && sprite.y0 < r1 {
+        r0 = std.num.min(r0, sprite.y0 / k * k)
+        r1 = std.num.max(r1, std.num.min((sprite.y1 + k - 1) / k * k, b.h))
+    }
+    .Some(Run { row: r0, h: r1 - r0 })
+}
+
+/// Cached rows of the document that changed off the screen are no longer the page's.
+priv fn App.forget_part(mut app: App) {
+    let part = app.screen.part_doc
+    app.screen.part_doc = CssRows.empty()
+    app.screen.part_pane = CssRows.empty()
+    if part.none() { return }
+    let k = app.whole_scale().to_f64()
+    let d0 = (part.y0 * k).floor().to_i64()
+    let d1 = (part.y1 * k).ceil().to_i64()
+    let top = app.screen.bands.y + app.screen.bands.top().to_i64()
+    let end = app.screen.bands.y + app.screen.bands.h.to_i64()
+    app.screen.bands.forget_docs(d0, std.num.min(d1, top))
+    app.screen.bands.forget_docs(std.num.max(d0, end), d1)
 }
 
 /// Writes a frame's bytes; a terminal that is gone ends the run.
@@ -134,7 +175,7 @@ priv fn App.scroll_frame(mut app: App, now: f64) -> bool needs { Web, Plat, std.
         wanted.push(Run { row: r0, h: r1 - r0 })
     }
     sort_bands(mut first)
-    if compact_run(first, gaps.len(), pin, MAX_BANDS / 2) is .Some(c) {
+    if compact_run(first, gaps.len(), pin, MAX_BANDS, MAX_BANDS / 2) is .Some(c) {
         let r0 = c.row - c.row % k
         let r1 = std.num.min((c.row + c.h + k - 1) / k * k, h)
         wanted.push(Run { row: r0, h: r1 - r0 })
@@ -199,9 +240,18 @@ priv fn App.scroll_frame(mut app: App, now: f64) -> bool needs { Web, Plat, std.
     true
 }
 
-/// A whole snapshot, compared row by row with what the terminal shows: the rows that changed go up as one image.
-priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
+/// A snapshot, compared row by row with what the terminal shows: the rows that changed go up as one image. `part`: only
+/// of those pane rows, the rest being as the terminal shows it.
+priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: Option<Run>) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
     let k = app.whole_scale()
+    let kind = if part is .Some(_) { "part" } else { kind0 }
+    if part is .Some(r) {
+        if r.h == 0 {
+            app.forget_part()
+            app.screen.dirty = false
+            return
+        }
+    }
     let px_w = app.screen.px_w
     let rows = (app.page_size.css_h.to_f64() * px_w.to_f64() / app.page_size.css_w.to_f64()).ceil().to_u64() + 4
     let need = px_w.to_u64() * rows * 4
@@ -211,7 +261,16 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
     app.flush_wheel()
     let sx = app.screen.sx
     let sy = app.screen.sy
-    let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
+    // The rows of the buffer: pane rows [first, first + info.height), those that count and a margin around them.
+    let rect = Rect { x: 0, y: 0, w: 0, h: 0 }
+    let first: u32 = 0
+    if part is .Some(r) {
+        let margin = MARGIN_CSS * k
+        first = if r.row > margin { r.row - margin } else { 0 }
+        let end = std.num.min(r.row + r.h + margin, app.screen.bands.h)
+        rect = Rect { x: 0, y: (first / k).to_i32(), w: app.page_size.css_w, h: (end - first) / k }
+    }
+    let info = snapshot_into(app.page, rect, px_w, mut app.screen.presenter.rgba) catch {
         f => {
             if app.debug { print_err("tmdr: snapshot failed ${f.code}") }
             return
@@ -219,9 +278,15 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
     }
     let diff0 = Web.now_ms()
     let w = info.width
-    let h = info.height
+    let h = if part is .Some(_) { app.screen.bands.h } else { info.height }
     let stride = w.to_u64() * 4
-    let len = stride * h.to_u64()
+    let len = stride * info.height.to_u64()
+    if part is .Some(r) {
+        if w != app.screen.bands.w || first + info.height < r.row + r.h {
+            app.diff_frame(now, kind0, resend, .None)
+            return
+        }
+    }
     // A new size, header or floating box makes every image's rows mean something else: start again.
     let pin = app.pin_rows(k)
     let place = app.sprite_rect(k, w, h)
@@ -235,17 +300,40 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
         app.screen.sprite = place
     }
     if app.screen.change { app.screen.bands.invalidate() }
+    app.forget_part()
     let rgba = std.mem.take(mut app.screen.presenter.rgba)
-    let (hashes, masked) = split_hashes(rgba.view_range(0, len), w, h, place.x0, place.x1)
+    let (hashes, masked) = split_hashes(rgba.view_range(0, len), w, info.height, place.x0, place.x1)
+    let whole_view = true
+    if part is .Some(r) {
+        // The rows outside are what the terminal shows.
+        whole_view = false
+        let all = app.screen.bands.front.clone()
+        let all_masked = app.screen.bands.front.clone()
+        for row in r.row..r.row + r.h {
+            all[row.to_u64()] = hashes[(row - first).to_u64()]
+            all_masked[row.to_u64()] = masked[(row - first).to_u64()]
+        }
+        hashes = all
+        masked = all_masked
+        let (kept, runs) = app.screen.bands.plan_diff(hashes, masked)
+        if kept.len() + runs.len() > MAX_BANDS {
+            // No room for more bands, and no snapshot of the rest: the whole pane then.
+            app.screen.presenter.rgba = rgba
+            app.diff_frame(now, kind0, resend, .None)
+            return
+        }
+    }
+    let has_sprite = place.shown()
+    if part is .Some(r) { has_sprite = has_sprite && r.row <= place.y0 && place.y1 <= r.row + r.h }
     // The sprite: what floats, cut from the snapshot; uploaded again when its pixels changed.
     let sprite_free: u32 = 0
     let sprite_new = false
-    if place.shown() {
+    if has_sprite {
         let sw = (place.x1 - place.x0).to_u64() * 4
         let sh = (place.y1 - place.y0).to_u64()
         if app.screen.sprite_px.len() < sw * sh { app.screen.sprite_px.resize(sw * sh, 0) }
         for r in 0..sh {
-            app.screen.sprite_px.copy_from_slice(r * sw, rgba.view_of(), (place.y0.to_u64() + r) * stride + place.x0.to_u64() * 4, sw)
+            app.screen.sprite_px.copy_from_slice(r * sw, rgba.view_of(), ((place.y0 - first).to_u64() + r) * stride + place.x0.to_u64() * 4, sw)
         }
         let rows = row_hashes(app.screen.sprite_px.view_range(0, sw * sh), place.x1 - place.x0, sh.to_u32())
         let hash: u64 = 1469598103934665603
@@ -257,7 +345,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
             sprite_new = true
         }
     }
-    if app.screen.verify && app.screen.bands.valid { app.verify_bands("before-$kind", hashes) }
+    if app.screen.verify && app.screen.bands.valid && whole_view { app.verify_bands("before-$kind", hashes) }
     let (kept0, runs0) = app.screen.bands.plan_diff(hashes, masked)
     let kept = kept0
     let runs = runs0
@@ -276,7 +364,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
         }
         if app.screen.aligned { app.screen.bands.keep_shown() }
         app.screen.presenter.rgba = rgba
-        app.perf("frame kind=same snap=${info.ms} diff=${Web.now_ms() - diff0} total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=0 out=0 places=0 uploads=0")
+        app.perf("frame kind=same of=$kind snap=${info.ms} diff=${Web.now_ms() - diff0} total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=0 out=0 places=0 uploads=0")
         return
     }
     let yf = sy * k.to_f64()
@@ -288,6 +376,14 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
         for run in runs {
             let end = run.row + run.h
             if end > top { app.screen.bands.forget_docs(y + std.num.max(run.row, top).to_i64(), y + end.to_i64()) }
+        }
+    }
+    if kind == "settle" && !resend {
+        // The thinnest neighbours come again as one, so the changes that follow find room for their bands.
+        if compact_run(kept, runs.len(), pin, SETTLED_BANDS, SETTLED_BANDS / 2) is .Some(c) {
+            runs.push(c)
+            runs = merge_runs(move runs)
+            kept = app.screen.bands.clip_out(runs)
         }
     }
     if resend || kept.len() + runs.len() > MAX_BANDS {
@@ -308,7 +404,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
         if app.screen.up.len() < up_len { app.screen.up.resize(up_len, 0) }
         let at: u64 = 0
         for run in runs {
-            app.screen.up.copy_from_slice(at * stride, rgba.view_of(), run.row.to_u64() * stride, run.h.to_u64() * stride)
+            app.screen.up.copy_from_slice(at * stride, rgba.view_of(), (run.row - first).to_u64() * stride, run.h.to_u64() * stride)
             for r in run.row..run.row + run.h {
                 img_hashes.push(hashes[r.to_u64()])
                 img_masked.push(masked[r.to_u64()])
@@ -343,12 +439,13 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
     if app.screen.debug_frames {
         let path = std.bytes.Bytes.new()
         path.resize(1024, 0)
-        let n = Plat.temp_put(rgba.view_range(0, len), mut path.slice_mut(0, 1024))
+        let (screen, _) = app.compose_bands()
+        let n = Plat.temp_put(if whole_view { rgba.view_range(0, len) } else { screen.view_of() }, mut path.slice_mut(0, 1024))
         if n > 0 { print_err("tmdr frame file ${w}x${h} ${std.text.from_utf8_lossy(path.view_range(0, n.to_u64()))}") }
     }
     app.screen.presenter.rgba = rgba
     app.screen.up = up
-    if app.screen.verify { app.verify_bands("after-$kind", hashes) }
+    if app.screen.verify && whole_view { app.verify_bands("after-$kind", hashes) }
     app.screen.presenter.last_ms = Web.now_ms() - started
     app.perf("frame kind=$kind snap=${info.ms} diff=$diff_ms total=${app.screen.presenter.last_ms} cpu=${Plat.cpu_ms() - cpu0} px=${stride * total.to_u64()} out=${out.len()} places=$places uploads=1 bands=${app.screen.bands.bands.len()} imgs=${app.screen.bands.imgs.len()} sy=$sy")
     if app.debug { print_err("tmdr frame ${app.screen.presenter.frames} ($kind): ${w}x$h, $total rows up, snapshot ${info.ms} ms, ${out.len()} bytes") }
@@ -358,6 +455,8 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
 priv fn App.flat_frame(mut app: App, now: f64, resend: bool, late: bool) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
     app.screen.dirty = false
     app.screen.change = false
+    app.screen.part_doc = CssRows.empty()
+    app.screen.part_pane = CssRows.empty()
     let px_w = app.screen.px_w
     let rows = (app.page_size.css_h.to_f64() * px_w.to_f64() / app.page_size.css_w.to_f64()).ceil().to_u64() + 4
     let need = px_w.to_u64() * rows * 4
