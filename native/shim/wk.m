@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
+#import <Accelerate/Accelerate.h>
 #import <objc/message.h>
 #include <mach/mach_time.h>
 
@@ -821,17 +822,34 @@ int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t ca
         if (!cg) return -4;
         size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
         if (w * h * 4 > cap) return -5;
-        // The image's own colour space (sRGB): drawing into another one converts every pixel, which took 3-5 ms of
-        // a 2898x1480 frame against 0.6 ms, for the same bytes.
-        CGColorSpaceRef cs = CGImageGetColorSpace(cg);
-        CGColorSpaceRef rgb = cs && CGColorSpaceGetModel(cs) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(cs) : CGColorSpaceCreateDeviceRGB();
-        CGContextRef ctx =
-            CGBitmapContextCreate(rgba, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(rgb);
-        if (!ctx) return -6;
-        CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
-        CGContextRelease(ctx);
+        // WebKit's snapshots are 8-bit BGRA, premultiplied: their bytes reordered are the frame, a third of the time
+        // drawing them into an RGBA context takes. Any other layout is drawn.
+        CGBitmapInfo info = CGImageGetBitmapInfo(cg);
+        CGImageAlphaInfo alpha = info & kCGBitmapAlphaInfoMask;
+        BOOL bgra = CGImageGetBitsPerComponent(cg) == 8 && CGImageGetBitsPerPixel(cg) == 32 &&
+                    (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little &&
+                    (alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst);
+        CFDataRef data = bgra ? CGDataProviderCopyData(CGImageGetDataProvider(cg)) : NULL;
+        if (data && (size_t)CFDataGetLength(data) >= CGImageGetBytesPerRow(cg) * (h - 1) + w * 4) {
+            vImage_Buffer from = {(void *)CFDataGetBytePtr(data), h, w, CGImageGetBytesPerRow(cg)};
+            vImage_Buffer to = {rgba, h, w, w * 4};
+            const uint8_t order[4] = {2, 1, 0, 3};
+            vImagePermuteChannels_ARGB8888(&from, &to, order, kvImageNoFlags);
+            if (alpha == kCGImageAlphaNoneSkipFirst) {
+                for (size_t i = 3; i < w * h * 4; i += 4) rgba[i] = 255;
+            }
+            CFRelease(data);
+        } else {
+            if (data) CFRelease(data);
+            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx =
+                CGBitmapContextCreate(rgba, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGColorSpaceRelease(rgb);
+            if (!ctx) return -6;
+            CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
+            CGContextRelease(ctx);
+        }
         out->width = (uint32_t)w;
         out->height = (uint32_t)h;
         out->ms = web_now_ms() - t0;
