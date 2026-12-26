@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from '@lydell/node-pty';
 import { onTestFinished } from 'vitest';
 
-import { DEFAULT_SETUP, Terminal } from '../e2e/support/terminal.ts';
+import { CELL, DEFAULT_SETUP, Terminal } from '../e2e/support/terminal.ts';
 import type { Background, Frame } from '../e2e/support/terminal.ts';
 
 // The native binary in a pseudo-terminal that the fake terminal of the e2e tests reads and answers.
@@ -30,7 +30,12 @@ export interface StartOptions {
 
 export interface App {
   readonly terminal: Terminal;
+  readonly pid: number;
   press(key: string, mods?: readonly Modifier[]): void;
+  /** Moves the pointer to a pixel of the frame and clicks there, as an SGR mouse reports it in cells. */
+  click(x: number, y: number): void;
+  /** Turns the wheel over a pixel of the frame, one report for each tick. */
+  wheel(x: number, y: number, direction: 'up' | 'down', ticks: number): void;
   resize(cols: number, rows: number): void;
   signal(name: NodeJS.Signals): void;
   /** The exit code, or minus the signal's number when a signal ended the process before it could exit. */
@@ -110,12 +115,13 @@ export function start(file: string, options: StartOptions = {}): App {
     encoding: null,
     env: environment(options.env),
   });
+  const write = (bytes: string) => {
+    if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
+  };
   const terminal = new Terminal({
     setup,
     composes: true,
-    send: (bytes) => {
-      if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
-    },
+    send: write,
     exitCode: () => code,
     resize: (cols, rows) => pty.resize(cols, rows),
     signal: (name) => process.kill(pty.pid, name),
@@ -137,6 +143,10 @@ export function start(file: string, options: StartOptions = {}): App {
   });
 
   const output = () => chunks.join('');
+
+  // The fake terminal reports no pixel mouse, so a position goes out as the 1-based cell that holds the pixel.
+  const mouse = (button: number, x: number, y: number, end: 'M' | 'm' = 'M') =>
+    `\x1b[<${button};${Math.floor(x / CELL.width) + 1};${Math.floor(y / CELL.height) + 1}${end}`;
 
   // Why a wait failed: what the app drew and the last of what it said.
   const state = () => {
@@ -164,6 +174,9 @@ export function start(file: string, options: StartOptions = {}): App {
 
   return {
     terminal,
+    pid: pty.pid,
+    click: (x, y) => write(mouse(35, x, y) + mouse(0, x, y) + mouse(0, x, y, 'm')),
+    wheel: (x, y, direction, ticks) => write(mouse(direction === 'up' ? 64 : 65, x, y).repeat(ticks)),
     exited,
     output,
     waitForFrame,
