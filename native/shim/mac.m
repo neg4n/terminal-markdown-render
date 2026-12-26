@@ -126,14 +126,14 @@ int32_t plat_shm_put(const uint8_t *name, size_t name_len, const uint8_t *data, 
     return 0;
 }
 
-// Writes data to a fresh file whose name contains tty-graphics-protocol (the terminal deletes it) and returns the
-// path's length.
 int32_t plat_shm_unlink(const uint8_t *name, size_t name_len) {
     char n[64];
     if (!cpath(n, sizeof n, name, name_len)) return -ENAMETOOLONG;
     return shm_unlink(n) == 0 ? 0 : -errno;
 }
 
+// Writes data to a fresh file whose name contains tty-graphics-protocol (the terminal deletes it) and returns the
+// path's length.
 int32_t plat_temp_put(const uint8_t *data, size_t len, uint8_t *path_out, size_t cap) {
     const char *dir = getenv("TMPDIR");
     char tmpl[PATH_MAX];
@@ -215,6 +215,8 @@ static int saved_fd = -1;
 static char crash_bytes[512];
 static size_t crash_len;
 static int crash_fd = -1;
+static char owned_names[PLAT_OWNED_SLOTS][PATH_MAX];
+static int owned_shm[PLAT_OWNED_SLOTS];
 
 int32_t plat_tty_open(void) {
     int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
@@ -249,7 +251,19 @@ int32_t plat_tty_size(int32_t fd, PlatWinsize *out) {
     return 0;
 }
 
+void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t len) {
+    if (slot >= PLAT_OWNED_SLOTS) return;
+    owned_names[slot][0] = 0;
+    owned_shm[slot] = shm != 0;
+    if (len > 0) cpath(owned_names[slot], sizeof owned_names[slot], name, len);
+}
+
 static void on_crash(int sig) {
+    for (int i = 0; i < PLAT_OWNED_SLOTS; i++) {
+        if (!owned_names[i][0]) continue;
+        if (owned_shm[i]) shm_unlink(owned_names[i]);
+        else unlink(owned_names[i]);
+    }
     if (crash_fd >= 0) {
         ssize_t w = write(crash_fd, crash_bytes, crash_len);
         (void)w;

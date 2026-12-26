@@ -71,11 +71,13 @@ export function parseHex(hex: string): Rgba {
   return [parseInt(r, 16), parseInt(g, 16), parseInt(b, 16), 255];
 }
 
+// A colour the terminal did not report stays null, so makeTheme puts pixel's fallback in its place.
 export function reported(terminal: TerminalColors): ReportedColors {
+  const parse = (hex: string | null) => (hex === null ? null : parseHex(hex));
   return {
-    foreground: parseHex(terminal.foreground),
-    background: parseHex(terminal.background),
-    palette: terminal.palette.map(parseHex),
+    foreground: parse(terminal.foreground),
+    background: parse(terminal.background),
+    palette: terminal.palette.map(parse),
   };
 }
 

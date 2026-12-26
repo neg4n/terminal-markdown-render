@@ -46,9 +46,12 @@ pub struct Terminal {
     pub cell_h: u32
     pub pixels: bool
     pub kitty_keys: bool
-    /// Colours collected by the current round of OSC queries; complete at the DA1 that ends the round.
+    /// Colours collected by the current round of OSC queries; complete at the DA1 that ends the round. What did not
+    /// answer stays unreported.
     pub reported: Colors
     pub colors_round: bool
+    /// When the last round of queries went out.
+    pub asked_at: f64
     /// Inside tmux: graphics go through its passthrough and show through Unicode placeholders (present.blood).
     pub tmux: bool
     /// What leave() and a crash write: TERMINAL_RESET, after the deletion of the placeholder image inside tmux,
@@ -75,8 +78,9 @@ pub fn Terminal.closed() -> Terminal {
         cell_h: 0
         pixels: false
         kitty_keys: false
-        reported: Colors.light()
+        reported: Colors.unreported()
         colors_round: false
+        asked_at: 0.0
         tmux: false
         reset: TERMINAL_RESET.clone()
     }
@@ -103,15 +107,23 @@ pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.En
     let ws = Winsize { cols: 0, rows: 0, px_w: 0, px_h: 0 }
     if Plat.tty_size(fd, mut ws) == 0 { t.size = ws }
     t.probe_started = now
+    t.asked_at = now
     let pid = Plat.pid()
     // 1x1 RGB pixels: what each medium probe hands over.
     let pixel: Vec<u8> = [0, 0, 0]
-    t.probe_shm = "/tmdr-probe-$pid"
-    let shm_rc = Plat.shm_put(std.bytes.of_str(t.probe_shm), pixel.view_of())
+    let probe_shm = "/tmdr-probe-$pid"
+    let shm_rc = Plat.shm_put(std.bytes.of_str(probe_shm), pixel.view_of())
+    if shm_rc == 0 {
+        t.probe_shm = probe_shm
+        Plat.crash_owned(SLOT_PROBE_SHM, 1, std.bytes.of_str(t.probe_shm))
+    }
     let path = std.bytes.Bytes.new()
     path.resize(1024, 0)
     let n = Plat.temp_put(pixel.view_of(), mut path.slice_mut(0, 1024))
-    if n > 0 { t.probe_file = std.text.from_utf8_lossy(path.view_range(0, n.to_u64())) }
+    if n > 0 {
+        t.probe_file = std.text.from_utf8_lossy(path.view_range(0, n.to_u64()))
+        Plat.crash_owned(SLOT_PROBE_FILE, 0, std.bytes.of_str(t.probe_file))
+    }
     // Inside tmux the Kitty queries go to the terminal outside it, which answers through tmux.
     let graphics = "\u{1b}_Gi=$PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\"
     if shm_rc == 0 {
@@ -164,10 +176,29 @@ pub fn Terminal.probes_done(mut t: Terminal) needs { Plat } {
     if t.probe == .Waiting {
         t.probe = if t.graphics_ok { .Supported } else { .Unsupported }
         t.medium = if t.shm_ok { .Shm } else if t.file_ok { .File } else { .Direct }
-        if !t.probe_shm.is_empty() { let _ = Plat.shm_unlink(std.bytes.of_str(t.probe_shm)) }
-        if !t.probe_file.is_empty() { let _ = Plat.unlink(std.bytes.of_str(t.probe_file)) }
+        t.drop_probes()
         if !t.kitty_keys { let _ = t.write("\u{1b}[>4;2m") }
     }
+}
+
+/// Removes the medium probes' shared memory object and file, which a terminal that has neither leaves behind.
+priv fn Terminal.drop_probes(mut t: Terminal) needs { Plat } {
+    if !t.probe_shm.is_empty() {
+        let _ = Plat.shm_unlink(std.bytes.of_str(t.probe_shm))
+        t.probe_shm = ""
+        Plat.crash_owned(SLOT_PROBE_SHM, 1, std.bytes.of_str(""))
+    }
+    if !t.probe_file.is_empty() {
+        let _ = Plat.unlink(std.bytes.of_str(t.probe_file))
+        t.probe_file = ""
+        Plat.crash_owned(SLOT_PROBE_FILE, 0, std.bytes.of_str(""))
+    }
+}
+
+/// Queries went out less than PROBE_TIMEOUT_MS ago whose replies have not all come: the probe, or a round of colour
+/// queries. A lone ESC that waits for more is then the start of a reply cut between two reads, not the escape key.
+pub fn Terminal.owes_replies(t: Terminal, now: f64) -> bool {
+    (t.probe == .Waiting || t.colors_round) && now - t.asked_at < PROBE_TIMEOUT_MS
 }
 
 /// Reads what the terminal sent; false when the tty is gone.
@@ -215,6 +246,7 @@ pub fn Terminal.cell(t: Terminal) -> (u32, u32) {
 
 /// Writes the reset and restores the tty's settings. Safe to call twice.
 pub fn Terminal.leave(mut t: Terminal) needs { Plat } {
+    t.drop_probes()
     if t.fd < 0 { return }
     let _ = t.write(t.reset)
     if t.raw { Plat.tty_restore(t.fd) }

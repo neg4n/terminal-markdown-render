@@ -4,7 +4,7 @@ import path from "node:path";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { DUMP_COLORS, makeTheme, pageColors, parseHex } from "../../src/engine/theme";
+import { DUMP_COLORS, makeTheme, pageColors, parseHex, themeOf } from "../../src/engine/theme";
 import type { ReportedColors, Rgba } from "../../src/engine/theme";
 import { colorScheme } from "../../src/scheme";
 
@@ -54,6 +54,17 @@ describe("theme.ts", () => {
       cyan: "rgba(49, 146, 170, 1.000)",
     });
     expect(pageColors(DUMP_COLORS).scheme).toBe("light");
+  });
+
+  it("gives colours the terminal did not report pixel's fallbacks: a dark page when it reports none", () => {
+    const none = { foreground: null, background: null, palette: Array<string | null>(16).fill(null) };
+    const theme = pixelTheme.makeTheme({ foreground: null, background: null, palette: none.palette.map(() => null) });
+    expect(themeOf(none)).toEqual(theme);
+    expect(pageColors(none)).toMatchObject({ scheme: "dark", bg: "rgba(30, 32, 38, 1.000)", fg: "rgba(235, 237, 242, 1.000)", accent: "rgba(93, 156, 255, 1.000)" });
+    // One reported colour is kept; the accent falls back from index 12 to index 4.
+    const some = { ...none, palette: none.palette.map((_, i) => (i === 4 ? "#0000ee" : null)) };
+    expect(themeOf(some)).toEqual(pixelTheme.makeTheme({ foreground: null, background: null, palette: some.palette.map((hex) => (hex ? parseHex(hex) : null)) }));
+    expect(themeOf(some).accent).toEqual([0, 0, 238, 255]);
   });
 
   it("reads #rrggbb in either case, and refuses anything else", () => {

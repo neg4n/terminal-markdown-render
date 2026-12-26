@@ -2,6 +2,8 @@
 
 This is the design for the native rewrite on the `experimental/blood-webview` branch. Two candidate designs were written independently and scored by a separate judge against one rubric (parity, speed, feasibility in Blood 0.0.23, boundaries, verification, simplicity). This one scored 23 against 18 and is the base. The other candidate kept the preview coordinator in Blood; four of its ideas are folded in here and listed in "Changes from the base candidate" below.
 
+**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The presenter sends whole frames (`present.blood`). The band presenter (sections 6.2 and 6.3, unit 11), the watch rectangles of section 6.1 and strip snapshots are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `native/README.md` lists what is not done.
+
 ## Changes from the base candidate
 
 1. **Every view sits in a window that claims to be key, visible and not occluded**, the engine and worker views too, not only the page view. In a plain never-shown window chained timers drop to one per second after about ten calls (await-chained `setTimeout(5)` ran `5 6 5 6 5 6 5 5 6 5 100 1000` ms), which would stall the settle loop in `watched-file.ts`. With the window subclass the same chain stays at 5 to 9 ms.
@@ -53,8 +55,8 @@ Probes run for this design are in `experimental/probes/` (`bridge.m`, `vis.m`, `
 | `scrollWheel:` then a snapshot at once | The snapshot shows the **old** position. The scroll event arrives 0.4–0.8 ms later (once 8.9 ms); a snapshot after it is right |
 | Hover through public `mouseMoved:` / `mouseEntered:`, with and without a `visibleRect` override | No `mousemove`, no `:hover`. Only the testing SPI `_simulateMouseMove:` works |
 | Root scrollbar in a snapshot (overlay scrollbars, the system default) | Not painted: a scroll is a pure shift of pixels |
-| Embedding files in the binary with `.incbin` in a C source listed in `c_sources` | Builds and reads back (`scratch/`) |
-| The Blood type sketch in section 4 | `blood check` passes (`scratch/sketch.blood`) |
+| Embedding files in the binary with `.incbin` in a C source listed in `c_sources` | Builds and reads back (a spike outside the repository; `shim/assets.c` does it now) |
+| The Blood type sketch in section 4 | `blood check` passed on it (a spike outside the repository, not kept) |
 | Web globals in a bare `JSContext` (`jsc.m`) | `URL`, `TextDecoder`, `AbortController`, `EventTarget`, `setTimeout`, `queueMicrotask`, `atob`, `performance` are all undefined |
 
 From the grounding map: snapshot of 1800×1656 px 4–6 ms; Kitty `t=s` 12 ms per 11.9 MB frame; `src/render.ts` runs unchanged in a hidden `WKWebView` (27 ms cold, 6–8 ms warm); Rex accepts `a=p` with a source rectangle and re-placement of the same placement id.
@@ -309,7 +311,7 @@ TypeScript files by fate:
 
 ## 4. Core types and signatures (Blood)
 
-A copy of these declarations with stub bodies is `scratch/sketch.blood`, and `blood check` passes on it. `Later` marks a body that is not written. `Web` is the extern service over `web.h`; it is private to `web.blood`, which wraps each function with typed arguments (`View`, `Rect`, `str`). The flows in section 7 name the service function (`Web.snapshot`) to stay short; callers use the wrapper.
+**Planned, not the code.** These are the declarations the design started from. `blood check` passed on a copy with stub bodies, which is not in the repository. The code that was written differs: there are no bands, `Band`, `FrameStats`, `Placer` and the row diff do not exist, and `Presenter` in `present.blood` sends whole frames. `Later` marks a body that is not written. `Web` is the extern service over `web.h`; it is private to `web.blood`, which wraps each function with typed arguments (`View`, `Rect`, `str`). The flows in section 7 name the service function (`Web.snapshot`) to stay short; callers use the wrapper.
 
 ```blood
 namespace tmdr
@@ -516,9 +518,11 @@ There is no paint event in WKWebView, so the page says when it changed. `page.js
 
 1. dirt is marked and the presenter is not waiting for the terminal's ack (new dirt during a frame merges; the latest scroll offset wins);
 2. 100 ms after the last dirt, once: catches paints that follow no event (image decode, font swap);
-3. a watch rectangle is due: regions the page listed in `Dirt.watch` are snapshotted alone (1.3 ms for 200×40 pt) every 100 ms and compared with the front buffer; a region that differs is patched and polled every 33 ms while it keeps changing; one that is the same ten times in a row is dropped until the next dirt. This is how an animated GIF, a video and the caret of the outline filter reach the terminal.
+3. (planned, not written: `page.js` sends no watch rectangles) a watch rectangle is due: regions the page listed in `Dirt.watch` are snapshotted alone (1.3 ms for 200×40 pt) every 100 ms and compared with the front buffer; a region that differs is patched and polled every 33 ms while it keeps changing; one that is the same ten times in a row is dropped until the next dirt. This is how an animated GIF, a video and the caret of the outline filter reach the terminal.
 
 ### 6.2 Present: bands
+
+**Planned, not written.** `present.blood` sends every frame as one whole image, followed by the `a=q` ack query of step 5, and deletes the previous image. Inside tmux it shows that image with Unicode placeholders. Steps 1 to 4 and 6 below, and the band placement, do not exist. The media paragraph is built, and the presenter also removes each shm object or temp file itself, as the comment at the top of `present.blood` describes.
 
 The terminal shows a list of bands, top to bottom. A band is a full-width slice of one uploaded image: `(image, placement, src_y, dst_y, h)`. Bands partition the pane, so there is no z-order to reason about.
 
@@ -539,6 +543,8 @@ A band is placed with the cursor at cell row `dst_y / cell_h` and `Y = dst_y % c
 Media, chosen once by the probe: `t=s` (a fresh POSIX shm object per upload, which the terminal unlinks), else `t=t` (a temp file whose name contains `tty-graphics-protocol`), else `t=d` with `o=z` in 4096-byte chunks. With `Placer.Cells` (tmux: Unicode placeholders, which have no pixel offsets or source rectangles) bands snap to cell rows and a `Moved` run is used only when `dy` is a whole number of cells; otherwise it counts as changed.
 
 ### 6.3 Expected cost
+
+These are the design's estimates for the band presenter. The whole-frame presenter sends the full frame for every row in the table, and none of it has been measured against Electron.
 
 For a 1800×1656 px pane (11.9 MB of RGBA). "Measured" is from the spike or a probe; "estimate" is arithmetic on those.
 

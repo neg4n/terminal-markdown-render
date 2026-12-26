@@ -1,10 +1,18 @@
 /// The events the runtime sends the engine (`Events` in src/engine/protocol.ts), and their wire form.
 namespace tmdr
 
-/// The terminal's colours as "#rrggbb", the `TerminalColors` of protocol.ts.
+/// The terminal's colours as "#rrggbb", the `TerminalColors` of protocol.ts. An empty string is a colour the terminal
+/// did not report, `null` on the wire, which the engine's makeTheme replaces with pixel's fallback, as in Electron.
 pub struct Colors { pub foreground: str, pub background: str, pub palette: Vec<str> }
 
-/// GitHub Light, the colours of a light terminal: what dump mode and a terminal that does not answer get.
+/// No colour reported: what a round of colour queries starts from.
+pub fn Colors.unreported() -> Colors {
+    let palette: Vec<str> = []
+    for _ in 0..16 { palette.push("") }
+    Colors { foreground: "", background: "", palette }
+}
+
+/// GitHub Light, the colours of a light terminal: what the modes without a terminal get.
 pub fn Colors.light() -> Colors {
     Colors {
         foreground: "#1f2328"
@@ -17,8 +25,17 @@ pub fn Colors.light() -> Colors {
 }
 
 pub fn Colors.json(c: Colors) -> str {
-    "{\"foreground\":${jstr(c.foreground)},\"background\":${jstr(c.background)},\"palette\":${jstrs(c.palette)}}"
+    let palette = "["
+    for i in 0..c.palette.len() {
+        if i > 0 { palette.push(",") }
+        palette.push(jcolor(c.palette[i]))
+    }
+    palette.push("]")
+    "{\"foreground\":${jcolor(c.foreground)},\"background\":${jcolor(c.background)},\"palette\":$palette}"
 }
+
+/// A colour as JSON: null when it was not reported.
+priv fn jcolor(c: str) -> str { if c.is_empty() { "null" } else { jstr(c) } }
 
 pub enum Tell {
     Serve { task: u64, url: str }
@@ -105,6 +122,14 @@ pub fn encode_tells(tells: Vec<Tell>, mut out: std.bytes.Bytes) {
         out.push_byte('}')
     }
     out.push_byte(']')
+}
+
+test "colours the terminal did not report are null" {
+    let c = Colors.unreported()
+    c.palette[12] = "#7aa6da"
+    c.background = "#131313"
+    let nulls = "null,null,null,null,null,null,null,null,null,null,null,null"
+    assert c.json() == "{\"foreground\":null,\"background\":\"#131313\",\"palette\":[$nulls,\"#7aa6da\",null,null,null]}"
 }
 
 test "events on the wire" {

@@ -35,6 +35,7 @@ extern service Plat {
     fn tty_size(fd: i32, mut out: Winsize) -> i32 = "plat_tty_size"
     fn isatty(fd: i32) -> i32 = "plat_isatty"
     fn crash_reset(fd: i32, reset: [u8]) = "plat_crash_reset"
+    fn crash_owned(slot: u32, shm: u32, name: [u8]) = "plat_crash_owned"
     fn read(fd: i32, mut buf: [u8]) -> i64 = "plat_read"
     fn write(fd: i32, buf: [u8]) -> i64 = "plat_write"
     fn write_all(fd: i32, buf: [u8]) -> i32 = "plat_write_all"
