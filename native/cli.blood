@@ -1,0 +1,156 @@
+/// The command line, as src/cli.ts and src/args.ts read it: node's parseArgs rules, the same usage text, the same
+/// error strings and exit codes.
+namespace tmdr
+
+pub const USAGE: str = "usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
+       terminal-markdown-render --skill
+
+Previews a Markdown file in this terminal pane. With --split, or when stdout is
+not a terminal, the preview opens in a new pane next to this one.
+
+tmdr is a shorter name for the same command.
+
+AI agents: run terminal-markdown-render --skill to print the usage guidelines.
+
+Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
+heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
+the outline's filter field, q types.
+"
+
+pub struct CommandLine {
+    pub split: Option<str>
+    pub size: Option<str>
+    pub help: bool
+    pub skill: bool
+    pub positionals: Vec<str>
+}
+
+/// What parseArgs throws, as its message.
+pub struct ArgsError { pub message: str }
+
+priv fn unknown_option(name: str) -> ArgsError {
+    ArgsError { message: "Unknown option '$name'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"$name\"" }
+}
+
+/// node:util parseArgs with tmdr's options: --split and --size take a string, -h/--help and --skill are flags.
+pub fn parse_command_line(args: Vec<str>) -> CommandLine fails { ArgsError } {
+    let cl = CommandLine { split: .None, size: .None, help: false, skill: false, positionals: [] }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "--" {
+            while i < args.len() {
+                cl.positionals.push(args[i].clone())
+                i += 1
+            }
+            break
+        }
+        if a.starts_with("--") {
+            let eq: Option<u64> = try a.find("=")
+            let name: str = if eq is .Some(e) { a[0..e].clone() } else { a.clone() }
+            let inline: Option<str> = if eq is .Some(e) { .Some(a[e + 1..].clone()) } else { .None }
+            if name == "--help" || name == "--skill" {
+                if inline is .Some(_) {
+                    let shown = if name == "--help" { "-h, --help" } else { "--skill" }
+                    fail ArgsError { message: "Option '$shown' does not take an argument" }
+                }
+                if name == "--help" { cl.help = true } else { cl.skill = true }
+                continue
+            }
+            if name == "--split" || name == "--size" {
+                let value: str = if inline is .Some(v) {
+                    v
+                } else {
+                    if i >= args.len() { fail ArgsError { message: "Option '$name <value>' argument missing" } }
+                    let next = args[i].clone()
+                    if next.starts_with("-") && next.len() > 1 {
+                        fail ArgsError { message: "Option '$name' argument is ambiguous.\nDid you forget to specify the option argument for '$name'?\nTo specify an option argument starting with a dash use '$name=-XYZ'." }
+                    }
+                    i += 1
+                    next
+                }
+                if name == "--split" { cl.split = .Some(value) } else { cl.size = .Some(value) }
+                continue
+            }
+            fail unknown_option(name)
+        }
+        if a.starts_with("-") && a.len() > 1 {
+            for j in 1..a.len() {
+                let letter: str = a[j..j + 1].clone()
+                if letter != "h" { fail unknown_option("-$letter") }
+                cl.help = true
+            }
+            continue
+        }
+        cl.positionals.push(a)
+    }
+    cl
+}
+
+/// path.resolve against the working directory.
+pub fn resolve_path(input: str) -> str needs { Plat } {
+    if input.starts_with("/") { return std.path.normalize(input) }
+    let cwd = fs_realpath(".") ?? "/"
+    std.path.normalize("$cwd/$input")
+}
+
+/// args.ts fileProblem.
+pub fn file_problem(file: str) -> Option<str> needs { Plat } {
+    let followed: Option<PlatStat> = try fs_stat(file, true)
+    if followed is .Some(st) {
+        if st.is_file() { return .None }
+        return .Some("not a file: $file")
+    }
+    let linked: Option<PlatStat> = try fs_stat(file, false)
+    if linked is .Some(_) { return .Some("not a file: $file (a symlink to a missing target)") }
+    .Some("no such file: $file")
+}
+
+pub fn valid_split(raw: str) -> bool {
+    raw == "right" || raw == "left" || raw == "down" || raw == "up"
+}
+
+/// Number(raw) between 0.2 and 0.95.
+pub fn valid_size(raw: str) -> bool {
+    let bytes = std.bytes.of_str(raw)
+    let trimmed = std.bytes.trim_ascii(bytes.view_of())
+    let value = if trimmed.len() == 0 { 0.0 } else { std.num.parse_f64_bytes(trimmed) ?? -1.0 }
+    value >= 0.2 && value <= 0.95
+}
+
+/// Writes `terminal-markdown-render: <message>` to stderr; the caller exits 1.
+pub fn cli_fail(message: str) -> u8 needs { std.sys.Stdio } {
+    print_err("terminal-markdown-render: $message")
+    1
+}
+
+test "parseArgs rules" {
+    let cl = parse_command_line(["--split=right", "a.md", "--", "-b"])?
+    assert cl.split is .Some(_)
+    assert cl.positionals.len() == 2
+    assert cl.positionals[1] == "-b"
+    let h = parse_command_line(["-hh"])?
+    assert h.help
+}
+
+priv fn args_message(args: Vec<str>) -> str {
+    let _cl = parse_command_line(args) catch { f => { return f.message } }
+    ""
+}
+
+test "parseArgs messages" {
+    let m1 = args_message(["--split"])
+    assert m1 == "Option '--split <value>' argument missing"
+    let m2 = args_message(["-x"])
+    assert m2 == "Unknown option '-x'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-x\""
+    let m3 = args_message(["--help=1"])
+    assert m3 == "Option '-h, --help' does not take an argument"
+    let m4 = args_message(["--size", "-1"])
+    assert m4.starts_with("Option '--size' argument is ambiguous.")
+    assert valid_size(" 0.5 ")
+    assert valid_size("5e-1")
+    assert !valid_size("1")
+    assert !valid_size("")
+    assert !valid_size("abc")
+}

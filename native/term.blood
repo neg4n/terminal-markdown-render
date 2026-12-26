@@ -1,0 +1,206 @@
+/// The terminal session: raw mode, the mode list, the probes (Kitty graphics and its media, size, colours), the
+/// bytes it sends back, and the exact reset on the way out. What the replies mean is decided in screen.blood.
+namespace tmdr
+
+/// src/pixel-launcher.ts TERMINAL_RESET, byte for byte.
+pub const TERMINAL_RESET: str = "\u{1b}\\\u{1b}[?2026l\u{1b}_Ga=d,d=A,q=2\u{1b}\\\u{1b}[>4;0m\u{1b}[?2031l\u{1b}[?2033l\u{1b}[0m\u{1b}[0 q\u{1b}[<u\u{1b}[?2048l\u{1b}[?2004l\u{1b}[?1004l\u{1b}[?1016l\u{1b}[?1006l\u{1b}[?1003l\u{1b}[?25h\u{1b}[?1049l"
+
+/// The modes a preview runs in: alternate screen, no cursor, any-event SGR mouse, focus, bracketed paste, in-band
+/// resize, Kitty keyboard (disambiguate). Pixel mouse (1016) and scheme reports (2031) follow once DECRQM says so.
+pub const TERMINAL_ENTER: str = "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[?2048h\u{1b}[>1u"
+
+pub const NO_GRAPHICS_MESSAGE: str = "this terminal cannot show images, because it has no Kitty graphics protocol.\nRun it in Ghostty, kitty, WezTerm or Rex."
+pub const TMUX_MESSAGE: str = "tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  set -g allow-passthrough on"
+
+pub const PROBE_ID: u32 = 4207
+pub const SHM_PROBE_ID: u32 = 4208
+pub const FILE_PROBE_ID: u32 = 4209
+pub const PROBE_TIMEOUT_MS: f64 = 3000.0
+
+/// How image bytes reach the terminal: shared memory, a temp file, or the escape codes themselves.
+@derive(Copy, Eq)
+pub enum Medium { Shm, File, Direct }
+
+@derive(Copy, Eq)
+pub enum Probe { Waiting, Supported, Unsupported }
+
+pub struct Terminal {
+    pub fd: i32
+    pub raw: bool
+    pub input: std.bytes.Bytes
+    pub last_read: f64
+    pub probe: Probe
+    pub probe_started: f64
+    pub graphics_ok: bool
+    pub shm_ok: bool
+    pub file_ok: bool
+    pub medium: Medium
+    pub probe_shm: str
+    pub probe_file: str
+    pub size: Winsize
+    pub cell_w: u32
+    pub cell_h: u32
+    pub pixels: bool
+    pub kitty_keys: bool
+    /// Colours collected by the current round of OSC queries; complete at the DA1 that ends the round.
+    pub reported: Colors
+    pub colors_round: bool
+    pub tmux: bool
+}
+
+pub fn Terminal.closed() -> Terminal {
+    Terminal {
+        fd: -1
+        raw: false
+        input: std.bytes.Bytes.new()
+        last_read: 0.0
+        probe: .Waiting
+        probe_started: 0.0
+        graphics_ok: false
+        shm_ok: false
+        file_ok: false
+        medium: .Direct
+        probe_shm: ""
+        probe_file: ""
+        size: Winsize { cols: 80, rows: 24, px_w: 0, px_h: 0 }
+        cell_w: 0
+        cell_h: 0
+        pixels: false
+        kitty_keys: false
+        reported: Colors.light()
+        colors_round: false
+        tmux: false
+    }
+}
+
+/// The queries for the terminal's colours, ended by DA1 so the round has a known end.
+pub fn color_queries() -> str {
+    let q = "\u{1b}]10;?\u{1b}\\\u{1b}]11;?\u{1b}\\"
+    for i in 0..16 { q.push("\u{1b}]4;$i;?\u{1b}\\") }
+    q
+}
+
+/// Opens /dev/tty in raw mode, installs the crash reset, writes the mode list and every probe in one write.
+pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.Env } {
+    let fd = Plat.tty_open()
+    if fd < 0 { return fd }
+    t.fd = fd
+    let rc = Plat.tty_raw(fd)
+    if rc < 0 { return rc }
+    t.raw = true
+    Plat.crash_reset(fd, std.bytes.of_str(TERMINAL_RESET))
+    t.tmux = std.sys.Env.var_non_empty("TMUX") is .Some(_)
+    let ws = Winsize { cols: 0, rows: 0, px_w: 0, px_h: 0 }
+    if Plat.tty_size(fd, mut ws) == 0 { t.size = ws }
+    t.probe_started = now
+    let pid = Plat.pid()
+    // 1x1 RGB pixels: what each medium probe hands over.
+    let pixel: Vec<u8> = [0, 0, 0]
+    t.probe_shm = "/tmdr-probe-$pid"
+    let shm_rc = Plat.shm_put(std.bytes.of_str(t.probe_shm), pixel.view_of())
+    let path = std.bytes.Bytes.new()
+    path.resize(1024, 0)
+    let n = Plat.temp_put(pixel.view_of(), mut path.slice_mut(0, 1024))
+    if n > 0 { t.probe_file = std.text.from_utf8_lossy(path.view_range(0, n.to_u64())) }
+    let out = TERMINAL_ENTER.clone()
+    out.push("\u{1b}[?2031$$p\u{1b}[?1016$$p\u{1b}[?u")
+    out.push(color_queries())
+    out.push("\u{1b}[16t")
+    out.push("\u{1b}_Gi=$PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\")
+    if shm_rc == 0 {
+        out.push("\u{1b}_Gi=$SHM_PROBE_ID,a=q,t=s,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_shm).view_of())}\u{1b}\\")
+    }
+    if !t.probe_file.is_empty() {
+        out.push("\u{1b}_Gi=$FILE_PROBE_ID,a=q,t=t,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_file).view_of())}\u{1b}\\")
+    }
+    out.push("\u{1b}[>0q\u{1b}[c")
+    t.colors_round = true
+    let _ = t.write(out)
+    0
+}
+
+pub fn b64(bytes: [u8]) -> str {
+    std.enc.base64_str(bytes, .Standard)
+}
+
+/// Writes to the terminal; false once it is gone.
+pub fn Terminal.write(t: Terminal, s: str) -> bool needs { Plat } {
+    if t.fd < 0 { return false }
+    write_fd(t.fd, std.bytes.of_str(s).view_of())
+}
+
+pub fn Terminal.write_bytes(t: Terminal, b: [u8]) -> bool needs { Plat } {
+    if t.fd < 0 { return false }
+    write_fd(t.fd, b)
+}
+
+/// The DA1 that follows every probe arrived: what did not answer is not there. Removes probe files nobody took.
+pub fn Terminal.probes_done(mut t: Terminal) needs { Plat } {
+    if t.probe == .Waiting {
+        t.probe = if t.graphics_ok { .Supported } else { .Unsupported }
+        t.medium = if t.shm_ok { .Shm } else if t.file_ok { .File } else { .Direct }
+        if !t.probe_shm.is_empty() { let _ = Plat.shm_unlink(std.bytes.of_str(t.probe_shm)) }
+        if !t.probe_file.is_empty() { let _ = Plat.unlink(std.bytes.of_str(t.probe_file)) }
+        if !t.kitty_keys { let _ = t.write("\u{1b}[>4;2m") }
+    }
+}
+
+/// Reads what the terminal sent; false when the tty is gone.
+pub fn Terminal.read_all(mut t: Terminal, now: f64) -> bool needs { Plat } {
+    if t.fd < 0 { return false }
+    let chunk = std.bytes.Bytes.new()
+    chunk.resize(65536, 0)
+    loop {
+        let n = Plat.read(t.fd, mut chunk.slice_mut(0, 65536))
+        if n == 0 { return false }
+        if n < 0 { return n == 0 - EAGAIN || n == -4 }
+        t.input.push_bytes(chunk.view_range(0, n.to_u64()))
+        t.last_read = now
+    }
+}
+
+/// Decodes what is complete; `final` treats a cut-off sequence (a lone ESC) as typed.
+pub fn Terminal.decode(mut t: Terminal, mut out: Vec<Input>, final: bool) {
+    if t.input.is_empty() { return }
+    let used = decode_input(t.input.view_of(), mut out, final)
+    t.input.consume(used)
+}
+
+/// The pane in device pixels, from TIOCGWINSZ, CSI 48 t or cells times the cell size; 0 when unknown.
+pub fn Terminal.pixels_wide(t: Terminal) -> u32 {
+    if t.size.px_w > 0 { return t.size.px_w }
+    if t.cell_w > 0 { return t.cell_w * t.size.cols }
+    0
+}
+
+pub fn Terminal.pixels_high(t: Terminal) -> u32 {
+    if t.size.px_h > 0 { return t.size.px_h }
+    if t.cell_h > 0 { return t.cell_h * t.size.rows }
+    0
+}
+
+/// A cell's size in pixels; 16x34 when the terminal says nothing.
+pub fn Terminal.cell(t: Terminal) -> (u32, u32) {
+    if t.size.px_w > 0 && t.size.cols > 0 && t.size.px_h > 0 && t.size.rows > 0 {
+        return (t.size.px_w / t.size.cols, t.size.px_h / t.size.rows)
+    }
+    if t.cell_w > 0 && t.cell_h > 0 { return (t.cell_w, t.cell_h) }
+    (16, 34)
+}
+
+/// Writes the reset and restores the tty's settings. Safe to call twice.
+pub fn Terminal.leave(mut t: Terminal) needs { Plat } {
+    if t.fd < 0 { return }
+    let _ = t.write(TERMINAL_RESET)
+    if t.raw { Plat.tty_restore(t.fd) }
+    t.raw = false
+    Plat.close(t.fd)
+    t.fd = -1
+}
+
+test "the reset bytes are pixel's" {
+    assert TERMINAL_RESET.len() == 124
+    assert TERMINAL_RESET.starts_with("\u{1b}\\\u{1b}[?2026l")
+    assert TERMINAL_RESET.ends_with("\u{1b}[?25h\u{1b}[?1049l")
+    assert color_queries().len() > 100
+}

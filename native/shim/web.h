@@ -1,0 +1,124 @@
+// The web engine behind tmdr: views, scheme tasks, scripts, input, snapshots and the one run loop.
+// It names no Apple type, so a WPE backend can implement the same header. Strings are (ptr, len) UTF-8.
+// Nothing calls back into Blood: every callback queues a WebEvent, and Blood drains the queue after web_wait.
+#ifndef TMDR_WEB_H
+#define TMDR_WEB_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    WEB_ROLE_PAGE = 0,
+    WEB_ROLE_ENGINE = 1,
+    WEB_ROLE_WORKER = 2,
+};
+
+// WebEventHead.kind
+enum {
+    WEB_EV_CALL = 1,            // id = call, flag = 1 when blocking (prompt), payload = {"op":..,"args":[..]}
+    WEB_EV_PAGE_SAID = 2,       // view, payload = the page script's message as JSON
+    WEB_EV_EVALUATED = 3,       // id = request, flag = ok, payload = JSON value, or the error message
+    WEB_EV_REQUEST = 4,         // view, id = task, payload = URL
+    WEB_EV_REQUEST_STOPPED = 5, // id = task
+    WEB_EV_NAV_ASKED = 6,       // view, id = nav, flag = kind (0 link, 1 backForward, 2 reload, 3 other), extra = new window
+    WEB_EV_NAV_STARTED = 7,     // view
+    WEB_EV_NAV_COMMITTED = 8,   // view, payload = URL
+    WEB_EV_NAV_IN_PAGE = 9,     // view, payload = URL
+    WEB_EV_NAV_FINISHED = 10,   // view
+    WEB_EV_NAV_FAILED = 11,     // view, payload = URL
+    WEB_EV_PROCESS_GONE = 12,   // view
+    WEB_EV_FD_READY = 13,       // id = token
+    WEB_EV_PATH_CHANGED = 14,   // id = token
+    WEB_EV_SIGNAL = 15,         // id = token
+};
+
+typedef struct {
+    uint32_t kind;
+    uint32_t view;
+    uint64_t id;
+    uint32_t flag;
+    uint32_t extra;
+    uint64_t len; // payload bytes
+} WebEventHead;
+
+typedef struct {
+    uint32_t css_w, css_h; // view size in CSS pixels
+} WebGeometry;
+
+typedef struct {
+    int32_t x, y;
+    uint32_t w, h; // CSS pixels; w == 0 means the whole view
+} WebRect;
+
+typedef struct {
+    uint32_t px_w; // width of the bitmap wanted, in device pixels (0: the view's own scale)
+    uint32_t width, height; // out: the bitmap
+    uint32_t _pad;
+    double ms; // out: how long it took
+    double backing; // out: the window's backing scale
+} WebFrameInfo;
+
+enum { WEB_POINTER_MOVE = 0, WEB_POINTER_DOWN = 1, WEB_POINTER_UP = 2, WEB_POINTER_DRAG = 3, WEB_POINTER_LEAVE = 4 };
+
+typedef struct {
+    uint32_t kind;
+    uint32_t button; // 0 left, 1 middle, 2 right
+    uint32_t clicks;
+    uint32_t mods; // 1 shift, 2 alt, 4 ctrl, 8 super
+    double x, y; // CSS pixels, top-left origin
+} WebPointer;
+
+enum { WEB_KEY_DOWN = 0, WEB_KEY_UP = 1 };
+
+typedef struct {
+    uint32_t kind;
+    uint32_t code; // tmdr's neutral key code (see keys.blood): a Unicode code point or one of the KEY_* values
+    uint32_t mods;
+    uint32_t repeat;
+} WebKey;
+
+// ---- run loop
+int32_t web_start(void);
+uint32_t web_wait(uint32_t timeout_ms);
+int32_t web_watch_fd(int32_t fd, uint32_t token);
+void web_unwatch_fd(int32_t fd);
+int64_t web_next_event(WebEventHead *head, uint8_t *payload, size_t cap);
+double web_now_ms(void);
+
+// ---- views
+uint32_t web_open(uint32_t role, const WebGeometry *g, const uint8_t *scheme, size_t scheme_len, const uint8_t *user_script,
+                  size_t user_script_len);
+void web_close(uint32_t view);
+void web_resize(uint32_t view, const WebGeometry *g);
+void web_set_dark(uint32_t view, uint32_t dark);
+void web_load_url(uint32_t view, const uint8_t *url, size_t url_len);
+void web_load_html(uint32_t view, const uint8_t *html, size_t html_len, const uint8_t *base, size_t base_len);
+void web_reload(uint32_t view);
+int32_t web_go_to(uint32_t view, uint32_t index);
+int64_t web_history(uint32_t view, uint8_t *out, size_t cap);
+
+// ---- scripts and messages
+// world: 0 the page's own world, 1 the isolated "tmdr" world. raw: 1 runs the script for its effect and answers null;
+// 0 evaluates it as an expression, awaits a promise, and answers its JSON.
+void web_eval(uint32_t view, uint32_t world, uint32_t raw, const uint8_t *script, size_t script_len, uint64_t request);
+void web_post(uint32_t view, const uint8_t *events_json, size_t len);
+void web_reply(uint64_t call, uint32_t ok, const uint8_t *json, size_t len);
+
+// ---- scheme tasks and navigation
+void web_respond(uint64_t task, uint32_t status, const uint8_t *headers_json, size_t headers_len, const uint8_t *body,
+                 size_t body_len);
+void web_respond_file(uint64_t task, const uint8_t *path, size_t path_len);
+void web_decide(uint64_t nav, uint32_t allow);
+
+// ---- input
+void web_pointer(uint32_t view, const WebPointer *p);
+void web_key(uint32_t view, const WebKey *k, const uint8_t *text, size_t text_len);
+void web_insert_text(uint32_t view, const uint8_t *text, size_t text_len);
+
+// ---- frames
+int32_t web_snapshot(uint32_t view, const WebRect *rect, uint8_t *rgba, size_t cap, WebFrameInfo *out);
+
+// ---- shared with mac.m
+void web_push_event(uint32_t kind, uint32_t view, uint64_t id, uint32_t flag, uint32_t extra, const void *payload, size_t len);
+
+#endif

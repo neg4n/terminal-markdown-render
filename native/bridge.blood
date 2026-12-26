@@ -1,0 +1,311 @@
+/// The engine protocol (src/engine/protocol.ts): every name in Calls and SyncCalls has an `Op`, and `answer` gives
+/// each one its reply. The match over `Op` is exhaustive, so an op cannot go unanswered; the self-test compares the
+/// names with protocol.ts.
+namespace tmdr
+
+@derive(Copy, Eq)
+pub enum Op {
+    Ready, Log, Quit, DumpWrite,
+    FsStat, FsLstat, FsWatchDir, FsWatchFile, FsUnwatch,
+    PageEval, PageLoad, PageReload, PageGoTo,
+    NavDecide,
+    ServeHtml, ServeFile, ServeStopped,
+    WorkerOpen, WorkerEval, WorkerClose,
+    SyncListen, SyncSend, SyncDrop, SyncClose,
+    KeysTable, KeysTyping,
+    SchemeSet, TitleSet, ClipboardWrite, OpenExternal, OpenReveal,
+    FsExists, FsStatSync, FsRealpath, FsReaddir, FsMkdir, FsUnlink, HistoryGet, ProcAlive,
+}
+
+pub fn all_ops() -> Vec<Op> {
+    [
+        Op.Ready, Op.Log, Op.Quit, Op.DumpWrite,
+        Op.FsStat, Op.FsLstat, Op.FsWatchDir, Op.FsWatchFile, Op.FsUnwatch,
+        Op.PageEval, Op.PageLoad, Op.PageReload, Op.PageGoTo,
+        Op.NavDecide,
+        Op.ServeHtml, Op.ServeFile, Op.ServeStopped,
+        Op.WorkerOpen, Op.WorkerEval, Op.WorkerClose,
+        Op.SyncListen, Op.SyncSend, Op.SyncDrop, Op.SyncClose,
+        Op.KeysTable, Op.KeysTyping,
+        Op.SchemeSet, Op.TitleSet, Op.ClipboardWrite, Op.OpenExternal, Op.OpenReveal,
+        Op.FsExists, Op.FsStatSync, Op.FsRealpath, Op.FsReaddir, Op.FsMkdir, Op.FsUnlink, Op.HistoryGet, Op.ProcAlive,
+    ]
+}
+
+/// The op's name in protocol.ts.
+pub fn Op.name(op: Op) -> str {
+    match op {
+        .Ready => "ready"
+        .Log => "log"
+        .Quit => "quit"
+        .DumpWrite => "dump.write"
+        .FsStat => "fs.stat"
+        .FsLstat => "fs.lstat"
+        .FsWatchDir => "fs.watchDir"
+        .FsWatchFile => "fs.watchFile"
+        .FsUnwatch => "fs.unwatch"
+        .PageEval => "page.eval"
+        .PageLoad => "page.load"
+        .PageReload => "page.reload"
+        .PageGoTo => "page.goTo"
+        .NavDecide => "nav.decide"
+        .ServeHtml => "serve.html"
+        .ServeFile => "serve.file"
+        .ServeStopped => "serve.stopped"
+        .WorkerOpen => "worker.open"
+        .WorkerEval => "worker.eval"
+        .WorkerClose => "worker.close"
+        .SyncListen => "sync.listen"
+        .SyncSend => "sync.send"
+        .SyncDrop => "sync.drop"
+        .SyncClose => "sync.close"
+        .KeysTable => "keys.table"
+        .KeysTyping => "keys.typing"
+        .SchemeSet => "scheme.set"
+        .TitleSet => "title.set"
+        .ClipboardWrite => "clipboard.write"
+        .OpenExternal => "open.external"
+        .OpenReveal => "open.reveal"
+        .FsExists => "fs.exists"
+        .FsStatSync => "fs.statSync"
+        .FsRealpath => "fs.realpath"
+        .FsReaddir => "fs.readdir"
+        .FsMkdir => "fs.mkdir"
+        .FsUnlink => "fs.unlink"
+        .HistoryGet => "history.get"
+        .ProcAlive => "proc.alive"
+    }
+}
+
+/// Whether the op is one of SyncCalls (answered through prompt()).
+pub fn Op.blocking(op: Op) -> bool {
+    match op {
+        .FsExists | .FsStatSync | .FsRealpath | .FsReaddir | .FsMkdir | .FsUnlink | .HistoryGet | .ProcAlive => true
+        _ => false
+    }
+}
+
+pub fn op_of(name: str) -> Option<Op> {
+    for op in all_ops() {
+        if op.name() == name { return .Some(op) }
+    }
+    .None
+}
+
+pub enum Reply { Ok(str), Err(str), Later }
+
+priv fn fs_reply(f: FsFailure) -> Reply { .Err(f.message()) }
+
+/// Answers one call from the engine now, or remembers it until the page, a worker or the terminal answers.
+pub fn answer(mut app: App, call: u64, json: str) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let reply = try { answer_call(mut app, call, json)? } catch { BadCall { why } => Reply.Err(why) }
+    match reply {
+        .Ok(result) => Web.reply(call, 1, std.bytes.of_str(result))
+        .Err(message) => Web.reply(call, 0, std.bytes.of_str(message))
+        .Later => {}
+    }
+}
+
+priv fn answer_call(mut app: App, call: u64, json: str) -> Reply needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } fails { BadCall } {
+    let m = parse_call(json)?
+    let .Some(op) = op_of(m.op) else { return .Err("tmdr: no such call: ${m.op}") }
+    match op {
+        .Ready => {
+            app.ready_call = call
+            app.answer_ready()
+            .Later
+        }
+        .Log => {
+            app.log(m.str_arg(0)?)
+            .Ok("null")
+        }
+        .Quit => {
+            app.exit = .Some(m.u64_arg(0)?.to_u8())
+            .Ok("null")
+        }
+        .DumpWrite => {
+            let html = m.str_arg(0)?
+            if app.mode == .Dump {
+                // The exit code comes with the engine's quit call: 1 for a notice page.
+                print_out(html)
+            } else {
+                app.dumped = html
+            }
+            .Ok("null")
+        }
+        .FsStat | .FsStatSync => {
+            let arg = m.str_arg(0)?
+            let st = fs_stat(arg, true) catch { f => return fs_reply(f) }
+            .Ok(stat_json(st))
+        }
+        .FsLstat => {
+            let arg = m.str_arg(0)?
+            let st = fs_stat(arg, false) catch { f => return fs_reply(f) }
+            .Ok(stat_json(st))
+        }
+        .FsWatchDir => {
+            app.watches.add(m.u64_arg(0)?.to_u32(), .Dir, m.str_arg(1)?, 0.0, Web.now_ms())
+            .Ok("null")
+        }
+        .FsWatchFile => {
+            let interval = if m.args.len() > 2 { m.num_arg(2)? } else { 100.0 }
+            app.watches.add(m.u64_arg(0)?.to_u32(), .File, m.str_arg(1)?, std.f64.max(interval, 5.0), Web.now_ms())
+            .Ok("null")
+        }
+        .FsUnwatch => {
+            app.watches.remove(m.u64_arg(0)?.to_u32())
+            .Ok("null")
+        }
+        .PageEval => {
+            if app.page == 0 { return .Err("tmdr: no page view") }
+            let request = app.await_reply(.Engine(call))
+            Web.eval(app.page, WORLD_ISOLATED, 0, std.bytes.of_str(m.str_arg(0)?), request)
+            .Later
+        }
+        .PageLoad => {
+            if app.page == 0 { return .Err("tmdr: no page view") }
+            Web.load_url(app.page, std.bytes.of_str(m.str_arg(0)?))
+            .Ok("null")
+        }
+        .PageReload => {
+            if app.page != 0 { Web.reload(app.page) }
+            .Ok("null")
+        }
+        .PageGoTo => {
+            if app.page == 0 || Web.go_to(app.page, m.u64_arg(0)?.to_u32()) != 0 { return .Err("tmdr: no history entry ${m.raw(0)}") }
+            .Ok("null")
+        }
+        .NavDecide => {
+            Web.decide(m.u64_arg(0)?, if m.bool_arg(1)? { 1 } else { 0 })
+            .Ok("null")
+        }
+        .ServeHtml => {
+            let task = m.u64_arg(0)?
+            let status = m.u64_arg(1)?.to_u32()
+            let html = m.str_arg(3)?
+            Web.respond(task, status, std.bytes.of_str(m.raw(2)), std.bytes.of_str(html))
+            .Ok("null")
+        }
+        .ServeFile => {
+            Web.respond_file(m.u64_arg(0)?, std.bytes.of_str(m.str_arg(1)?))
+            .Ok("null")
+        }
+        .ServeStopped => {
+            Web.respond(m.u64_arg(0)?, 404, std.bytes.of_str("{}"), [])
+            .Ok("null")
+        }
+        .WorkerOpen => {
+            app.open_worker(m.u64_arg(0)?.to_u32(), m.str_arg(1)?, call)
+        }
+        .WorkerEval => {
+            let id = m.u64_arg(0)?.to_u32()
+            let .Some(w) = app.workers.lookup(id) else { return .Err("tmdr: no worker $id") }
+            if w.state != .Ready { return .Err("tmdr: worker $id is not ready") }
+            let request = app.await_reply(.Engine(call))
+            Web.eval(w.view, WORLD_PAGE, 0, std.bytes.of_str(m.str_arg(1)?), request)
+            .Later
+        }
+        .WorkerClose => {
+            app.close_worker(m.u64_arg(0)?.to_u32())
+            .Ok("null")
+        }
+        .SyncListen => {
+            let path = m.str_arg(0)?
+            let rc = app.sync.listen(path)
+            if rc < 0 { return fs_reply(FsFailure { errno: (0 - rc).to_i64(), syscall: "listen", path }) }
+            if app.mode == .Selftest { app.test_client = selftest_editor(path) }
+            .Ok("null")
+        }
+        .SyncSend => {
+            let client: Option<u32> = if m.raw(0) == "null" { .None } else { .Some(m.u64_arg(0)?.to_u32()) }
+            app.sync.send(client, m.str_arg(1)?, mut app.tells)
+            .Ok("null")
+        }
+        .SyncDrop => {
+            app.sync.drop(m.u64_arg(0)?.to_u32(), mut app.tells)
+            .Ok("null")
+        }
+        .SyncClose => {
+            app.sync.close(mut app.tells)
+            .Ok("null")
+        }
+        .KeysTable => {
+            app.keys.replace(m.raw(0)) catch {
+                UnknownKey { name } => return .Err("keys.table: $name")
+                BadCall { why } => return .Err(why)
+            }
+            .Ok("null")
+        }
+        .KeysTyping => {
+            app.keys.set_typing(m.bool_arg(0)?)
+            .Ok("null")
+        }
+        .SchemeSet => {
+            let dark = m.str_arg(0)? == "dark"
+            app.dark = dark
+            if app.page != 0 { Web.set_dark(app.page, if dark { 1 } else { 0 }) }
+            .Ok("null")
+        }
+        .TitleSet => {
+            app.set_title(m.str_arg(0)?)
+            .Ok("null")
+        }
+        .ClipboardWrite => {
+            app.copy_text(m.str_arg(0)?)
+            .Ok("null")
+        }
+        .OpenExternal => {
+            let url = m.str_arg(0)?
+            if app.mode == .Selftest {
+                app.log("open.external $url")
+            } else if Plat.open_url(std.bytes.of_str(url)) != 0 {
+                return .Err("tmdr: could not open $url")
+            }
+            .Ok("null")
+        }
+        .OpenReveal => {
+            let path = m.str_arg(0)?
+            if app.mode == .Selftest {
+                app.log("open.reveal $path")
+            } else {
+                let _ = Plat.reveal(std.bytes.of_str(path))
+            }
+            .Ok("null")
+        }
+        .FsExists => .Ok(jbool(fs_exists(m.str_arg(0)?)))
+        .FsRealpath => {
+            let arg = m.str_arg(0)?
+            let real = fs_realpath(arg) catch { f => return fs_reply(f) }
+            .Ok(jstr(real))
+        }
+        .FsReaddir => {
+            let arg = m.str_arg(0)?
+            let names = fs_readdir(arg) catch { f => return fs_reply(f) }
+            .Ok(jstrs(names))
+        }
+        .FsMkdir => {
+            let mode = if m.args.len() > 1 { m.u64_arg(1)?.to_u32() } else { 511 }
+            let arg = m.str_arg(0)?
+            fs_mkdir(arg, mode) catch { f => return fs_reply(f) }
+            .Ok("null")
+        }
+        .FsUnlink => {
+            let arg = m.str_arg(0)?
+            fs_unlink(arg) catch { f => return fs_reply(f) }
+            .Ok("null")
+        }
+        .HistoryGet => .Ok(app.history_json())
+        .ProcAlive => {
+            let pid = m.num_arg(0)?
+            .Ok(jbool(pid >= 1.0 && pid < 2147483647.0 && Plat.alive(pid.to_i32()) == 1))
+        }
+    }
+}
+
+test "every op has its protocol name once" {
+    for op in all_ops() {
+        assert op_of(op.name()) == Option<Op>.Some(op)
+    }
+    assert op_of("nope") is .None
+    assert Op.FsExists.blocking() && !Op.FsStat.blocking()
+}

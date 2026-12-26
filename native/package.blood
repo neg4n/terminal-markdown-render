@@ -1,0 +1,14 @@
+Package {
+    name: "tmdr"
+    version: "0.1.0"
+    entry: "tmdr.main"
+    ffi: Ffi {
+        symbols: ["web_*", "plat_*", "asset_*"]
+        macos: Link {
+            c_sources: ["shim/wk.m", "shim/mac.m", "shim/assets.c"]
+            include_dirs: ["shim", "gen"]
+            c_flags: ["-fobjc-arc", "-Wall"]
+            frameworks: ["AppKit", "WebKit", "CoreGraphics", "UniformTypeIdentifiers"]
+        }
+    }
+}

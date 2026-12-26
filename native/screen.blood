@@ -1,0 +1,461 @@
+/// The terminal side of a preview: the session, the pacer, the presenter, and input routed to the page, the engine
+/// or Blood itself.
+namespace tmdr
+
+/// Two presses within this long and this close are one double click.
+pub const CLICK_MS: f64 = 500.0
+pub const CLICK_PX: f64 = 4.0
+/// The one snapshot after the last dirt, for paints that follow no event (image decode, font swap).
+pub const TRAILING_MS: f64 = 100.0
+pub const PARENT_CHECK_MS: f64 = 1000.0
+/// A sequence cut off for this long is what was typed (a lone ESC).
+pub const INPUT_SETTLE_MS: f64 = 50.0
+
+pub struct Screen {
+    pub active: bool
+    pub term: Terminal
+    pub presenter: Presenter
+    /// Device pixels per CSS pixel.
+    pub scale: f64
+    pub px_w: u32
+    pub px_h: u32
+    pub dirty: bool
+    pub trailing: bool
+    pub last_dirt: f64
+    /// The page came back from the page cache: no frame until the reload's first dirt.
+    pub held: bool
+    /// The page sent its first dirt: before that there is nothing worth a frame.
+    pub painted: bool
+    pub wheel_busy: bool
+    pub wheel_dx: i32
+    pub wheel_dy: i32
+    pub wheel_x: f64
+    pub wheel_y: f64
+    pub told_wheel: bool
+    pub cursor_busy: bool
+    pub cursor: str
+    pub press_at: f64
+    pub press_x: f64
+    pub press_y: f64
+    pub press_button: u8
+    pub clicks: u32
+    pub title_shown: str
+    pub parent: i32
+    pub parent_checked: f64
+    /// Printed after the terminal is reset, for an exit 1 the terminal caused.
+    pub message: str
+    /// Uploads the terminal answered with an error (q=1 leaves only errors).
+    pub upload_errors: u64
+}
+
+pub fn Screen.inactive() -> Screen {
+    Screen {
+        active: false
+        term: Terminal.closed()
+        presenter: Presenter.new()
+        scale: 1.0
+        px_w: 0
+        px_h: 0
+        dirty: false
+        trailing: false
+        last_dirt: 0.0
+        held: false
+        painted: false
+        wheel_busy: false
+        wheel_dx: 0
+        wheel_dy: 0
+        wheel_x: 0.0
+        wheel_y: 0.0
+        told_wheel: false
+        cursor_busy: false
+        cursor: "default"
+        press_at: 0.0
+        press_x: 0.0
+        press_y: 0.0
+        press_button: 0
+        clicks: 0
+        title_shown: ""
+        parent: 0
+        parent_checked: 0.0
+        message: ""
+        upload_errors: 0
+    }
+}
+
+/// PIXEL_DISPLAY_SCALE, else the backing scale of the display under the terminal, else 1.
+pub fn display_scale() -> f64 needs { Plat, std.sys.Env } {
+    if std.sys.Env.var_non_empty("PIXEL_DISPLAY_SCALE") is .Some(s) {
+        let v = std.num.parse_f64(s) ?? 0.0
+        if v >= 0.5 && v <= 8.0 { return v }
+    }
+    let found = Plat.display_scale()
+    if found >= 0.5 { found } else { 1.0 }
+}
+
+/// Takes the terminal: raw mode, modes, probes, signals and the owner check. Answers a negative errno when there is
+/// no terminal to take.
+pub fn App.start_screen(mut app: App) -> i32 needs { Web, Plat, std.sys.Env } {
+    let now = Web.now_ms()
+    let rc = app.screen.term.enter(now)
+    if rc < 0 { return rc }
+    app.screen.active = true
+    app.screen.scale = display_scale()
+    app.screen.parent = Plat.ppid()
+    app.screen.parent_checked = now
+    let _ = Web.watch_fd(app.screen.term.fd, TTY_TOKEN)
+    for signo in [SIGTERM, SIGHUP, SIGINT, SIGWINCH] { let _ = Plat.watch_signal(signo, signo.to_u32()) }
+    app.apply_size()
+    0
+}
+
+/// Sizes the page view to the pane: CSS size = pane pixels / scale. Only a change resizes.
+pub fn App.apply_size(mut app: App) needs { Web } {
+    let px_w = app.screen.term.pixels_wide()
+    let px_h = app.screen.term.pixels_high()
+    if px_w == 0 || px_h == 0 { return }
+    if px_w == app.screen.px_w && px_h == app.screen.px_h { return }
+    app.screen.px_w = px_w
+    app.screen.px_h = px_h
+    let css_w = (px_w.to_f64() / app.screen.scale).floor().to_u32()
+    let css_h = (px_h.to_f64() / app.screen.scale).floor().to_u32()
+    app.page_size = ViewSize { css_w: std.num.max(css_w, 1), css_h: std.num.max(css_h, 1) }
+    if app.page != 0 { Web.resize(app.page, app.page_size) }
+    if app.screen.painted { app.screen.dirty = true }
+}
+
+/// The page painted: dirt from page.js or a wheel answer.
+pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
+    app.screen.dirty = true
+    app.screen.painted = true
+    app.screen.trailing = true
+    app.screen.held = false
+    app.screen.last_dirt = Web.now_ms()
+}
+
+pub fn App.page_restored(mut app: App) {
+    app.screen.held = true
+    app.screen.dirty = false
+    app.screen.trailing = false
+}
+
+/// pageNative.pointer's answer: the CSS cursor, mirrored with OSC 22.
+pub fn App.cursor_answer(mut app: App, json: str) needs { Plat } {
+    app.screen.cursor_busy = false
+    let shape = json_string(json)
+    if shape.is_empty() || shape == app.screen.cursor { return }
+    app.screen.cursor = shape.clone()
+    let _ = app.screen.term.write("\u{1b}]22;$shape\u{1b}\\")
+}
+
+pub fn App.selection_answer(mut app: App, json: str) needs { Plat, std.sys.Stdio } {
+    let text = json_string(json)
+    if !text.is_empty() { app.copy_text(text) }
+}
+
+pub fn App.set_title(mut app: App, title: str) needs { Plat } {
+    app.title = title.clone()
+    app.show_title()
+}
+
+priv fn App.show_title(mut app: App) needs { Plat } {
+    if !app.screen.active || app.title == app.screen.title_shown { return }
+    app.screen.title_shown = app.title.clone()
+    let clean = ""
+    for i in 0..app.title.len() {
+        let c = app.title.byte(i)
+        if c >= 0x20 && c != 0x7f { clean.push(app.title[i..i + 1]) }
+    }
+    let _ = app.screen.term.write("\u{1b}]2;$clean\u{1b}\\")
+}
+
+pub fn App.copy_text(mut app: App, text: str) needs { Plat, std.sys.Stdio } {
+    if app.mode == .Selftest {
+        app.log("clipboard.write ${text.len()} bytes")
+        return
+    }
+    let _ = Plat.clipboard_write(std.bytes.of_str(text))
+}
+
+/// The tty has bytes: decode and route them.
+pub fn App.terminal_readable(mut app: App) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let now = Web.now_ms()
+    if !app.screen.term.read_all(now) {
+        if app.exit is .None { app.exit = .Some(0) }
+        return
+    }
+    app.decode_terminal(false)
+}
+
+priv fn App.decode_terminal(mut app: App, final: bool) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let inputs: Vec<Input> = []
+    app.screen.term.decode(mut inputs, final)
+    for input in move inputs { app.on_input(move input) }
+    app.send_wheel()
+}
+
+pub fn App.terminal_resized(mut app: App) needs { Web, Plat } {
+    if !app.screen.active { return }
+    let ws = Winsize { cols: 0, rows: 0, px_w: 0, px_h: 0 }
+    if Plat.tty_size(app.screen.term.fd, mut ws) == 0 { app.screen.term.size = ws }
+    app.apply_size()
+}
+
+priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    match move input {
+        .ImageReply { id, ok } => {
+            if id == PROBE_ID {
+                app.screen.term.graphics_ok = ok
+            } else if id == SHM_PROBE_ID {
+                app.screen.term.shm_ok = ok
+            } else if id == FILE_PROBE_ID {
+                app.screen.term.file_ok = ok
+            } else if !app.screen.presenter.acked(id) && !ok {
+                app.screen.upload_errors += 1
+                if app.debug { print_err("tmdr: the terminal refused image $id") }
+            }
+        }
+        .DeviceAttrs => app.device_attrs()
+        .Foreground { rgb } => { app.screen.term.reported.foreground = hex_color(rgb) }
+        .Background { rgb } => { app.screen.term.reported.background = hex_color(rgb) }
+        .Palette { index, rgb } => {
+            if index < 16 { app.screen.term.reported.palette[index.to_u64()] = hex_color(rgb) }
+        }
+        .ModeReport { mode, value } => {
+            let known = value == 1 || value == 2
+            if mode == 2031 && known { let _ = app.screen.term.write("\u{1b}[?2031h") }
+            if mode == 1016 && known {
+                app.screen.term.pixels = true
+                let _ = app.screen.term.write("\u{1b}[?1016h")
+            }
+        }
+        .KittyFlags { .. } => { app.screen.term.kitty_keys = true }
+        .SchemeChanged { .. } => {
+            if !app.screen.term.colors_round {
+                app.screen.term.colors_round = true
+                let _ = app.screen.term.write("${color_queries()}\u{1b}[c")
+            }
+        }
+        .InbandSize { rows, cols, px_h, px_w } => {
+            app.screen.term.size = Winsize { cols, rows, px_w, px_h }
+            app.apply_size()
+        }
+        .CellSize { w, h } => {
+            app.screen.term.cell_w = w
+            app.screen.term.cell_h = h
+            app.apply_size()
+        }
+        .WindowSize { .. } => {}
+        .Key { code, mods, kind, text } => app.on_key(code, mods, kind, text)
+        .Mouse { kind, button, x, y, mods, .. } => app.on_mouse(kind, button, x, y, mods)
+        .Wheel { x, y, dx, dy, .. } => {
+            let (cx, cy) = app.css_point(x, y)
+            app.screen.wheel_x = cx
+            app.screen.wheel_y = cy
+            app.screen.wheel_dx += dx
+            app.screen.wheel_dy += dy
+        }
+        .Paste { text } => { if app.page != 0 { Web.insert_text(app.page, std.bytes.of_str(text)) } }
+        .Focus { gained } => {
+            if !gained && app.page != 0 {
+                Web.pointer(app.page, WebPointer { kind: POINTER_LEAVE, button: 0, clicks: 0, mods: 0, x: -1.0, y: -1.0 })
+            }
+        }
+    }
+}
+
+/// DA1 ends a round of queries: the probe at start, and each colour round.
+priv fn App.device_attrs(mut app: App) needs { Web, Plat, std.sys.Env } {
+    if app.screen.term.probe == .Waiting {
+        app.screen.term.probes_done()
+        // TMDR_MEDIUM=shm|file|direct forces a medium, to test each one in a terminal that has them all.
+        if std.sys.Env.var_non_empty("TMDR_MEDIUM") is .Some(m) {
+            if m == "shm" { app.screen.term.medium = .Shm }
+            if m == "file" { app.screen.term.medium = .File }
+            if m == "direct" { app.screen.term.medium = .Direct }
+        }
+        if app.screen.term.probe == .Unsupported {
+            app.screen.message = if app.screen.term.tmux { TMUX_MESSAGE.clone() } else { NO_GRAPHICS_MESSAGE.clone() }
+            if app.exit is .None { app.exit = .Some(1) }
+            return
+        }
+        if app.screen.term.tmux {
+            app.screen.message = "tmux is not supported by the native runtime yet"
+            if app.exit is .None { app.exit = .Some(1) }
+            return
+        }
+    }
+    if !app.screen.term.colors_round { return }
+    app.screen.term.colors_round = false
+    let reported = app.screen.term.reported.clone()
+    if !app.colors_known {
+        app.colors = reported
+        app.colors_known = true
+        app.answer_ready()
+        return
+    }
+    if reported.json() != app.colors.json() {
+        app.colors = reported.clone()
+        app.tells.push(Tell.ColorsChanged { colors: reported })
+    }
+}
+
+/// A terminal cell or pixel position as CSS pixels in the page.
+priv fn App.css_point(app: App, x: u32, y: u32) -> (f64, f64) {
+    if app.screen.term.pixels { return (x.to_f64() / app.screen.scale, y.to_f64() / app.screen.scale) }
+    let (cw, ch) = app.screen.term.cell()
+    ((x.to_f64() * cw.to_f64() + cw.to_f64() / 2.0) / app.screen.scale, (y.to_f64() * ch.to_f64() + ch.to_f64() / 2.0) / app.screen.scale)
+}
+
+priv fn App.on_key(mut app: App, code: u32, mods: u8, kind: u8, text: str) needs { Web, Plat, std.sys.Stdio } {
+    if kind == KEY_RELEASE || app.page == 0 { return }
+    if (mods & MOD_SUPER) != 0 && code == 'c' {
+        let request = app.await_reply(.Selection)
+        Web.eval(app.page, WORLD_ISOLATED, 0, std.bytes.of_str("globalThis.pageNative ? pageNative.selection() : String(getSelection())"), request)
+        return
+    }
+    match app.keys.verdict(code, mods, kind) {
+        .Quit => { if app.exit is .None { app.exit = .Some(0) } }
+        .Older => app.tells.push(Tell.Command { command: "older" })
+        .Newer => app.tells.push(Tell.Command { command: "newer" })
+        .ToPage => {
+            let repeat: u32 = if kind == KEY_REPEAT { 1 } else { 0 }
+            let typed = if (mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) != 0 { "" } else { text }
+            Web.key(app.page, WebKey { kind: 0, code, mods: mods.to_u32(), repeat }, std.bytes.of_str(typed))
+            Web.key(app.page, WebKey { kind: 1, code, mods: mods.to_u32(), repeat: 0 }, std.bytes.of_str(typed))
+            app.tells.push(Tell.Input { kind: "rawKeyDown" })
+        }
+    }
+}
+
+priv fn App.on_mouse(mut app: App, kind: u8, button: u8, x: u32, y: u32, mods: u8) needs { Web } {
+    if app.page == 0 { return }
+    let (cx, cy) = app.css_point(x, y)
+    let now = Web.now_ms()
+    let m = mods.to_u32()
+    if kind == MOUSE_PRESS {
+        let near = std.f64.abs(cx - app.screen.press_x) <= CLICK_PX && std.f64.abs(cy - app.screen.press_y) <= CLICK_PX
+        let again = near && button == app.screen.press_button && now - app.screen.press_at <= CLICK_MS
+        app.screen.clicks = if again { app.screen.clicks + 1 } else { 1 }
+        app.screen.press_at = now
+        app.screen.press_x = cx
+        app.screen.press_y = cy
+        app.screen.press_button = button
+        Web.pointer(app.page, WebPointer { kind: POINTER_DOWN, button: button.to_u32(), clicks: app.screen.clicks, mods: m, x: cx, y: cy })
+        return
+    }
+    if kind == MOUSE_RELEASE {
+        Web.pointer(app.page, WebPointer { kind: POINTER_UP, button: button.to_u32(), clicks: std.num.max(app.screen.clicks, 1), mods: m, x: cx, y: cy })
+        app.tells.push(Tell.Input { kind: "mouseUp" })
+        return
+    }
+    if kind == MOUSE_DRAG {
+        Web.pointer(app.page, WebPointer { kind: POINTER_DRAG, button: button.to_u32(), clicks: 0, mods: m, x: cx, y: cy })
+        return
+    }
+    Web.pointer(app.page, WebPointer { kind: POINTER_MOVE, button: 0, clicks: 0, mods: m, x: cx, y: cy })
+    if !app.screen.cursor_busy {
+        app.screen.cursor_busy = true
+        let request = app.await_reply(.Cursor)
+        Web.eval(app.page, WORLD_ISOLATED, 0, std.bytes.of_str("globalThis.pageNative ? pageNative.pointer($cx, $cy) : \"default\""), request)
+    }
+}
+
+/// The wheel ticks of this read as one scroll; one in flight at a time, the rest add up.
+priv fn App.send_wheel(mut app: App) needs { Web } {
+    if app.screen.wheel_busy || app.page == 0 { return }
+    let dx = app.screen.wheel_dx
+    let dy = app.screen.wheel_dy
+    if dx == 0 && dy == 0 { return }
+    app.screen.wheel_dx = 0
+    app.screen.wheel_dy = 0
+    app.screen.wheel_busy = true
+    let x = app.screen.wheel_x
+    let y = app.screen.wheel_y
+    let request = app.await_reply(.Wheel)
+    let script = "globalThis.pageNative ? pageNative.wheel($x, $y, $dx, $dy) : (scrollBy($dx, $dy), { sx: scrollX, sy: scrollY })"
+    Web.eval(app.page, WORLD_ISOLATED, 0, std.bytes.of_str(script), request)
+    if !app.screen.told_wheel {
+        app.screen.told_wheel = true
+        app.tells.push(Tell.Input { kind: "mouseWheel" })
+    }
+}
+
+/// pageNative.wheel answered.
+pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web } {
+    app.screen.wheel_busy = false
+    if ok { app.page_dirt(json) }
+    app.send_wheel()
+}
+
+/// The screen's timers: a cut-off sequence, the probe timeout, the owner check and the frame.
+pub fn App.screen_tick(mut app: App, now: f64) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    if !app.screen.active { return }
+    app.screen.told_wheel = false
+    if !app.screen.term.input.is_empty() && now - app.screen.term.last_read >= INPUT_SETTLE_MS { app.decode_terminal(true) }
+    if app.screen.term.probe == .Waiting && now - app.screen.term.probe_started > PROBE_TIMEOUT_MS {
+        app.screen.term.colors_round = true
+        app.device_attrs()
+    }
+    if now - app.screen.parent_checked >= PARENT_CHECK_MS {
+        app.screen.parent_checked = now
+        if Plat.ppid() != app.screen.parent && app.exit is .None { app.exit = .Some(0) }
+    }
+    app.show_title()
+    app.frame(now)
+}
+
+/// Milliseconds until the screen needs a turn.
+pub fn App.screen_deadline(app: App, now: f64) -> f64 {
+    if !app.screen.active { return 1000.0 }
+    let wait = PARENT_CHECK_MS - (now - app.screen.parent_checked)
+    if !app.screen.term.input.is_empty() { wait = std.f64.min(wait, INPUT_SETTLE_MS) }
+    if app.screen.term.probe == .Waiting { wait = std.f64.min(wait, PROBE_TIMEOUT_MS - (now - app.screen.term.probe_started)) }
+    if app.screen.trailing { wait = std.f64.min(wait, TRAILING_MS - (now - app.screen.last_dirt)) }
+    if app.screen.presenter.ack != 0 { wait = std.f64.min(wait, ACK_TIMEOUT_MS - (now - app.screen.presenter.ack_since)) }
+    if app.screen.dirty { wait = std.f64.min(wait, 5.0) }
+    std.f64.max(wait, 0.0)
+}
+
+/// The pacer: a frame on dirt when the terminal took the last one, and once more 100 ms after the last dirt.
+priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
+    if app.page == 0 || app.screen.held || app.screen.term.probe != .Supported || app.exit is .Some(_) { return }
+    if app.screen.px_w == 0 { return }
+    let late = app.screen.trailing && now - app.screen.last_dirt >= TRAILING_MS
+    if !app.screen.dirty && !late { return }
+    if app.screen.presenter.busy(now) { return }
+    if late && !app.screen.dirty { app.screen.trailing = false }
+    app.screen.dirty = false
+    let px_w = app.screen.px_w
+    let rows = (app.page_size.css_h.to_f64() * px_w.to_f64() / app.page_size.css_w.to_f64()).ceil().to_u64() + 4
+    let need = px_w.to_u64() * rows * 4
+    if app.screen.presenter.rgba.len() < need { app.screen.presenter.rgba.resize(need, 0) }
+    let started = Web.now_ms()
+    let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
+        f => {
+            if app.debug { print_err("tmdr: snapshot failed ${f.code}") }
+            return
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    app.screen.presenter.frame(info.width, info.height, app.screen.term.medium, now, mut out)
+    if !app.screen.term.write_bytes(out.view_of()) {
+        if app.exit is .None { app.exit = .Some(0) }
+    }
+    app.screen.presenter.last_ms = Web.now_ms() - started
+    if app.debug && std.sys.Env.var_non_empty("TMDR_DEBUG_FRAMES") is .Some(_) {
+        let path = std.bytes.Bytes.new()
+        path.resize(1024, 0)
+        let len = info.width.to_u64() * info.height.to_u64() * 4
+        let n = Plat.temp_put(app.screen.presenter.rgba.view_range(0, len), mut path.slice_mut(0, 1024))
+        if n > 0 { print_err("tmdr frame file ${info.width}x${info.height} ${std.text.from_utf8_lossy(path.view_range(0, n.to_u64()))}") }
+    }
+    if app.debug { print_err("tmdr frame ${app.screen.presenter.frames}: ${info.width}x${info.height} snapshot ${info.ms} ms, ${out.len()} bytes, ${app.screen.presenter.last_ms} ms") }
+}
+
+/// Gives the terminal back: the reset bytes and the tty's settings, then the message, if any.
+pub fn App.leave_screen(mut app: App) needs { Plat, std.sys.Stdio } {
+    if !app.screen.active { return }
+    app.screen.term.leave()
+    app.screen.active = false
+    if !app.screen.message.is_empty() { print_err("terminal-markdown-render: ${app.screen.message}") }
+}

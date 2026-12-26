@@ -1,0 +1,81 @@
+/// tmdr: previews a Markdown file in this terminal pane.
+namespace tmdr
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    provide { Web, Plat, Assets } {
+        if args.len() > 0 && args[0] == "--smoke" { return smoke() }
+        if args.len() > 1 && args[0] == "--asset" {
+            let n = std.num.parse_u64(args[1]) ?? 0
+            for a in [Asset.EngineJs, Asset.PageJs, Asset.LexerJs, Asset.MermaidJs, Asset.EngineHtml, Asset.Skill, Asset.Protocol] {
+                if a.id().to_u64() == n { print_out(asset_text(a)) }
+            }
+            return 0
+        }
+        if args.len() > 0 && args[0] == "--bridge-selftest" { return bridge_selftest(if args.len() > 1 { args[1].clone() } else { "README.md" }) }
+        if args.len() > 1 && args[0] == "--dump-html" { return dump_html(args[1]) }
+        return cli(args)
+    }
+}
+
+/// `tmdr <file>` and the flags of src/cli.ts.
+pub fn cli(args: Vec<str>) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let cl = parse_command_line(args) catch { f => { return cli_fail("${f.message}\n\n${USAGE.trim_end()}") } }
+    if cl.skill {
+        print_out(asset_text(.Skill))
+        return 0
+    }
+    if cl.help {
+        print_out(USAGE)
+        return 0
+    }
+    if cl.positionals.len() != 1 { return cli_fail(USAGE.trim_end()) }
+    let file = resolve_path(cl.positionals[0])
+    if file_problem(file) is .Some(problem) { return cli_fail(problem) }
+    if cl.split is .Some(raw) {
+        if !valid_split(raw) { return cli_fail("invalid --split $raw (right, left, down, up)") }
+    }
+    if cl.size is .Some(raw) {
+        if !valid_size(raw) { return cli_fail("invalid --size $raw (fraction between 0.2 and 0.95)") }
+    }
+    let stdout_tty = Plat.isatty(1) == 1
+    if cl.split is .Some(_) || !stdout_tty { return cli_fail("opening a new pane (--split, or stdout not a terminal) is not implemented yet in the native runtime") }
+    if cl.size is .Some(_) { return cli_fail("--size needs --split, without it the preview takes over this pane") }
+    preview(file)
+}
+
+/// The preview in this pane.
+pub fn preview(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let app = App.new(.Preview, file)
+    app.debug = std.sys.Env.var_non_empty("TMDR_DEBUG") is .Some(_)
+    let _ = Web.start()
+    let rc = app.start_screen()
+    if rc < 0 { return cli_fail("cannot use the terminal: ${errno_text(0 - rc.to_i64())}") }
+    app.open_views()
+    run(mut app, 0.0)
+}
+
+/// `tmdr --dump-html <file>`: the engine alone renders the file and writes the page's HTML to stdout.
+pub fn dump_html(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    // A missing file is the engine's to report: dumpHtml renders the notice page, as Node does.
+    let abs = resolve_path(file)
+    let _ = Web.start()
+    let app = App.new(.Dump, abs)
+    app.debug = std.sys.Env.var_non_empty("TMDR_DEBUG") is .Some(_)
+    app.open_views()
+    run(mut app, 60000.0)
+}
+
+/// `tmdr --bridge-selftest [file]`: compares protocol.ts with the runtime, then runs the engine-side checks.
+pub fn bridge_selftest(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let mismatches = protocol_mismatches(asset_text(.Protocol))
+    for m in mismatches { print_err("FAIL protocol: $m") }
+    if mismatches.is_empty() { print_err("ok   protocol.ts lists ${all_ops().len()} calls and ${tell_names().len()} events, as the runtime does") }
+    let abs = fs_realpath(file) ?? file.clone()
+    let _ = Web.start()
+    let app = App.new(.Selftest, abs)
+    app.open_views()
+    let code = run(mut app, 60000.0)
+    if !mismatches.is_empty() { return 1 }
+    code
+}

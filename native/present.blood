@@ -1,0 +1,97 @@
+/// The presenter, flat mode: every frame is one whole image at the top left, then the previous image is deleted,
+/// then an `a=q` query whose OK is the ack. Until the ack arrives no next frame is sent, so a slow terminal drops
+/// frames instead of queueing them. Bands (native/DESIGN.md 6.2) come later.
+namespace tmdr
+
+pub const ACK_BASE: u32 = 5000
+pub const ACK_SPAN: u32 = 4000
+/// An ack that never comes stops holding frames after this long.
+pub const ACK_TIMEOUT_MS: f64 = 1500.0
+pub const DIRECT_CHUNK: u64 = 4096
+
+pub struct Presenter {
+    pub rgba: std.bytes.Bytes
+    pub image: u32
+    pub ack: u32
+    pub ack_since: f64
+    pub next_ack: u32
+    pub uploads: u64
+    pub frames: u64
+    pub last_ms: f64
+}
+
+pub fn Presenter.new() -> Presenter {
+    Presenter { rgba: std.bytes.Bytes.new(), image: 0, ack: 0, ack_since: 0.0, next_ack: 0, uploads: 0, frames: 0, last_ms: 0.0 }
+}
+
+/// Waiting for the terminal to take the last frame.
+pub fn Presenter.busy(mut p: Presenter, now: f64) -> bool {
+    if p.ack != 0 && now - p.ack_since > ACK_TIMEOUT_MS { p.ack = 0 }
+    p.ack != 0
+}
+
+/// A graphics reply: true when it was the ack of the last frame.
+pub fn Presenter.acked(mut p: Presenter, id: u32) -> bool {
+    if p.ack == 0 || id != p.ack { return false }
+    p.ack = 0
+    true
+}
+
+/// The image is gone from the screen (resize, leave): the next frame starts from nothing.
+pub fn Presenter.forget(mut p: Presenter) {
+    p.image = 0
+    p.ack = 0
+}
+
+/// Writes one frame of `rgba[0 .. w*h*4]` into `out`, wrapped in synchronized output.
+pub fn Presenter.frame(mut p: Presenter, w: u32, h: u32, medium: Medium, now: f64, mut out: std.bytes.Bytes) needs { Plat } {
+    let image: u32 = if p.image == 1 { 2 } else { 1 }
+    let len = w.to_u64() * h.to_u64() * 4
+    out.push_str("\u{1b}[?2026h\u{1b}[H")
+    let head = "a=T,f=32,s=$w,v=$h,i=$image,p=1,C=1,q=1"
+    let sent = false
+    if medium == .Shm {
+        p.uploads += 1
+        let name = "/tmdr-${Plat.pid()}-${p.uploads % 100000}"
+        if Plat.shm_put(std.bytes.of_str(name), p.rgba.view_range(0, len)) == 0 {
+            out.push_str("\u{1b}_G$head,t=s,S=$len;${b64(std.bytes.of_str(name).view_of())}\u{1b}\\")
+            sent = true
+        }
+    }
+    if !sent && medium == .File {
+        let path = std.bytes.Bytes.new()
+        path.resize(1024, 0)
+        let n = Plat.temp_put(p.rgba.view_range(0, len), mut path.slice_mut(0, 1024))
+        if n > 0 {
+            out.push_str("\u{1b}_G$head,t=t,S=$len;${b64(path.view_range(0, n.to_u64()))}\u{1b}\\")
+            sent = true
+        }
+    }
+    if !sent {
+        let packed = std.compress.deflate.deflate_zlib_level(p.rgba.view_range(0, len), 1)
+        let text = b64(packed.view_of())
+        let at: u64 = 0
+        let first = true
+        while at < text.len() || first {
+            let end = std.num.min(at + DIRECT_CHUNK, text.len())
+            let more: u32 = if end < text.len() { 1 } else { 0 }
+            if first {
+                out.push_str("\u{1b}_G$head,t=d,o=z,m=$more;")
+            } else {
+                out.push_str("\u{1b}_Gm=$more;")
+            }
+            out.push_str_range(text, at, end - at)
+            out.push_str("\u{1b}\\")
+            at = end
+            first = false
+        }
+    }
+    if p.image != 0 { out.push_str("\u{1b}_Ga=d,d=I,i=${p.image},q=2\u{1b}\\") }
+    p.image = image
+    p.next_ack = (p.next_ack + 1) % ACK_SPAN
+    p.ack = ACK_BASE + p.next_ack
+    p.ack_since = now
+    out.push_str("\u{1b}_Ga=q,i=${p.ack},t=d,f=24,s=1,v=1;AAAA\u{1b}\\")
+    out.push_str("\u{1b}[?2026l")
+    p.frames += 1
+}
