@@ -50,6 +50,11 @@ export interface App {
   wheel(x: number, y: number, direction: 'up' | 'down', ticks: number): void;
   resize(cols: number, rows: number): void;
   signal(name: NodeJS.Signals): void;
+  /** The terminal stops reading what the app writes, until `resume`. */
+  pause(): void;
+  resume(): void;
+  /** CPU time the process has used, in milliseconds. */
+  cpuMs(): number;
   /** The exit code, or minus the signal's number when a signal ended the process before it could exit. */
   readonly exited: Promise<number>;
   /** Everything the app wrote, image data included. */
@@ -210,6 +215,12 @@ export function start(file: string, options: StartOptions = {}): App {
     press: (key, mods = []) => terminal.press([...mods, key].join('+')),
     resize: (cols, rows) => terminal.resize(cols, rows),
     signal: (name) => terminal.signal(name),
+    pause: () => pty.pause(),
+    resume: () => pty.resume(),
+    cpuMs() {
+      const [minutes = '0', seconds = '0'] = spawnSync('ps', ['-o', 'time=', '-p', String(pty.pid)], { encoding: 'utf8' }).stdout.trim().split(':');
+      return (Number(minutes) * 60 + Number(seconds)) * 1000;
+    },
     record() {
       const frames: Frame[] = [];
       recorders.push(frames);
