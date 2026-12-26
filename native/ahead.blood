@@ -1,0 +1,228 @@
+/// Rows taken before a scroll shows them, so that a wheel tick only moves what the terminal already holds.
+///
+/// The page view is the size of the pane, and a snapshot shows nothing past it. So the page goes to the rows, for the
+/// length of one snapshot: `Web.peek` queues three things in WebKit back to back, a script that scrolls the root to the
+/// rows, a snapshot of a strip, and a script that scrolls back. Nothing this process sends gets in between, and
+/// page-native.ts reports the real offset if anything in the page asks meanwhile. The pixels are turned into RGBA,
+/// hashed and put in shared memory off the main thread. The strip then goes to the terminal as an image with no
+/// placement and into the model (bands.blood) as one more cached image.
+///
+/// One strip is on its way at a time, from the page to the terminal's ack, and only while the page is still: nothing
+/// that changed it, moved it by itself or may still move it for QUIET_MS, no button held, no popover open. A wheel is
+/// not in that list: its calls are answered at once, and strips are taken between the ticks.
+///
+/// Every strip belongs to a generation. What makes cached rows stale (a change, another document, another size) starts
+/// the next one, and a strip asked for in an older one is dropped.
+///
+/// Terminals that take pixels inline (Medium.Direct) get none: 4 MB of zlib in the tty for rows nobody may look at
+/// would hold up the frames behind it. TMDR_AHEAD=0 turns strips off, TMDR_AHEAD=1 on for every medium.
+namespace tmdr
+
+/// Device rows of one strip.
+pub const STRIP_ROWS: u32 = 384
+/// CSS pixels of margin above and below a strip, snapshot and thrown away: WebKit leaves out a box that lies outside
+/// the rectangle even when the ink of its letters reaches into it.
+pub const MARGIN_CSS: u32 = 16
+/// How long the page must be left alone before a strip is taken.
+pub const QUIET_MS: f64 = 150.0
+/// Strips that failed in a row before no more are asked for.
+pub const MAX_FAILURES: u32 = 3
+
+pub struct Ahead {
+    pub off: bool
+    pub inline_too: bool
+    pub gen: u64
+    /// The strip asked for (request 0: none): document rows [doc, doc + rows) in device pixels, with the page at `y`.
+    pub request: u64
+    pub asked_gen: u64
+    pub doc: i64
+    pub rows: u32
+    pub y: i64
+    pub asked: f64
+    pub shm: str
+    /// The strip sent to the terminal, until its ack (0: none), and its image.
+    pub ack: u32
+    pub ack_since: f64
+    pub image: u32
+    pub sent: Upload
+    pub taken: Upload
+    /// When something last changed the page or may have moved it, and whether a mouse button is down.
+    pub disturbed: f64
+    pub pressed: bool
+    pub failures: u32
+    /// When to look again, if nothing else wakes the loop.
+    pub wake: f64
+}
+
+pub fn Ahead.new() -> Ahead {
+    Ahead { off: false, inline_too: false, gen: 0, request: 0, asked_gen: 0, doc: 0, rows: 0, y: 0, asked: 0.0, shm: "", ack: 0, ack_since: 0.0, image: 0, sent: Upload.none(), taken: Upload.none(), disturbed: 0.0, pressed: false, failures: 0, wake: 0.0 }
+}
+
+pub fn Ahead.configure(mut a: Ahead) needs { std.sys.Env } {
+    let set = std.sys.Env.var_non_empty("TMDR_AHEAD") ?? ""
+    a.off = set == "0"
+    a.inline_too = set == "1"
+}
+
+/// Something changed the page or may be moving it. `stale`: the cached rows are no longer the page's.
+pub fn Ahead.disturb(mut a: Ahead, now: f64, stale: bool) {
+    a.disturbed = now
+    if stale { a.gen += 1 }
+}
+
+/// Removes the objects of strips the terminal may not have read, on the way out.
+pub fn Ahead.release(mut a: Ahead) needs { Plat } {
+    if !a.shm.is_empty() { a.sent = Upload { name: a.shm.clone(), shm: true } }
+    a.shm = ""
+    a.sent.remove(SLOT_AHEAD_SENT)
+    a.taken.remove(SLOT_AHEAD_TAKEN)
+}
+
+/// Asks for the next strip, if there is one to take and the page and the terminal are still.
+pub fn App.take_ahead(mut app: App, now: f64) needs { Web, Plat } {
+    app.screen.ahead.wake = 0.0
+    if app.screen.ahead.ack != 0 && now - app.screen.ahead.ack_since > ACK_TIMEOUT_MS {
+        // The terminal may not hold the strip: start again from one whole image.
+        app.screen.ahead.ack = 0
+        app.screen.ahead.sent.remove(SLOT_AHEAD_SENT)
+        app.reset_bands()
+        app.screen.dirty = true
+    }
+    let a = app.screen.ahead.request != 0 || app.screen.ahead.ack != 0 || app.screen.ahead.off || app.screen.ahead.pressed
+    if a || app.page == 0 || app.exit is .Some(_) || app.screen.term.probe != .Supported { return }
+    if app.screen.term.medium == .Direct && !app.screen.ahead.inline_too { return }
+    let p = app.screen.presenter.ack != 0 || app.screen.presenter.misses > 0 || app.screen.presenter.cells || app.screen.flat
+    if p || !app.screen.bands.valid || !app.screen.aligned { return }
+    if app.screen.held || !app.screen.painted || app.screen.dirty || app.screen.change || app.screen.popover { return }
+    let still = now - app.screen.ahead.disturbed
+    if still < QUIET_MS {
+        app.screen.ahead.wake = app.screen.ahead.disturbed + QUIET_MS
+        return
+    }
+    let k = app.whole_scale()
+    if k == 0 { return }
+    let kk = k.to_i64()
+    let h = app.screen.bands.h
+    let top = app.screen.bands.top()
+    if h < top + 6 * MARGIN_CSS * k { return }
+    let strip = std.num.min(STRIP_ROWS, (h - top) / 2) / k * k
+    let max_css = std.f64.max(app.screen.max_sy, 0.0).floor().to_i64()
+    let w = app.screen.bands.window(max_css * kk, strip)
+    let .Some((from, rows)) = app.screen.bands.missing(w) else { return }
+    // Whole CSS pixels.
+    let doc = from / kk * kk
+    let end = (from + rows.to_i64() + kk - 1) / kk * kk
+    // The page goes where the strip and its margin lie below what is pinned or floats, or as near as it can.
+    let margin = MARGIN_CSS * k
+    let y_css = std.num.min(std.num.max((doc - std.num.max(top, margin).to_i64()) / kk, 0), max_css)
+    let y = y_css * kk
+    let row = (doc - y).to_u32()
+    // At the document's end the strip ends with the pane; anywhere else its margin does.
+    let room = h.to_i64() - row.to_i64() - (if y_css < max_css { margin.to_i64() } else { 0 })
+    let len = std.num.min(end - doc, room)
+    if len <= 0 || row < app.screen.bands.pin { return }
+    if !app.screen.bands.room(w, len.to_u32(), app.cache_budget()) { return }
+    let shm = if app.screen.term.medium == .Shm { app.screen.presenter.shm_name() } else { "" }
+    if !shm.is_empty() {
+        let object = Upload { name: shm.clone(), shm: true }
+        object.own(SLOT_AHEAD_SENT)
+    }
+    let request = app.next_request
+    app.next_request += 1
+    app.screen.ahead.request = request
+    app.screen.ahead.asked_gen = app.screen.ahead.gen
+    app.screen.ahead.doc = doc
+    app.screen.ahead.rows = len.to_u32()
+    app.screen.ahead.y = y
+    app.screen.ahead.asked = now
+    app.screen.ahead.shm = shm.clone()
+    let skip = std.num.min(margin, row)
+    let below = std.num.min(margin, h - row - len.to_u32())
+    let rect = Rect { x: 0, y: ((row - skip) / k).to_i32(), w: app.page_size.css_w, h: (skip + len.to_u32() + below) / k }
+    let s = app.screen.sprite
+    let before = "globalThis.pageNative ? pageNative.peek($y_css) : -1"
+    let after = "globalThis.pageNative ? pageNative.unpeek() : -1"
+    Web.peek(app.page, rect, app.screen.bands.w, skip, len.to_u32(), s.x0, s.x1, std.bytes.of_str(before), std.bytes.of_str(after), std.bytes.of_str(shm), request)
+}
+
+/// The strip came: into the model and to the terminal, unless something it was taken from is gone.
+pub fn App.peeked(mut app: App, request: u64, ok: bool, shm: bool, json: str) needs { Web, Plat, std.sys.Stdio } {
+    if request != app.screen.ahead.request { return }
+    let started = Web.now_ms()
+    let cpu0 = Plat.cpu_ms()
+    app.screen.ahead.request = 0
+    let object = Upload { name: app.screen.ahead.shm.clone(), shm: true }
+    app.screen.ahead.shm = ""
+    let rows = app.screen.ahead.rows
+    let y = app.screen.ahead.y
+    let w = app.screen.bands.w
+    let hashes: Vec<u64> = Vec.filled(rows.to_u64(), 0)
+    let masked: Vec<u64> = Vec.filled(rows.to_u64(), 0)
+    let info = FrameInfo { px_w: w, width: 0, height: 0, pad: 0, ms: 0.0, backing: 0.0 }
+    let pixels = std.bytes.Bytes.new()
+    if !shm || app.screen.verify || app.screen.debug_frames { pixels.resize(w.to_u64() * rows.to_u64() * 4, 0) }
+    let rc: i32 = -1
+    if ok {
+        let cap = pixels.len()
+        rc = Web.peek_take(request, mut hashes.items.slice_mut(0, rows.to_u64()), mut masked.items.slice_mut(0, rows.to_u64()), mut pixels.slice_mut(0, cap), mut info)
+    }
+    let k = app.whole_scale()
+    // Both scripts must have seen the offset asked for: nothing else moved the page around the snapshot.
+    let at = if k > 0 { y / k.to_i64() } else { -1 }
+    let right = rc == 0 && info.width == w && info.height == rows && json == "[$at,$at]"
+    if !right {
+        app.screen.ahead.failures += 1
+        if app.screen.ahead.failures >= MAX_FAILURES { app.screen.ahead.off = true }
+        app.perf("ahead-failed rc=$rc ok=$ok rows=${info.height} json=$json wanted=$at")
+        if app.debug { print_err("tmdr: strip ahead failed: rc $rc, ${info.width}x${info.height}, $json, wanted $at") }
+    }
+    if !right || app.screen.ahead.asked_gen != app.screen.ahead.gen || !app.screen.bands.valid || app.exit is .Some(_) {
+        object.remove(SLOT_AHEAD_SENT)
+        return
+    }
+    app.screen.ahead.failures = 0
+    let id = app.screen.bands.new_image_id()
+    let row = (app.screen.ahead.doc - y).to_u32()
+    app.screen.bands.add_image(id, rows, move run_segs([Run { row, h: rows }], y, app.screen.bands.top()), move hashes, move masked)
+    app.keep_pixels(id, pixels.view_of())
+    let out = std.bytes.Bytes.new()
+    let head = "a=t,f=32,s=$w,v=$rows,i=$id,q=1"
+    let len = w.to_u64() * rows.to_u64() * 4
+    if shm {
+        push_apc(mut out, "$head,t=s,S=$len;${b64(std.bytes.of_str(object.name).view_of())}", false)
+        app.screen.ahead.sent = object
+    } else {
+        object.remove(SLOT_AHEAD_SENT)
+        app.screen.ahead.sent = app.screen.presenter.transmit(pixels.view_of(), w, rows, head, app.screen.term.medium, mut out)
+        app.screen.ahead.sent.own(SLOT_AHEAD_SENT)
+    }
+    let cmds: Vec<Cmd> = []
+    let budget = app.cache_budget()
+    app.screen.bands.evict(budget, mut cmds)
+    app.forget_pixels(cmds)
+    push_frees(cmds, mut out)
+    app.screen.ahead.image = id
+    app.screen.ahead.ack = app.screen.presenter.ask_ack(mut out)
+    app.screen.ahead.ack_since = started
+    app.write_frame(out)
+    app.perf("ahead snap=${info.ms} total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=$len out=${out.len()} doc=${app.screen.ahead.doc} rows=$rows imgs=${app.screen.bands.imgs.len()} mb=${app.screen.bands.bytes() / 1000000}")
+}
+
+/// A graphics reply about a strip: true when it was one. The terminal refusing an image ends strips for this run.
+pub fn App.ahead_reply(mut app: App, id: u32, ok: bool) -> bool needs { Plat } {
+    if app.screen.ahead.image != 0 && id == app.screen.ahead.image && !ok {
+        app.screen.ahead.off = true
+        app.screen.upload_errors += 1
+        app.reset_bands()
+        app.screen.dirty = true
+        return true
+    }
+    if app.screen.ahead.ack == 0 || id != app.screen.ahead.ack { return false }
+    app.screen.ahead.ack = 0
+    app.screen.ahead.taken.remove(SLOT_AHEAD_TAKEN)
+    app.screen.ahead.taken = Upload { name: app.screen.ahead.sent.name.clone(), shm: app.screen.ahead.sent.shm }
+    app.screen.ahead.taken.own(SLOT_AHEAD_TAKEN)
+    app.screen.ahead.sent = Upload.none()
+    app.screen.ahead.sent.own(SLOT_AHEAD_SENT)
+    true
+}

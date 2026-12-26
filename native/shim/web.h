@@ -30,6 +30,8 @@ enum {
     WEB_EV_FD_READY = 13,       // id = token
     WEB_EV_PATH_CHANGED = 14,   // id = token
     WEB_EV_SIGNAL = 15,         // id = token
+    WEB_EV_PEEKED = 16,         // view, id = request, flag = ok, extra = the shared memory object is made,
+                                // payload = JSON [before's value, after's value], or the error message
 };
 
 typedef struct {
@@ -117,6 +119,20 @@ void web_insert_text(uint32_t view, const uint8_t *text, size_t text_len);
 
 // ---- frames
 int32_t web_snapshot(uint32_t view, const WebRect *rect, uint8_t *rgba, size_t cap, WebFrameInfo *out);
+// A snapshot of `rect` taken while the page is elsewhere: runs `before` in the isolated world, takes the snapshot and
+// runs `after`, with nothing of this process's between them in the page's queue. It does not wait. The pixels become
+// RGBA off the main thread, where the rows are hashed as plat_row_hashes_split does (columns [x0, x1) apart) and, when
+// `shm` is not empty, copied into a new shared memory object of that name. Of the snapshot only `rows` rows from row
+// `skip` count, in device pixels: the rest is margin. Then WEB_EV_PEEKED says so.
+void web_peek(uint32_t view, const WebRect *rect, uint32_t px_w, uint32_t skip, uint32_t rows, uint32_t x0,
+              uint32_t x1, const uint8_t *before, size_t before_len, const uint8_t *after, size_t after_len, const uint8_t *shm, size_t shm_len,
+              uint64_t request);
+// What a peek took, once: its size, its row hashes and, when `cap` is not 0, its pixels. Frees it.
+int32_t web_peek_take(uint64_t request, uint64_t *hashes, size_t rows, uint64_t *masked, size_t masked_rows,
+                      uint8_t *rgba, size_t cap, WebFrameInfo *out);
+// Waits for the pixel work under way and makes any that follows do nothing, so that no shared memory object appears
+// after its name was released.
+void web_peek_stop(void);
 
 // ---- shared with mac.m
 void web_push_event(uint32_t kind, uint32_t view, uint64_t id, uint32_t flag, uint32_t extra, const void *payload, size_t len);

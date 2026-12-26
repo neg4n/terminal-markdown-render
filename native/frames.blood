@@ -13,7 +13,8 @@
 namespace tmdr
 
 /// Images no band shows stay in the terminal up to this many panes of bytes, for scrolling back.
-pub const CACHE_PANES: u64 = 3
+/// It holds the pane, the rows taken ahead (Bands.window: two and a half panes) and the strips that run past them.
+pub const CACHE_PANES: u64 = 4
 
 /// Device pixels per CSS pixel of the page view's snapshots when that is a whole number, else 0: strips and document
 /// rows need whole pixels.
@@ -24,7 +25,7 @@ pub fn App.whole_scale(app: App) -> u32 {
 }
 
 /// The pinned rows (the sticky header) in device pixels.
-priv fn App.pin_rows(app: App, k: u32) -> u32 {
+pub fn App.pin_rows(app: App, k: u32) -> u32 {
     if k == 0 || app.screen.pin_css <= 0.0 { return 0 }
     (app.screen.pin_css * k.to_f64()).ceil().to_u32()
 }
@@ -45,14 +46,15 @@ priv fn App.sprite_rect(app: App, k: u32, w: u32, h: u32) -> Sprite {
 priv fn same_place(a: Sprite, b: Sprite) -> bool { a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y0 && a.y1 == b.y1 }
 
 /// Forgets what the terminal shows: the next frame frees every image and is whole.
-priv fn App.reset_bands(mut app: App) {
+pub fn App.reset_bands(mut app: App) {
+    app.screen.ahead.gen += 1
     app.screen.bands.reset()
     if app.screen.sprite.id != 0 { app.screen.bands.orphans.push(app.screen.sprite.id) }
     app.screen.sprite.id = 0
     app.screen.sprite.hash = 0
 }
 
-priv fn App.cache_budget(app: App) -> u64 {
+pub fn App.cache_budget(app: App) -> u64 {
     CACHE_PANES * app.screen.bands.w.to_u64() * app.screen.bands.h.to_u64() * 4
 }
 
@@ -98,7 +100,7 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
 }
 
 /// Writes a frame's bytes; a terminal that is gone ends the run.
-priv fn App.write_frame(mut app: App, out: std.bytes.Bytes) needs { Plat } {
+pub fn App.write_frame(mut app: App, out: std.bytes.Bytes) needs { Plat } {
     if !app.screen.term.write_bytes(out.view_of()) {
         if app.exit is .None { app.exit = .Some(0) }
     }
@@ -121,6 +123,7 @@ priv fn App.scroll_frame(mut app: App, now: f64) -> bool needs { Web, Plat, std.
     let started = Web.now_ms()
     let cpu0 = Plat.cpu_ms()
     let y2 = y2f.to_i64()
+    if y2 != app.screen.bands.y { app.screen.bands.down = y2 > app.screen.bands.y }
     let (first, gaps) = app.screen.bands.plan_scroll(y2)
     // Whole CSS pixels, so the strip's rows are the pane's rows; and when the bands have grown too many (thin ones,
     // from small scrolls), the thinnest neighbours come again in the same strip.
@@ -143,6 +146,7 @@ priv fn App.scroll_frame(mut app: App, now: f64) -> bool needs { Web, Plat, std.
     let snap_ms = 0.0
     let stride = w.to_u64() * 4
     if !runs.is_empty() {
+        app.flush_wheel()
         for run in runs { total += run.h }
         let need = stride * total.to_u64()
         if app.screen.up.len() < need { app.screen.up.resize(need, 0) }
@@ -204,6 +208,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
     if app.screen.presenter.rgba.len() < need { app.screen.presenter.rgba.resize(need, 0) }
     let started = Web.now_ms()
     let cpu0 = Plat.cpu_ms()
+    app.flush_wheel()
     let sx = app.screen.sx
     let sy = app.screen.sy
     let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
@@ -269,6 +274,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
             let cmds = app.screen.bands.commit(app.screen.bands.bands.clone(), y, budget)
             app.forget_pixels(cmds)
         }
+        if app.screen.aligned { app.screen.bands.keep_shown() }
         app.screen.presenter.rgba = rgba
         app.perf("frame kind=same snap=${info.ms} diff=${Web.now_ms() - diff0} total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=0 out=0 places=0 uploads=0")
         return
@@ -327,6 +333,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
     let budget = app.cache_budget()
     let cmds = app.screen.bands.commit(move next, y, budget)
     app.forget_pixels(cmds)
+    if aligned { app.screen.bands.keep_shown() }
     let diff_ms = Web.now_ms() - diff0
     let out = std.bytes.Bytes.new()
     let (cw, ch) = app.screen.term.cell()
@@ -357,6 +364,7 @@ priv fn App.flat_frame(mut app: App, now: f64, resend: bool, late: bool) needs {
     if app.screen.presenter.rgba.len() < need { app.screen.presenter.rgba.resize(need, 0) }
     let started = Web.now_ms()
     let cpu0 = Plat.cpu_ms()
+    app.flush_wheel()
     app.screen.snap_sx = app.screen.sx
     app.screen.snap_sy = app.screen.sy
     let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
@@ -392,14 +400,14 @@ priv fn App.flat_frame(mut app: App, now: f64, resend: bool, late: bool) needs {
 }
 
 /// TMDR_VERIFY_BANDS and TMDR_DEBUG_FRAMES: a copy of each image's pixels.
-priv fn App.keep_pixels(mut app: App, id: u32, pixels: [u8]) {
+pub fn App.keep_pixels(mut app: App, id: u32, pixels: [u8]) {
     if !app.screen.verify && !app.screen.debug_frames { return }
     let copy = std.bytes.Bytes.new()
     copy.push_bytes(pixels)
     app.screen.pixels.insert(id, copy)
 }
 
-priv fn App.forget_pixels(mut app: App, cmds: Vec<Cmd>) {
+pub fn App.forget_pixels(mut app: App, cmds: Vec<Cmd>) {
     if !app.screen.verify && !app.screen.debug_frames { return }
     for c in cmds {
         if c is .Free { img } { let _ = app.screen.pixels.remove(img) }

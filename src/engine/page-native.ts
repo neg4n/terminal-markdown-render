@@ -48,6 +48,10 @@ export interface PageNative {
   pointer(x: number, y: number): Cursor;
   // The selected text, in a text field or in the page.
   selection(): string;
+  // Moves the root scroller to y for a snapshot of rows off the screen, and back. In between the page still reports the
+  // offset it had. Each answers the offset the snapshot sees, so the runtime can tell that nothing else moved it.
+  peek(y: number): number;
+  unpeek(): number;
 }
 
 // The page view's globals. Declared here, for this module only.
@@ -80,12 +84,38 @@ export function pageNative(ids: PageNativeIds): PageNative {
   // During focusout the focus has not settled on what comes next.
   document.addEventListener("focusout", () => queueMicrotask(sayTyping), { capture: true, passive: true });
 
+  // ---------------------------------------------------------------------------------------------- peeking
+  // The offset to go back to while a peek is on, and the offset the runtime was last told. A scroll event at the offset
+  // the runtime knows says nothing new: a wheel answer told it, or a peek went there and back.
+  interface Offset {
+    x: number;
+    y: number;
+  }
+  let peeking: Offset | null = null;
+  let said: Offset = { x: NaN, y: NaN };
+  const nothingNew = (): boolean => peeking !== null || (scrollX === said.x && scrollY === said.y);
+
+  function peek(y: number): number {
+    peeking ??= { x: scrollX, y: scrollY };
+    scrollTo({ left: peeking.x, top: y, behavior: "instant" });
+    return scrollY;
+  }
+
+  function unpeek(): number {
+    const seen = scrollY;
+    if (peeking) scrollTo({ left: peeking.x, top: peeking.y, behavior: "instant" });
+    peeking = null;
+    return seen;
+  }
+
   // ---------------------------------------------------------------------------------------------- layout
   // What the runtime needs to move the frame itself on a scroll: the bottom of the header pinned to the top (rows that
   // do not scroll), the largest offset, and whether a popover is open over the page (then it does not).
   // What floats below the pinned header (the outline button while the header is hidden) is drawn over the rows that
   // scroll: its box, as fx, fy, fw, fh.
   function layout(): Layout {
+    const at = peeking ?? { x: scrollX, y: scrollY };
+    said = at;
     const header = document.querySelector(ids.header);
     const box = header?.getBoundingClientRect();
     const sticking = box !== undefined && box.top <= 0.5;
@@ -107,7 +137,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     }
     const float = right > left ? { fx: left, fy: top, fw: right - left, fh: bottom - top } : { fx: 0, fy: 0, fw: 0, fh: 0 };
     const root = document.scrollingElement ?? document.documentElement;
-    return { sx: scrollX, sy: scrollY, pin, ...float, max: root.scrollHeight - innerHeight, pop: document.querySelector(":popover-open") !== null };
+    return { sx: at.x, sy: at.y, pin, ...float, max: root.scrollHeight - innerHeight, pop: document.querySelector(":popover-open") !== null };
   }
 
   // ---------------------------------------------------------------------------------------------- dirt
@@ -119,6 +149,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
   const HOVER_EVENTS = new Set(["mouseover", "mouseout", "transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationiteration", "animationend", "animationcancel"]);
   function dirty(event?: Event): void {
     const rootScroll = event?.type === "scroll" && (event.target === document || event.target === document.scrollingElement);
+    if (rootScroll && nothingNew()) return;
     const hover = event !== undefined && HOVER_EVENTS.has(event.type);
     if (!rootScroll) kind = hover && kind !== "change" ? "hover" : "change";
     if (dirtQueued) return;
@@ -215,8 +246,12 @@ export function pageNative(ids: PageNativeIds): PageNative {
       return found ?? first;
     };
 
+    // The offset the mark was last made for.
+    let markedAt = NaN;
     const mark = (): void => {
       queued = false;
+      if (peeking) return markSoon();
+      markedAt = scrollY;
       const next = current();
       if (next === shown) return;
       shown?.classList.remove(ids.currentClass);
@@ -230,7 +265,10 @@ export function pageNative(ids: PageNativeIds): PageNative {
       requestAnimationFrame(mark);
     };
 
-    document.addEventListener("scroll", markSoon, { capture: true, passive: true });
+    const scrolled = (): void => {
+      if (!peeking && scrollY !== markedAt) markSoon();
+    };
+    document.addEventListener("scroll", scrolled, { capture: true, passive: true });
     addEventListener("resize", markSoon, { passive: true });
     // A patch replaces headings: forget the ones that left, and look again.
     new MutationObserver(() => {
@@ -343,5 +381,5 @@ export function pageNative(ids: PageNativeIds): PageNative {
 
   sayTyping();
   post({ t: "ready", url: location.href });
-  return { wheel, pointer, selection };
+  return { wheel, pointer, selection, peek, unpeek };
 }

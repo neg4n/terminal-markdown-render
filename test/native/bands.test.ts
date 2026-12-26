@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { sleep, start, tempDir } from './harness.ts';
 import type { App } from './harness.ts';
@@ -81,4 +81,74 @@ test.each([
   expectBandsRight(bands.log);
   const flat = await run(true);
   expect(bands.settled.rgba.equals(flat.settled.rgba), 'the same pixels as whole frames').toBe(true);
+});
+
+// Rows past the screen are taken before a scroll shows them (native/ahead.blood). TMDR_AHEAD=1 asks for that with
+// inline images too, the only medium the fake terminal reads.
+describe('rows taken ahead of the scroll', () => {
+  const env = { TMDR_VERIFY_BANDS: '1', TMDR_AHEAD: '1' };
+  const strips = (log: string) => lines(log, 'ahead');
+  // No strip for a while: the window around the screen is full.
+  const filled = async (log: string) => {
+    let seen = -1;
+    await expect
+      .poll(
+        async () => {
+          await sleep(200);
+          const now = strips(log).length;
+          const same = now > 0 && now === seen;
+          seen = now;
+          return same;
+        },
+        { timeout: 8000 },
+      )
+      .toBe(true);
+  };
+
+  test('a tick over them only moves images, and nothing on the screen changes while they are taken', async () => {
+    const { a, log } = files();
+    const app = start(a, { terminal: 'light', env: { ...env, TMDR_PERF_LOG: log } });
+    await app.settle();
+    const recording = app.record();
+    const before = await app.settle();
+    await filled(log);
+    for (const frame of recording.stop()) expect(frame.rgba.equals(before.rgba), 'the screen while strips are taken').toBe(true);
+
+    // The page went to each strip and back, and said nothing of it.
+    const all = fs.readFileSync(log, 'utf8').split('\n').map((line) => line.split(' ')[1]);
+    expect(all.slice(all.indexOf('ahead'))).not.toContain('dirt');
+
+    await scrollAbout(app);
+    const settled = await app.settle();
+
+    expectBandsRight(log);
+    const scrolls = lines(log, 'frame').filter((line) => line.includes('kind=scroll'));
+    for (const line of scrolls) expect(field(line, 'uploads'), line).toBe(0);
+    expect(lines(log, 'ahead-failed')).toEqual([]);
+
+    const flat = files();
+    const other = start(flat.a, { terminal: 'light', env: { TMDR_FLAT: '1' } });
+    await other.settle();
+    await scrollAbout(other);
+    expect(settled.rgba.equals((await other.settle()).rgba), 'the same pixels as whole frames').toBe(true);
+  });
+
+  test('a save throws them away, so a scroll right after it shows the new text', async () => {
+    const { a, log } = files();
+    const app = start(a, { terminal: 'light', env: { ...env, TMDR_PERF_LOG: log } });
+    await app.settle();
+    await filled(log);
+
+    // The change is below the screen, where the scroll goes: no row on it differs.
+    fs.writeFileSync(a, fs.readFileSync(a, 'utf8').replace(/Paragraph ([6-9]|1[0-9]),/g, 'CHANGED PARAGRAPH $1,'));
+    await expect.poll(() => lines(log, 'dirt').some((line) => line.includes('"kind":"change"')), { timeout: 3000 }).toBe(true);
+    await sleep(60);
+    const settles = lines(log, 'verify').length;
+    app.wheel(500, 400, 'down', 14);
+    await app.settle();
+
+    const after = lines(log, 'verify').slice(settles);
+    expect(after.length).toBeGreaterThan(0);
+    for (const line of after) if (line.includes(' before-settle')) expect(field(line, 'rows'), line).toBe(0);
+  });
 });

@@ -7,6 +7,7 @@
 #import <objc/message.h>
 #include <mach/mach_time.h>
 
+#include "plat.h"
 #include "web.h"
 
 // ------------------------------------------------------------------ time
@@ -793,6 +794,45 @@ void web_insert_text(uint32_t vid, const uint8_t *text, size_t text_len) {
 
 // ------------------------------------------------------------------ frames
 
+// The bitmap of a snapshot as RGBA rows in `rgba` (at most `cap` bytes).
+static int32_t rgba_of(NSImage *image, uint8_t *rgba, size_t cap, size_t *w_out, size_t *h_out) {
+    CGImageRef cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!cg) return -4;
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    *w_out = w;
+    *h_out = h;
+    if (w * h * 4 > cap) return -5;
+    // WebKit's snapshots are 8-bit BGRA, premultiplied: their bytes reordered are the frame, a third of the time
+    // drawing them into an RGBA context takes. Any other layout is drawn.
+    CGBitmapInfo info = CGImageGetBitmapInfo(cg);
+    CGImageAlphaInfo alpha = info & kCGBitmapAlphaInfoMask;
+    BOOL bgra = CGImageGetBitsPerComponent(cg) == 8 && CGImageGetBitsPerPixel(cg) == 32 &&
+                (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little &&
+                (alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst);
+    CFDataRef data = bgra ? CGDataProviderCopyData(CGImageGetDataProvider(cg)) : NULL;
+    if (data && (size_t)CFDataGetLength(data) >= CGImageGetBytesPerRow(cg) * (h - 1) + w * 4) {
+        vImage_Buffer from = {(void *)CFDataGetBytePtr(data), h, w, CGImageGetBytesPerRow(cg)};
+        vImage_Buffer to = {rgba, h, w, w * 4};
+        const uint8_t order[4] = {2, 1, 0, 3};
+        vImagePermuteChannels_ARGB8888(&from, &to, order, kvImageNoFlags);
+        if (alpha == kCGImageAlphaNoneSkipFirst) {
+            for (size_t i = 3; i < w * h * 4; i += 4) rgba[i] = 255;
+        }
+        CFRelease(data);
+    } else {
+        if (data) CFRelease(data);
+        CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx =
+            CGBitmapContextCreate(rgba, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(rgb);
+        if (!ctx) return -6;
+        CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
+        CGContextRelease(ctx);
+    }
+    return 0;
+}
+
 int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t cap, WebFrameInfo *out) {
     @autoreleasepool {
         TmdrView *v = view_of(vid);
@@ -800,11 +840,7 @@ int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t ca
         double t0 = web_now_ms();
         double backing = v.window_.backingScaleFactor ?: 1;
         WKSnapshotConfiguration *c = [WKSnapshotConfiguration new];
-        double w_pt = v.bounds.size.width;
-        if (rect->w > 0) {
-            c.rect = NSMakeRect(rect->x, rect->y, rect->w, rect->h);
-            w_pt = rect->w;
-        }
+        if (rect->w > 0) c.rect = NSMakeRect(rect->x, rect->y, rect->w, rect->h);
         if (out->px_w > 0) c.snapshotWidth = @(out->px_w / backing);
         c.afterScreenUpdates = YES;
         __block NSImage *image = nil;
@@ -818,43 +854,165 @@ int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t ca
         while (!done && web_now_ms() < end) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.002, true);
         if (!done) return -2;
         if (!image) return -3;
-        CGImageRef cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
-        if (!cg) return -4;
-        size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-        if (w * h * 4 > cap) return -5;
-        // WebKit's snapshots are 8-bit BGRA, premultiplied: their bytes reordered are the frame, a third of the time
-        // drawing them into an RGBA context takes. Any other layout is drawn.
-        CGBitmapInfo info = CGImageGetBitmapInfo(cg);
-        CGImageAlphaInfo alpha = info & kCGBitmapAlphaInfoMask;
-        BOOL bgra = CGImageGetBitsPerComponent(cg) == 8 && CGImageGetBitsPerPixel(cg) == 32 &&
-                    (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little &&
-                    (alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst);
-        CFDataRef data = bgra ? CGDataProviderCopyData(CGImageGetDataProvider(cg)) : NULL;
-        if (data && (size_t)CFDataGetLength(data) >= CGImageGetBytesPerRow(cg) * (h - 1) + w * 4) {
-            vImage_Buffer from = {(void *)CFDataGetBytePtr(data), h, w, CGImageGetBytesPerRow(cg)};
-            vImage_Buffer to = {rgba, h, w, w * 4};
-            const uint8_t order[4] = {2, 1, 0, 3};
-            vImagePermuteChannels_ARGB8888(&from, &to, order, kvImageNoFlags);
-            if (alpha == kCGImageAlphaNoneSkipFirst) {
-                for (size_t i = 3; i < w * h * 4; i += 4) rgba[i] = 255;
-            }
-            CFRelease(data);
-        } else {
-            if (data) CFRelease(data);
-            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-            CGContextRef ctx =
-                CGBitmapContextCreate(rgba, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            CGColorSpaceRelease(rgb);
-            if (!ctx) return -6;
-            CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
-            CGContextRelease(ctx);
-        }
+        size_t w = 0, h = 0;
+        int32_t rc = rgba_of(image, rgba, cap, &w, &h);
+        if (rc != 0) return rc;
         out->width = (uint32_t)w;
         out->height = (uint32_t)h;
         out->ms = web_now_ms() - t0;
         out->backing = backing;
-        (void)w_pt;
         return 0;
     }
+}
+
+// ---- snapshots taken elsewhere in the page (web_peek)
+
+@interface TmdrPeek : NSObject
+@property uint64_t request;
+@property uint32_t view;
+@property uint32_t skip, rows, x0, x1;
+@property double started;
+@property int left;           // answers still to come: before, the snapshot, after
+@property(strong) id before, after;
+@property(strong) NSImage *image;
+@property(strong) NSString *error;
+@property(copy) NSString *shm;
+@property BOOL shm_made;
+@property uint8_t *rgba;
+@property uint64_t *hashes;   // the whole rows', then the masked ones
+@property size_t w, h;           // of the rows that count
+@property double ms;
+@end
+@implementation TmdrPeek
+- (void)dealloc {
+    free(_rgba);
+    free(_hashes);
+}
+@end
+
+static NSMutableDictionary<NSNumber *, TmdrPeek *> *peeks;
+static dispatch_queue_t peek_queue;
+static _Atomic BOOL peek_stopped;
+
+static void peek_pixels(TmdrPeek *k) {
+    CGImageRef cg = [k.image CGImageForProposedRect:NULL context:nil hints:nil];
+    size_t cap = cg ? CGImageGetWidth(cg) * CGImageGetHeight(cg) * 4 : 0;
+    k.rgba = malloc(cap ?: 1);
+    size_t w = 0, h = 0;
+    if (!k.rgba || rgba_of(k.image, k.rgba, cap, &w, &h) != 0) {
+        k.error = @"no pixels";
+        return;
+    }
+    k.image = nil;
+    if (h < (size_t)k.skip + k.rows || !k.rows) {
+        k.error = @"too few rows";
+        return;
+    }
+    k.w = w;
+    k.h = k.rows;
+    k.hashes = calloc(k.h * 2, sizeof(uint64_t));
+    plat_row_hashes_split(k.rgba, w * h * 4, (uint32_t)w, k.skip, k.x0, k.x1, k.hashes, k.h, k.hashes + k.h, k.h);
+    if (k.shm.length) {
+        const char *name = k.shm.UTF8String;
+        k.shm_made = plat_shm_put((const uint8_t *)name, strlen(name), k.rgba + k.skip * w * 4, w * k.h * 4) == 0;
+    }
+}
+
+static void peek_answered(TmdrPeek *k) {
+    if (--k.left > 0) return;
+    void (^say)(void) = ^{
+      k.ms = web_now_ms() - k.started;
+      if (k.error) {
+          push_str(WEB_EV_PEEKED, k.view, k.request, 0, 0, k.error);
+          return;
+      }
+      peeks[@(k.request)] = k;
+      push_str(WEB_EV_PEEKED, k.view, k.request, 1, k.shm_made, json_of(@[ k.before ?: NSNull.null, k.after ?: NSNull.null ]));
+    };
+    if (k.error || !k.image) {
+        k.error = k.error ?: @"no snapshot";
+        say();
+        return;
+    }
+    dispatch_async(peek_queue, ^{
+      @autoreleasepool {
+          if (peek_stopped) return;
+          peek_pixels(k);
+      }
+      dispatch_async(dispatch_get_main_queue(), say);
+    });
+}
+
+void web_peek(uint32_t vid, const WebRect *rect, uint32_t px_w, uint32_t skip, uint32_t rows, uint32_t x0,
+              uint32_t x1, const uint8_t *before, size_t before_len, const uint8_t *after, size_t after_len, const uint8_t *shm, size_t shm_len,
+              uint64_t request) {
+    @autoreleasepool {
+        TmdrView *v = view_of(vid);
+        if (!v) {
+            push_str(WEB_EV_PEEKED, vid, request, 0, 0, @"the view is closed");
+            return;
+        }
+        if (!peeks) {
+            peeks = [NSMutableDictionary new];
+            peek_queue = dispatch_queue_create("tmdr.peek", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+        }
+        TmdrPeek *k = [TmdrPeek new];
+        k.request = request;
+        k.view = vid;
+        k.skip = skip;
+        k.rows = rows;
+        k.x0 = x0;
+        k.x1 = x1;
+        k.started = web_now_ms();
+        k.left = 3;
+        k.shm = str_of(shm, shm_len);
+        WKSnapshotConfiguration *c = [WKSnapshotConfiguration new];
+        c.rect = NSMakeRect(rect->x, rect->y, rect->w, rect->h);
+        c.snapshotWidth = @(px_w / (v.window_.backingScaleFactor ?: 1));
+        [v evaluateJavaScript:str_of(before, before_len)
+                      inFrame:nil
+               inContentWorld:isolated
+            completionHandler:^(id value, NSError *e) {
+              k.before = value;
+              if (e) k.error = error_text(e);
+              peek_answered(k);
+            }];
+        [v takeSnapshotWithConfiguration:c
+                       completionHandler:^(NSImage *img, NSError *e) {
+                         k.image = img;
+                         peek_answered(k);
+                       }];
+        [v evaluateJavaScript:str_of(after, after_len)
+                      inFrame:nil
+               inContentWorld:isolated
+            completionHandler:^(id value, NSError *e) {
+              k.after = value;
+              if (e) k.error = error_text(e);
+              peek_answered(k);
+            }];
+    }
+}
+
+int32_t web_peek_take(uint64_t request, uint64_t *hashes, size_t rows, uint64_t *masked, size_t masked_rows,
+                      uint8_t *rgba, size_t cap, WebFrameInfo *out) {
+    TmdrPeek *k = peeks[@(request)];
+    if (!k) return -1;
+    [peeks removeObjectForKey:@(request)];
+    out->width = (uint32_t)k.w;
+    out->height = (uint32_t)k.h;
+    out->ms = k.ms;
+    if (rows < k.h || masked_rows < k.h) return -5;
+    memcpy(hashes, k.hashes, k.h * sizeof(uint64_t));
+    memcpy(masked, k.hashes + k.h, k.h * sizeof(uint64_t));
+    if (cap) {
+        if (cap < k.w * k.h * 4) return -5;
+        memcpy(rgba, k.rgba + k.skip * k.w * 4, k.w * k.h * 4);
+    }
+    return 0;
+}
+
+void web_peek_stop(void) {
+    peek_stopped = YES;
+    if (peek_queue) dispatch_sync(peek_queue, ^{
+                    });
 }
