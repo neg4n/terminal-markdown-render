@@ -17,6 +17,10 @@ TICKS, GAP = int(os.environ.get("TICKS", "40")), float(os.environ.get("GAP", "0.
 UP = int(os.environ.get("UP", "0"))
 # HOVER=N: N pointer moves down the page instead of any scrolling, for frames that hover changes make.
 HOVER = int(os.environ.get("HOVER", "0"))
+# CELL=WxH: the cell size in pixels. 17x37 makes the pane an odd number of pixels wide.
+CELL = [int(n) for n in os.environ.get("CELL", "18x37").split("x")]
+# TYPE=N: open the outline and type N keys into its filter (a letter, then backspace), instead of any scrolling.
+TYPE = int(os.environ.get("TYPE", "0"))
 
 # IDLE=S: keep the app open S seconds after the scroll, then measure once more.
 IDLE = float(os.environ.get("IDLE", "0"))
@@ -56,7 +60,7 @@ def mark(what): drv.write(f"{time.monotonic() - t0:.3f} {what}\n")
 try:
     time.sleep(0.3)
     subprocess.run(["rex", "block", "call", "-b", block, "resize",
-                    json.dumps({"columns": 161, "rows": 40, "cell_width_px": 18, "cell_height_px": 37})], check=True, capture_output=True)
+                    json.dumps({"columns": 161, "rows": 40, "cell_width_px": CELL[0], "cell_height_px": CELL[1]})], check=True, capture_output=True)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         if os.path.exists(log) and " img " in open(log).read():
@@ -71,7 +75,14 @@ try:
     for i in range(HOVER):
         subprocess.run(["rex", "send", "-b", block, f"\x1b[<35;{200 + (i * 37) % 900};{150 + i * 11}M"], check=True)
         time.sleep(GAP)
-    for i in range(TICKS if not HOVER else 0):
+    if TYPE:
+        subprocess.run(["rex", "send", "-b", block, "\x1b[<0;2858;48M\x1b[<0;2858;48m"], check=True)
+        time.sleep(1)
+        mark("type-start")
+    for i in range(TYPE):
+        subprocess.run(["rex", "send", "-b", block, "\x7f" if i % 2 else "e"], check=True)
+        time.sleep(GAP)
+    for i in range(TICKS if not HOVER and not TYPE else 0):
         subprocess.run(["rex", "send", "-b", block, "\x1b[<65;1400;700M"], check=True)
         time.sleep(GAP)
     for i in range(UP):
@@ -84,6 +95,9 @@ try:
         time.sleep(IDLE)
         usage("idle")
     mark("quit")
+    if TYPE:
+        subprocess.run(["rex", "send", "-b", block, "\x1b"], check=True)
+        time.sleep(0.5)
     subprocess.run(["rex", "send", "-b", block, "q"], check=True)
     time.sleep(2)
 finally:
