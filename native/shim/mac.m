@@ -454,3 +454,102 @@ int32_t plat_unix_accept(int32_t fd) {
 int32_t plat_pid(void) { return getpid(); }
 int32_t plat_ppid(void) { return getppid(); }
 int32_t plat_alive(int32_t pid) { return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM); }
+
+// ------------------------------------------------------------------ opening panes
+
+int32_t plat_access(const uint8_t *path, size_t len, int32_t mode) {
+    char p[PATH_MAX];
+    if (!cpath(p, sizeof p, path, len)) return -ENAMETOOLONG;
+    return access(p, mode) == 0 ? 0 : -errno;
+}
+
+int64_t plat_mkdtemp(const uint8_t *prefix, size_t len, uint8_t *out, size_t cap) {
+    char p[PATH_MAX];
+    if (len + 7 > sizeof p || memchr(prefix, 0, len)) return -ENAMETOOLONG;
+    memcpy(p, prefix, len);
+    memcpy(p + len, "XXXXXX", 7);
+    if (!mkdtemp(p)) return -errno;
+    size_t n = strlen(p);
+    if (n > cap) return -ERANGE;
+    memcpy(out, p, n);
+    return (int64_t)n;
+}
+
+int32_t plat_rmdir(const uint8_t *path, size_t len) {
+    char p[PATH_MAX];
+    if (!cpath(p, sizeof p, path, len)) return -ENAMETOOLONG;
+    return rmdir(p) == 0 ? 0 : -errno;
+}
+
+int32_t plat_write_path(const uint8_t *path, size_t len, const uint8_t *data, size_t data_len) {
+    char p[PATH_MAX];
+    if (!cpath(p, sizeof p, path, len)) return -ENAMETOOLONG;
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    if (fd < 0) return -errno;
+    size_t at = 0;
+    while (at < data_len) {
+        ssize_t w = write(fd, data + at, data_len - at);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            int e = errno;
+            close(fd);
+            return -e;
+        }
+        at += (size_t)w;
+    }
+    close(fd);
+    return 0;
+}
+
+int64_t plat_hostname(uint8_t *out, size_t cap) {
+    char name[256];
+    if (gethostname(name, sizeof name) != 0) return -errno;
+    name[sizeof name - 1] = 0;
+    size_t n = strlen(name);
+    if (n > cap) n = cap;
+    memcpy(out, name, n);
+    return (int64_t)n;
+}
+
+void plat_sleep_ms(uint32_t ms) {
+    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+}
+
+int64_t plat_tty_ask(int32_t in_fd, int32_t out_fd, const uint8_t *query, size_t len, uint8_t end, uint8_t *out,
+                     size_t cap, uint32_t timeout_ms) {
+    struct termios before, raw;
+    if (tcgetattr(in_fd, &before) != 0) return -errno;
+    raw = before;
+    cfmakeraw(&raw);
+    if (tcsetattr(in_fd, TCSANOW, &raw) != 0) return -errno;
+    size_t got = 0;
+    size_t at = 0;
+    while (at < len) {
+        ssize_t w = write(out_fd, query + at, len - at);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        at += (size_t)w;
+    }
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (at == len && got < cap) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long spent = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (spent >= (long)timeout_ms) break;
+        struct pollfd pfd = {in_fd, POLLIN, 0};
+        int r = poll(&pfd, 1, (int)(timeout_ms - spent));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        ssize_t n = read(in_fd, out + got, cap - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += (size_t)n;
+        if (out[got - 1] == end) break;
+    }
+    tcsetattr(in_fd, TCSANOW, &before);
+    return (int64_t)got;
+}

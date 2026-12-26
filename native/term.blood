@@ -10,14 +10,15 @@ pub const TERMINAL_RESET: str = "\u{1b}\\\u{1b}[?2026l\u{1b}_Ga=d,d=A,q=2\u{1b}\
 pub const TERMINAL_ENTER: str = "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[?2048h\u{1b}[>1u"
 
 pub const NO_GRAPHICS_MESSAGE: str = "this terminal cannot show images, because it has no Kitty graphics protocol.\nRun it in Ghostty, kitty, WezTerm or Rex."
-/// Images inside tmux need Kitty's Unicode placeholders (tmux knows nothing of images, so it neither moves nor
-/// clips them with the pane), and the presenter does not write them yet.
-pub const TMUX_NOT_YET_MESSAGE: str = "the native runtime cannot draw inside tmux yet: it needs Kitty's Unicode placeholders, which it does not write. Run it outside tmux."
 pub const TMUX_MESSAGE: str = "tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  set -g allow-passthrough on"
 
 pub const PROBE_ID: u32 = 4207
 pub const SHM_PROBE_ID: u32 = 4208
 pub const FILE_PROBE_ID: u32 = 4209
+/// Inside tmux, the last graphics query of the probe. tmux answers the DA1 that ends the probe itself, before the
+/// terminal outside has answered the queries passed through to it, so the probe ends when this one's reply arrives
+/// (the terminal answers queries in order), or at the timeout when nothing outside speaks the protocol.
+pub const LAST_PROBE_ID: u32 = 4210
 pub const PROBE_TIMEOUT_MS: f64 = 3000.0
 
 /// How image bytes reach the terminal: shared memory, a temp file, or the escape codes themselves.
@@ -48,7 +49,11 @@ pub struct Terminal {
     /// Colours collected by the current round of OSC queries; complete at the DA1 that ends the round.
     pub reported: Colors
     pub colors_round: bool
+    /// Inside tmux: graphics go through its passthrough and show through Unicode placeholders (present.blood).
     pub tmux: bool
+    /// What leave() and a crash write: TERMINAL_RESET, after the deletion of the placeholder image inside tmux,
+    /// where the reset's own `a=d` never reaches the terminal.
+    pub reset: str
 }
 
 pub fn Terminal.closed() -> Terminal {
@@ -73,6 +78,7 @@ pub fn Terminal.closed() -> Terminal {
         reported: Colors.light()
         colors_round: false
         tmux: false
+        reset: TERMINAL_RESET.clone()
     }
 }
 
@@ -91,8 +97,9 @@ pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.En
     let rc = Plat.tty_raw(fd)
     if rc < 0 { return rc }
     t.raw = true
-    Plat.crash_reset(fd, std.bytes.of_str(TERMINAL_RESET))
     t.tmux = std.sys.Env.var_non_empty("TMUX") is .Some(_)
+    t.reset = if t.tmux { "${cells_reset(cell_image_id(Plat.pid()))}$TERMINAL_RESET" } else { TERMINAL_RESET.clone() }
+    Plat.crash_reset(fd, std.bytes.of_str(t.reset))
     let ws = Winsize { cols: 0, rows: 0, px_w: 0, px_h: 0 }
     if Plat.tty_size(fd, mut ws) == 0 { t.size = ws }
     t.probe_started = now
@@ -105,10 +112,6 @@ pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.En
     path.resize(1024, 0)
     let n = Plat.temp_put(pixel.view_of(), mut path.slice_mut(0, 1024))
     if n > 0 { t.probe_file = std.text.from_utf8_lossy(path.view_range(0, n.to_u64())) }
-    let out = TERMINAL_ENTER.clone()
-    out.push("\u{1b}[?2031$$p\u{1b}[?1016$$p\u{1b}[?u")
-    out.push(color_queries())
-    out.push("\u{1b}[16t")
     // Inside tmux the Kitty queries go to the terminal outside it, which answers through tmux.
     let graphics = "\u{1b}_Gi=$PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\"
     if shm_rc == 0 {
@@ -117,7 +120,18 @@ pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.En
     if !t.probe_file.is_empty() {
         graphics.push("\u{1b}_Gi=$FILE_PROBE_ID,a=q,t=t,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_file).view_of())}\u{1b}\\")
     }
-    out.push(if t.tmux { tmux_passthrough(graphics) } else { graphics })
+    // tmux drops what passes through while the pane waits for a redraw, which entering the alternate screen asks for:
+    // inside tmux the queries go first.
+    let out = ""
+    if t.tmux {
+        graphics.push("\u{1b}_Gi=$LAST_PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\")
+        out.push(tmux_passthrough(graphics))
+    }
+    out.push(TERMINAL_ENTER)
+    out.push("\u{1b}[?2031$$p\u{1b}[?1016$$p\u{1b}[?u")
+    out.push(color_queries())
+    out.push("\u{1b}[16t")
+    if !t.tmux { out.push(graphics) }
     out.push("\u{1b}[>0q\u{1b}[c")
     t.colors_round = true
     let _ = t.write(out)
@@ -202,7 +216,7 @@ pub fn Terminal.cell(t: Terminal) -> (u32, u32) {
 /// Writes the reset and restores the tty's settings. Safe to call twice.
 pub fn Terminal.leave(mut t: Terminal) needs { Plat } {
     if t.fd < 0 { return }
-    let _ = t.write(TERMINAL_RESET)
+    let _ = t.write(t.reset)
     if t.raw { Plat.tty_restore(t.fd) }
     t.raw = false
     Plat.close(t.fd)

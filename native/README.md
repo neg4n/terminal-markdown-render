@@ -1,0 +1,74 @@
+# tmdr, native
+
+This folder is a second build of terminal-markdown-render: one macOS binary that does what `tmdr` does today, without
+Node or Electron. A small runtime written in Blood owns the terminal, the files and the processes. The TypeScript engine
+from `src/engine/` runs inside a hidden WebKit view and renders the page, as the Electron app does. DESIGN.md explains
+how the two parts work together.
+
+## Build
+
+You need Node and pnpm (for the engine bundle only) and the Blood toolchain in `~/.blood`.
+
+```sh
+pnpm install
+pnpm build:native:bin
+```
+
+This writes the embedded files to `native/gen/` and the binary to `native/build/tmdr`. `pnpm build:native` writes only
+the embedded files. To work on the Blood code:
+
+```sh
+export PATH=$HOME/.blood/bin:$PATH BLOOD_TOOLCHAIN_AUTO=1
+cd native
+blood check
+blood test
+blood build tmdr.main -o build/tmdr
+```
+
+## Run
+
+```sh
+native/build/tmdr README.md
+native/build/tmdr README.md --split right --size 0.4
+native/build/tmdr --skill
+```
+
+The options, the messages and the exit codes are the same as the Node CLI's (`tmdr -h`). The binary needs nothing at run
+time but macOS: the engine, Mermaid, the lexer and the agent guidelines are inside it, and `otool -L` lists only system
+libraries and frameworks. It runs with an empty environment, for example
+`env -i PATH=/usr/bin:/bin HOME=$HOME TERM=xterm-kitty native/build/tmdr README.md`.
+
+It draws in terminals with the Kitty graphics protocol: Ghostty, kitty, WezTerm and Rex. Inside tmux it draws through
+tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-passthrough on`.
+
+## Test
+
+```sh
+pnpm typecheck
+pnpm vitest run test/unit
+(cd native && blood test)
+native/build/tmdr --bridge-selftest README.md
+pnpm test:native
+node scripts/rex-check.mjs [--clean-env]
+```
+
+- `--bridge-selftest` checks that the runtime and `src/engine/protocol.ts` list the same calls and events, then runs the
+  engine-side checks.
+- `pnpm test:native` runs the binary in a pseudo-terminal against the fake terminal of the e2e tests
+  (`test/e2e/support/terminal.ts`). The tmux tests use the same fake terminal as the terminal outside tmux. One of them
+  runs a real tmux when one is installed, and is skipped otherwise.
+- `scripts/rex-check.mjs` opens the binary in a Rex tab and checks the page, scrolling, a link, a save, going back and
+  quitting. `--clean-env` runs the binary with only `PATH=/usr/bin:/bin`, `HOME`, `TERM` and the check's own debug
+  settings.
+
+## Not done yet
+
+- Frames are whole images. The band presenter of DESIGN.md (sending only the rows that changed) is not written.
+- Inside tmux, two previews in one tmux session can pick the same image id (one of 240, from the process id).
+  Placeholder rows past the 297th are not drawn.
+- Splits in kitty, Ghostty, iTerm2, cmux, herdr, tty7, supacode and thurm run the same commands as the Node CLI, but
+  they were checked only against stand-in programs that record their arguments. None of those terminals ran them.
+- When a terminal's command line answers something that is not JSON, the message names the problem but not always
+  the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
+- Only macOS is built. DESIGN.md section 9 describes the boundary for a Linux build with WPE WebKit.
+- There is no release packaging yet: no tarball, no Homebrew formula, and the npm package still ships the Node CLI.

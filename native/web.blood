@@ -68,7 +68,7 @@ extern service Assets {
 }
 
 @derive(Copy, Eq)
-pub enum Asset { EngineJs, PageJs, LexerJs, MermaidJs, EngineHtml, Skill, Protocol }
+pub enum Asset { EngineJs, PageJs, LexerJs, MermaidJs, EngineHtml, Skill, Protocol, GhosttyScript, ItermList, ItermSplit }
 
 pub fn Asset.id(a: Asset) -> u32 {
     match a {
@@ -79,6 +79,9 @@ pub fn Asset.id(a: Asset) -> u32 {
         .EngineHtml => 4
         .Skill => 5
         .Protocol => 6
+        .GhosttyScript => 7
+        .ItermList => 8
+        .ItermSplit => 9
     }
 }
 

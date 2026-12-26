@@ -209,6 +209,8 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
                 app.screen.term.shm_ok = ok
             } else if id == FILE_PROBE_ID {
                 app.screen.term.file_ok = ok
+            } else if id == LAST_PROBE_ID {
+                app.probe_finished()
             } else if !app.screen.presenter.acked(id) && !ok {
                 app.screen.upload_errors += 1
                 if app.debug { print_err("tmdr: the terminal refused image $id") }
@@ -263,8 +265,15 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
     }
 }
 
-/// DA1 ends a round of queries: the probe at start, and each colour round.
+/// DA1 ends a round of queries: the probe at start (outside tmux), and each colour round.
 priv fn App.device_attrs(mut app: App) needs { Web, Plat, std.sys.Env } {
+    if !app.screen.term.tmux { app.probe_finished() }
+    if app.exit is .Some(_) { return }
+    app.colors_answered()
+}
+
+/// Every probe reply that will come has come: the medium is chosen, and a terminal with no graphics ends the run.
+priv fn App.probe_finished(mut app: App) needs { Plat, std.sys.Env } {
     if app.screen.term.probe == .Waiting {
         app.screen.term.probes_done()
         // TMDR_MEDIUM=shm|file|direct forces a medium, to test each one in a terminal that has them all.
@@ -280,12 +289,12 @@ priv fn App.device_attrs(mut app: App) needs { Web, Plat, std.sys.Env } {
             if app.exit is .None { app.exit = .Some(1) }
             return
         }
-        if app.screen.term.tmux {
-            app.screen.message = TMUX_NOT_YET_MESSAGE.clone()
-            if app.exit is .None { app.exit = .Some(1) }
-            return
-        }
+        if app.screen.term.tmux { app.screen.presenter.use_cells(cell_image_id(Plat.pid())) }
     }
+}
+
+/// The colour round ended: the first one answers the engine's ready call, a later one that differs reloads the page.
+priv fn App.colors_answered(mut app: App) needs { Web, Plat, std.sys.Env } {
     if !app.screen.term.colors_round { return }
     app.screen.term.colors_round = false
     let reported = app.screen.term.reported.clone()
@@ -395,8 +404,11 @@ pub fn App.screen_tick(mut app: App, now: f64) needs { Web, Plat, Assets, std.sy
     app.screen.told_wheel = false
     if !app.screen.term.input.is_empty() && now - app.screen.term.last_read >= INPUT_SETTLE_MS { app.decode_terminal(true) }
     if app.screen.term.probe == .Waiting && now - app.screen.term.probe_started > PROBE_TIMEOUT_MS {
-        app.screen.term.colors_round = true
-        app.device_attrs()
+        app.probe_finished()
+        if app.exit is .None && !app.colors_known {
+            app.screen.term.colors_round = true
+            app.colors_answered()
+        }
     }
     if now - app.screen.parent_checked >= PARENT_CHECK_MS {
         app.screen.parent_checked = now
@@ -422,9 +434,14 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
 priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
     if app.page == 0 || app.screen.held || app.screen.term.probe != .Supported || app.exit is .Some(_) { return }
     if app.screen.px_w == 0 { return }
+    if app.screen.presenter.busy(now) { return }
+    if app.screen.presenter.lost {
+        app.screen.presenter.lost = false
+        app.screen.dirty = true
+        if app.debug { print_err("tmdr: no ack for the last frame, sending it again") }
+    }
     let late = app.screen.trailing && now - app.screen.last_dirt >= TRAILING_MS
     if !app.screen.dirty && !late { return }
-    if app.screen.presenter.busy(now) { return }
     if late && !app.screen.dirty { app.screen.trailing = false }
     app.screen.dirty = false
     let px_w = app.screen.px_w
@@ -439,7 +456,7 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
         }
     }
     let out = std.bytes.Bytes.new()
-    app.screen.presenter.frame(info.width, info.height, app.screen.term.medium, now, mut out)
+    app.screen.presenter.frame(info.width, info.height, app.screen.term.size.cols, app.screen.term.size.rows, app.screen.term.medium, now, mut out)
     if !app.screen.term.write_bytes(out.view_of()) {
         if app.exit is .None { app.exit = .Some(0) }
     }

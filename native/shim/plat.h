@@ -63,4 +63,16 @@ int32_t plat_pid(void);
 int32_t plat_ppid(void);
 int32_t plat_alive(int32_t pid);
 
+// ---- opening panes (native/split*.blood): what pixel's terminal modules do with node:fs and node:os
+int32_t plat_access(const uint8_t *path, size_t len, int32_t mode);  // 0 when access(2) allows it
+int64_t plat_mkdtemp(const uint8_t *prefix, size_t len, uint8_t *out, size_t cap);  // prefix + XXXXXX; the path's length
+int32_t plat_rmdir(const uint8_t *path, size_t len);
+int32_t plat_write_path(const uint8_t *path, size_t len, const uint8_t *data, size_t data_len);  // O_CREAT|O_TRUNC
+int64_t plat_hostname(uint8_t *out, size_t cap);
+void plat_sleep_ms(uint32_t ms);
+// Raw mode on in_fd, writes query to out_fd, reads replies until one ends in `end` or timeout_ms passes, restores the
+// mode. Answers the bytes read, or -errno.
+int64_t plat_tty_ask(int32_t in_fd, int32_t out_fd, const uint8_t *query, size_t len, uint8_t end, uint8_t *out,
+                     size_t cap, uint32_t timeout_ms);
+
 #endif
