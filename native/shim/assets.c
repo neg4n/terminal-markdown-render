@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <string.h>
 
+// The embedded files' hashes: a new file changes this source's input, so its object is rebuilt.
+#include "assets-stamp.h"
+
 #define ASSET(sym, file)                                                                                                \
     __asm__(".section __DATA,__const\n"                                                                                 \
             ".globl _" #sym "_start\n"                                                                                  \
