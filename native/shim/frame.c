@@ -58,3 +58,28 @@ void plat_row_hashes(const uint8_t *rgba, size_t len, uint32_t w, uint32_t from,
         out[r] = at + stride <= len ? row_hash(rgba + at, stride) : 0;
     }
 }
+
+// Row hashes with columns [x0, x1) apart: `out` gets each whole row's, `masked` each row's without those columns (the
+// pixels a pinned overlay covers). Both are of the parts' hashes, so one pass gives them.
+void plat_row_hashes_split(const uint8_t *rgba, size_t len, uint32_t w, uint32_t from, uint32_t x0, uint32_t x1,
+                           uint64_t *out, size_t rows, uint64_t *masked, size_t masked_rows) {
+    size_t stride = (size_t)w * 4;
+    if (x1 > w) x1 = w;
+    if (x0 > x1) x0 = x1;
+    size_t a = (size_t)x0 * 4, b = (size_t)x1 * 4;
+    if (masked_rows < rows) rows = masked_rows;
+    for (size_t r = 0; r < rows; r++) {
+        size_t at = ((size_t)from + r) * stride;
+        if (at + stride > len) {
+            out[r] = 0;
+            masked[r] = 0;
+            continue;
+        }
+        const uint8_t *row = rgba + at;
+        uint64_t left = row_hash(row, a), mid = row_hash(row + a, b - a), right = row_hash(row + b, stride - b);
+        uint64_t m = mix(mix(left, 0x5555555555555555ull), right);
+        uint64_t f = mix(mix(left, mid), right);
+        masked[r] = m ? m : 1;
+        out[r] = f ? f : 1;
+    }
+}

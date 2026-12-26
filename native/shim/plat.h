@@ -84,5 +84,7 @@ int32_t plat_log_open(const uint8_t *path, size_t len);  // O_APPEND, truncated 
 double plat_cpu_ms(void);  // this thread's CPU time
 // The hash of each of `rows` rows from row `from` of a `w`-pixel-wide RGBA image into out[0 .. rows); 0 past `len`.
 void plat_row_hashes(const uint8_t *rgba, size_t len, uint32_t w, uint32_t from, uint64_t *out, size_t rows);
+void plat_row_hashes_split(const uint8_t *rgba, size_t len, uint32_t w, uint32_t from, uint32_t x0, uint32_t x1,
+                           uint64_t *out, size_t rows, uint64_t *masked, size_t masked_rows);
 
 #endif
