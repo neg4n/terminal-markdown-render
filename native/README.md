@@ -63,9 +63,11 @@ node scripts/rex-check.mjs [--clean-env]
 
 ## Not done yet
 
-- Frames are whole images. The band presenter of DESIGN.md section 6.2 (sending only the rows that changed) is not
-  written.
-- Speed has not been measured against the Electron app: no start-up, frame or scroll timings compare the two.
+- Only scrolling has been measured against the Electron app (DESIGN.md section 6.3). Start-up, hover and typing
+  have no comparison. Hover and typing take a whole snapshot (3.5 to 5.5 ms) and upload only the rows that changed.
+- An animated GIF moves only when a frame is taken for another reason. Scrolling can show a cached frame of it, which
+  the frame 100 ms after the last change replaces. The watch rectangles of DESIGN.md section 6.1 are not written.
+- Inside tmux every frame is one whole image: the band presenter needs pixel offsets, which placeholders lack.
 - There is no shared-process mode. `TERMINAL_MARKDOWN_RENDER_SHARE=1`, which makes the Node CLI reuse one running
   Electron process, does nothing here: every run starts its own process.
 - Inside tmux, two previews in one tmux session can pick the same image id (one of 240, from the process id).

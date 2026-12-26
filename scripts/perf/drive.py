@@ -13,6 +13,8 @@ cwd = os.environ.get("RUN_CWD", os.getcwd())
 TICKS, GAP = int(os.environ.get("TICKS", "40")), float(os.environ.get("GAP", "0.033"))
 # UP=N: after the ticks down, N ticks back up, for scrolling back over rows already shown.
 UP = int(os.environ.get("UP", "0"))
+# HOVER=N: N pointer moves down the page instead of any scrolling, for frames that hover changes make.
+HOVER = int(os.environ.get("HOVER", "0"))
 
 # EXTRA_ENV="A=1 B=2" passes more settings to the command (TMDR_VERIFY_BANDS=1, ...).
 extra_env = "".join(f"{kv} " for kv in os.environ.get("EXTRA_ENV", "").split() if "=" in kv)
@@ -36,7 +38,10 @@ try:
     mark("first-image-seen")
     time.sleep(3)
     mark("scroll-start")
-    for i in range(TICKS):
+    for i in range(HOVER):
+        subprocess.run(["rex", "send", "-b", block, f"\x1b[<35;{200 + (i * 37) % 900};{150 + i * 11}M"], check=True)
+        time.sleep(GAP)
+    for i in range(TICKS if not HOVER else 0):
         subprocess.run(["rex", "send", "-b", block, "\x1b[<65;1400;700M"], check=True)
         time.sleep(GAP)
     for i in range(UP):
