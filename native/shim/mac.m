@@ -308,6 +308,20 @@ int64_t plat_write(int32_t fd, const uint8_t *buf, size_t len) {
     }
 }
 
+// Waits until a write to `fd` can go on, at most `ms`; false when it still cannot. macOS's poll() answers POLLNVAL at
+// once for /dev/tty, so a loop around it would spin for as long as the terminal does not read. select() works there.
+static bool writable_within(int32_t fd, int ms) {
+    if (fd >= FD_SETSIZE) {
+        struct pollfd p = {.fd = fd, .events = POLLOUT};
+        return poll(&p, 1, ms) > 0;
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = ms % 1000 * 1000};
+    return select(fd + 1, NULL, &set, NULL, &tv) > 0;
+}
+
 int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len) {
     size_t at = 0;
     while (at < len) {
@@ -318,8 +332,9 @@ int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len) {
         }
         if (r < 0 && errno == EINTR) continue;
         if (r < 0 && errno == EAGAIN) {
-            struct pollfd p = {.fd = fd, .events = POLLOUT};
-            if (poll(&p, 1, 5000) <= 0) return -EAGAIN;
+            // A terminal that takes nothing for a while is slow, not gone: one that is gone fails the write, and a
+            // parent that is gone ends the wait.
+            if (!writable_within(fd, 1000) && getppid() == 1) return -EAGAIN;
             continue;
         }
         return r < 0 ? -errno : -EIO;

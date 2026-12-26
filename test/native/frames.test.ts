@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 
 import { CELL } from '../e2e/support/terminal.ts';
 import type { Frame } from '../e2e/support/terminal.ts';
-import { document, start } from './harness.ts';
+import { document, sleep, start } from './harness.ts';
 
 const size = ({ width, height }: Frame) => ({ width, height });
 const pane = (cols: number, rows: number) => ({ width: cols * CELL.width, height: rows * CELL.height });
@@ -81,4 +81,22 @@ test.each(SAVES)('a save by $how shows in a new frame within a second', async ({
   save(file, '# AFTER THE SAVE, A LONGER HEADING\n\nThe same text.\n');
 
   await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 1000);
+});
+
+// The pty takes about a kilobyte that nobody reads. A frame waits for the rest of its room without using the CPU, and
+// the app neither quits nor loses the frame.
+test('a terminal that reads nothing for a while costs no CPU, and gets the frame once it reads again', async () => {
+  const file = document('notes.md', '# Before the save\n');
+  const app = start(file);
+  const before = await app.settle();
+
+  app.pause();
+  fs.writeFileSync(file, '# AFTER THE SAVE, A LONGER HEADING\n');
+  await sleep(500);
+  const spent = app.cpuMs();
+  await sleep(1500);
+  expect(app.cpuMs() - spent).toBeLessThan(500);
+
+  app.resume();
+  await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 2000);
 });
