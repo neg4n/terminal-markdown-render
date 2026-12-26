@@ -1,0 +1,184 @@
+/// The only user of shim/web.h: typed views and the events the web backend queues.
+namespace tmdr
+
+@repr(C) @derive(Copy)
+pub struct EventHead { pub kind: u32, pub view: u32, pub id: u64, pub flag: u32, pub extra: u32, pub len: u64 }
+
+/// A view's size in CSS pixels.
+@repr(C) @derive(Copy, Eq)
+pub struct ViewSize { pub css_w: u32, pub css_h: u32 }
+
+@repr(C) @derive(Copy, Eq)
+pub struct Rect { pub x: i32, pub y: i32, pub w: u32, pub h: u32 }
+
+@repr(C) @derive(Copy)
+pub struct FrameInfo { pub px_w: u32, pub width: u32, pub height: u32, pub pad: u32, pub ms: f64, pub backing: f64 }
+
+@repr(C) @derive(Copy)
+pub struct WebPointer { pub kind: u32, pub button: u32, pub clicks: u32, pub mods: u32, pub x: f64, pub y: f64 }
+
+@repr(C) @derive(Copy)
+pub struct WebKey { pub kind: u32, pub code: u32, pub mods: u32, pub repeat: u32 }
+
+pub const ROLE_PAGE: u32 = 0
+pub const ROLE_ENGINE: u32 = 1
+pub const ROLE_WORKER: u32 = 2
+
+pub const POINTER_MOVE: u32 = 0
+pub const POINTER_DOWN: u32 = 1
+pub const POINTER_UP: u32 = 2
+pub const POINTER_DRAG: u32 = 3
+pub const POINTER_LEAVE: u32 = 4
+
+pub const WORLD_PAGE: u32 = 0
+pub const WORLD_ISOLATED: u32 = 1
+
+extern service Web {
+    fn start() -> i32 = "web_start"
+    fn wait(timeout_ms: u32) -> u32 = "web_wait"
+    fn watch_fd(fd: i32, token: u32) -> i32 = "web_watch_fd"
+    fn unwatch_fd(fd: i32) = "web_unwatch_fd"
+    fn next_event(mut head: EventHead, mut payload: [u8]) -> i64 = "web_next_event"
+    fn now_ms() -> f64 = "web_now_ms"
+    fn open(role: u32, size: ViewSize, scheme: [u8], user_script: [u8]) -> u32 = "web_open"
+    fn close(view: u32) = "web_close"
+    fn resize(view: u32, size: ViewSize) = "web_resize"
+    fn set_dark(view: u32, dark: u32) = "web_set_dark"
+    fn load_url(view: u32, url: [u8]) = "web_load_url"
+    fn load_html(view: u32, html: [u8], base: [u8]) = "web_load_html"
+    fn reload(view: u32) = "web_reload"
+    fn go_to(view: u32, index: u32) -> i32 = "web_go_to"
+    fn history(view: u32, mut out: [u8]) -> i64 = "web_history"
+    fn eval(view: u32, world: u32, raw: u32, script: [u8], request: u64) = "web_eval"
+    fn post(view: u32, events_json: [u8]) = "web_post"
+    fn reply(call: u64, ok: u32, json: [u8]) = "web_reply"
+    fn respond(task: u64, status: u32, headers_json: [u8], body: [u8]) = "web_respond"
+    fn respond_file(task: u64, path: [u8]) = "web_respond_file"
+    fn decide(nav: u64, allow: u32) = "web_decide"
+    fn pointer(view: u32, p: WebPointer) = "web_pointer"
+    fn key(view: u32, k: WebKey, text: [u8]) = "web_key"
+    fn insert_text(view: u32, text: [u8]) = "web_insert_text"
+    fn snapshot(view: u32, rect: Rect, mut rgba: [u8], mut info: FrameInfo) -> i32 = "web_snapshot"
+}
+
+/// Files carried inside the binary (shim/assets.c).
+extern service Assets {
+    fn len(id: u32) -> u64 = "asset_len"
+    fn copy(id: u32, mut out: [u8]) -> u64 = "asset_copy"
+}
+
+@derive(Copy, Eq)
+pub enum Asset { EngineJs, PageJs, LexerJs, MermaidJs, EngineHtml, Skill, Protocol }
+
+pub fn Asset.id(a: Asset) -> u32 {
+    match a {
+        .EngineJs => 0
+        .PageJs => 1
+        .LexerJs => 2
+        .MermaidJs => 3
+        .EngineHtml => 4
+        .Skill => 5
+        .Protocol => 6
+    }
+}
+
+pub fn asset_bytes(a: Asset) -> std.bytes.Bytes needs { Assets } {
+    let n = Assets.len(a.id())
+    let b = std.bytes.Bytes.new()
+    b.resize(n, 0)
+    let _ = Assets.copy(a.id(), mut b.slice_mut(0, n))
+    b
+}
+
+pub fn asset_text(a: Asset) -> str needs { Assets } {
+    let b = asset_bytes(a)
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+@derive(Copy, Eq)
+pub enum NavKind { Link, BackForward, Reload, Other }
+
+pub fn NavKind.name(k: NavKind) -> str {
+    match k {
+        .Link => "link"
+        .BackForward => "backForward"
+        .Reload => "reload"
+        .Other => "other"
+    }
+}
+
+/// What the web backend reports. Parsed once here; nothing else sees the wire struct.
+pub enum WebEvent {
+    /// The engine asks for something and waits for `Web.reply(call, ..)`. `json` is `{"op":..,"args":[..]}`.
+    Call { view: u32, call: u64, sync: bool, json: str }
+    /// The page script said something: ready, dirt, restored.
+    PageSaid { view: u32, json: str }
+    Evaluated { request: u64, ok: bool, json: str }
+    Request { view: u32, task: u64, url: str }
+    RequestStopped { task: u64 }
+    NavAsked { view: u32, nav: u64, url: str, kind: NavKind, new_window: bool }
+    NavStarted { view: u32 }
+    NavCommitted { view: u32, url: str }
+    NavInPage { view: u32, url: str }
+    NavFinished { view: u32 }
+    NavFailed { view: u32, url: str }
+    ProcessGone { view: u32 }
+    FdReady { token: u32 }
+    PathChanged { token: u32 }
+    Signal { token: u32 }
+}
+
+/// The next queued event, or `.None`. `scratch` grows to fit the payload.
+pub fn next_web_event(mut scratch: std.bytes.Bytes) -> Option<WebEvent> needs { Web } {
+    let head = EventHead { kind: 0, view: 0, id: 0, flag: 0, extra: 0, len: 0 }
+    if scratch.len() < 4096 { scratch.resize(4096, 0) }
+    loop {
+        let cap = scratch.len()
+        let rc = Web.next_event(mut head, mut scratch.slice_mut(0, cap))
+        if rc == 0 { return .None }
+        if rc < 0 {
+            scratch.resize((0 - rc).to_u64() + 1024, 0)
+            continue
+        }
+        break
+    }
+    let text = std.text.from_utf8_lossy(scratch.view_range(0, head.len))
+    let ev: WebEvent = match head.kind {
+        1 => .Call { view: head.view, call: head.id, sync: head.flag == 1, json: text }
+        2 => .PageSaid { view: head.view, json: text }
+        3 => .Evaluated { request: head.id, ok: head.flag == 1, json: text }
+        4 => .Request { view: head.view, task: head.id, url: text }
+        5 => .RequestStopped { task: head.id }
+        6 => .NavAsked { view: head.view, nav: head.id, url: text, kind: nav_kind_of(head.flag), new_window: head.extra == 1 }
+        7 => .NavStarted { view: head.view }
+        8 => .NavCommitted { view: head.view, url: text }
+        9 => .NavInPage { view: head.view, url: text }
+        10 => .NavFinished { view: head.view }
+        11 => .NavFailed { view: head.view, url: text }
+        12 => .ProcessGone { view: head.view }
+        13 => .FdReady { token: head.id.to_u32() }
+        14 => .PathChanged { token: head.id.to_u32() }
+        _ => .Signal { token: head.id.to_u32() }
+    }
+    .Some(ev)
+}
+
+priv fn nav_kind_of(flag: u32) -> NavKind {
+    match flag {
+        0 => .Link
+        1 => .BackForward
+        2 => .Reload
+        _ => .Other
+    }
+}
+
+/// Takes a snapshot of `rect` (CSS pixels, w == 0 for the whole view) `px_w` device pixels wide into `rgba`.
+pub fn snapshot_into(view: u32, rect: Rect, px_w: u32, mut rgba: std.bytes.Bytes) -> FrameInfo needs { Web } fails { SnapshotFailed } {
+    let info = FrameInfo { px_w, width: 0, height: 0, pad: 0, ms: 0.0, backing: 0.0 }
+    let cap = rgba.len()
+    let rc = Web.snapshot(view, rect, mut rgba.slice_mut(0, cap), mut info)
+    if rc != 0 { fail SnapshotFailed { code: rc } }
+    info
+}
+
+pub struct SnapshotFailed { pub code: i32 }

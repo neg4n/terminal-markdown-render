@@ -1,0 +1,66 @@
+// The rest of the operating system for tmdr: the tty, files, sockets, the clipboard, watches, signals and the
+// crash reset. Calls that can fail answer 0 or a count, or -errno.
+#ifndef TMDR_PLAT_H
+#define TMDR_PLAT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    uint64_t dev, ino;
+    uint32_t mode, nlink, uid, gid;
+    uint64_t size;
+    double mtime_ms, ctime_ms, birthtime_ms;
+} PlatStat;
+
+typedef struct {
+    uint32_t cols, rows, px_w, px_h;
+} PlatWinsize;
+
+// ---- desktop
+int32_t plat_clipboard_write(const uint8_t *text, size_t len);
+int32_t plat_open_url(const uint8_t *url, size_t len);
+int32_t plat_reveal(const uint8_t *path, size_t len);
+double plat_display_scale(void);
+int32_t plat_shm_put(const uint8_t *name, size_t name_len, const uint8_t *data, size_t len);
+// Removes a POSIX shared memory object that a terminal did not take.
+int32_t plat_shm_unlink(const uint8_t *name, size_t name_len);
+int32_t plat_temp_put(const uint8_t *data, size_t len, uint8_t *path_out, size_t cap);
+
+// ---- watches (events through web.h's queue)
+int32_t plat_watch_path(const uint8_t *path, size_t len, uint32_t token);
+void plat_unwatch_path(uint32_t token);
+int32_t plat_watch_signal(int32_t signo, uint32_t token);
+
+// ---- the tty
+int32_t plat_tty_open(void);                      // /dev/tty, non-blocking
+int32_t plat_tty_raw(int32_t fd);                 // saves termios, then raw
+void plat_tty_restore(int32_t fd);                // the saved termios
+int32_t plat_tty_size(int32_t fd, PlatWinsize *out);
+int32_t plat_isatty(int32_t fd);
+void plat_crash_reset(int32_t fd, const uint8_t *reset, size_t len);
+
+// ---- fds
+int64_t plat_read(int32_t fd, uint8_t *buf, size_t cap);   // 0 at the end, -EAGAIN when nothing is there
+int64_t plat_write(int32_t fd, const uint8_t *buf, size_t len);  // what went out, -errno
+int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len);  // waits for room
+void plat_close(int32_t fd);
+
+// ---- files
+int32_t plat_stat(const uint8_t *path, size_t len, uint32_t follow, PlatStat *out);
+int64_t plat_realpath(const uint8_t *path, size_t len, uint8_t *out, size_t cap);
+int64_t plat_readdir(const uint8_t *path, size_t len, uint8_t *out, size_t cap);  // NUL after each name; -ERANGE: too small
+int32_t plat_mkdir_all(const uint8_t *path, size_t len, uint32_t mode);
+int32_t plat_unlink(const uint8_t *path, size_t len);
+
+// ---- Unix sockets
+int32_t plat_unix_listen(const uint8_t *path, size_t len);
+int32_t plat_unix_accept(int32_t fd);
+int32_t plat_unix_connect(const uint8_t *path, size_t len);
+
+// ---- processes
+int32_t plat_pid(void);
+int32_t plat_ppid(void);
+int32_t plat_alive(int32_t pid);
+
+#endif

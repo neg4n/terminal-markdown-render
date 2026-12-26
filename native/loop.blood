@@ -1,0 +1,52 @@
+/// The runtime's loop: web_wait, then the terminal, the web backend, timers, a frame, and the engine's events.
+namespace tmdr
+
+/// Milliseconds the loop may sleep.
+pub fn App.deadline(app: App, now: f64) -> u32 {
+    let wait = app.watches.deadline(now, 1000.0)
+    if app.sync.has_output() { wait = std.f64.min(wait, 10.0) }
+    wait = std.f64.min(wait, app.screen_deadline(now))
+    if !app.engine_ready && app.ready_answered_at > 0.0 { wait = std.f64.min(wait, ENGINE_SETTLE_MS) }
+    wait.to_u32() + 1
+}
+
+/// Timers: file polls and the socket's queues.
+pub fn App.tick(mut app: App, now: f64) needs { Plat, Web, Assets, std.sys.Env, std.sys.Stdio } {
+    let changed: Vec<u32> = []
+    app.watches.poll(now, mut changed)
+    for id in changed { app.tell_changed(id) }
+    if app.sync.has_output() { app.sync.flush(mut app.tells) }
+    app.screen_tick(now)
+}
+
+/// Closes everything the runtime owns.
+pub fn App.stop(mut app: App, code: u8) -> u8 needs { Plat, Web, std.sys.Stdio } {
+    app.leave_screen()
+    app.sync.close(mut app.tells)
+    app.watches.clear()
+    if app.test_client >= 0 { Plat.close(app.test_client) }
+    let ids: Vec<u32> = []
+    for k in app.workers.keys_view() { ids.push(k) }
+    for id in ids { app.close_worker(id) }
+    if app.page != 0 { Web.close(app.page) }
+    if app.engine != 0 { Web.close(app.engine) }
+    code
+}
+
+/// Runs until something sets the exit code, or `limit_ms` passes (0: no limit).
+pub fn run(mut app: App, limit_ms: f64) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let started = Web.now_ms()
+    loop {
+        let now = Web.now_ms()
+        let _ = Web.wait(app.deadline(now))
+        app.drain_web()
+        let later = Web.now_ms()
+        app.tick(later)
+        app.flush_engine()
+        if app.exit is .Some(code) { return app.stop(code) }
+        if limit_ms > 0.0 && later - started > limit_ms {
+            app.log("gave up after ${limit_ms} ms")
+            return app.stop(1)
+        }
+    }
+}

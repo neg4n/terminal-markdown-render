@@ -1,0 +1,163 @@
+/// The chord table the engine sent (`keys.table`) and the `typing` flag (`keys.typing`). A lookup, no policy: the
+/// engine computed every chord by calling the real commandFor.
+namespace tmdr
+
+pub const KEY_ENTER: u32 = 13
+pub const KEY_TAB: u32 = 9
+pub const KEY_BACKSPACE: u32 = 127
+pub const KEY_ESCAPE: u32 = 27
+pub const KEY_SPACE: u32 = 32
+pub const KEY_INSERT: u32 = 57348
+pub const KEY_DELETE: u32 = 57349
+pub const KEY_LEFT: u32 = 57350
+pub const KEY_RIGHT: u32 = 57351
+pub const KEY_UP: u32 = 57352
+pub const KEY_DOWN: u32 = 57353
+pub const KEY_PAGE_UP: u32 = 57354
+pub const KEY_PAGE_DOWN: u32 = 57355
+pub const KEY_HOME: u32 = 57356
+pub const KEY_END: u32 = 57357
+pub const KEY_F1: u32 = 57364
+
+pub const MOD_SHIFT: u8 = 1
+pub const MOD_ALT: u8 = 2
+pub const MOD_CTRL: u8 = 4
+pub const MOD_SUPER: u8 = 8
+
+pub const KEY_PRESS: u8 = 1
+pub const KEY_REPEAT: u8 = 2
+pub const KEY_RELEASE: u8 = 3
+
+@derive(Copy, Eq)
+pub enum Verdict { ToPage, Quit, Older, Newer }
+
+@derive(Copy, Eq)
+pub struct ChordAction { pub verdict: Verdict, pub while_typing: bool }
+
+pub struct KeyTable { priv chords: Map<u64, ChordAction>, priv typing: bool }
+
+pub struct UnknownKey { pub name: str }
+
+/// pixel's key name as tmdr's neutral key code.
+pub fn key_code_of(name: str) -> u32 fails { UnknownKey } {
+    let named: u32 = match name {
+        "left" => KEY_LEFT
+        "right" => KEY_RIGHT
+        "up" => KEY_UP
+        "down" => KEY_DOWN
+        "tab" => KEY_TAB
+        "enter" | "return" => KEY_ENTER
+        "escape" | "esc" => KEY_ESCAPE
+        "space" => KEY_SPACE
+        "backspace" => KEY_BACKSPACE
+        "delete" => KEY_DELETE
+        "insert" => KEY_INSERT
+        "pageup" => KEY_PAGE_UP
+        "pagedown" => KEY_PAGE_DOWN
+        "home" => KEY_HOME
+        "end" => KEY_END
+        _ => 0
+    }
+    if named != 0 { return named }
+    if name.len() >= 2 && name.byte(0) == 'f' {
+        let n = std.num.parse_u64(name[1..]) ?? 0
+        if n >= 1 && n <= 12 { return KEY_F1 + n.to_u32() - 1 }
+    }
+    if !name.is_empty() {
+        let d = std.text.decode_char(name, 0)
+        if d.len == name.len() {
+            let c: u32 = d.c
+            if c >= 'A' && c <= 'Z' { return c + 32 }
+            return c
+        }
+    }
+    fail UnknownKey { name: name.clone() }
+}
+
+priv fn chord_key(code: u32, mods: u8) -> u64 {
+    (code.to_u64() << 8) | (mods & (MOD_SHIFT | MOD_ALT | MOD_CTRL)).to_u64()
+}
+
+/// Until the engine sends its table, q and ctrl+c quit, so the preview can always be left.
+pub fn KeyTable.initial() -> KeyTable {
+    let chords: Map<u64, ChordAction> = Map.new()
+    chords.insert(chord_key('q', 0), ChordAction { verdict: .Quit, while_typing: false })
+    chords.insert(chord_key('c', MOD_CTRL), ChordAction { verdict: .Quit, while_typing: true })
+    KeyTable { chords, typing: false }
+}
+
+/// Replaces the table with the engine's chords (`Chord[]` of protocol.ts).
+pub fn KeyTable.replace(mut t: KeyTable, chords_json: str) fails { UnknownKey, BadCall } {
+    let fresh: Map<u64, ChordAction> = Map.new()
+    let src = std.bytes.of_str(chords_json)
+    let list = std.json.Cursor.new(src)
+    let failed = ""
+    let bad = try {
+        while list.next_elem()? is .Some(c) {
+            let name = c.str_or("key", "")?
+            let mods: u8 = 0
+            if c.bool_or("ctrl", false)? { mods |= MOD_CTRL }
+            if c.bool_or("alt", false)? { mods |= MOD_ALT }
+            if c.bool_or("shift", false)? { mods |= MOD_SHIFT }
+            let verdict: Verdict = match c.str_or("command", "")? {
+                "quit" => .Quit
+                "older" => .Older
+                "newer" => .Newer
+                other => {
+                    failed = "unknown command $other"
+                    .ToPage
+                }
+            }
+            let code = key_code_of(name) catch {
+                UnknownKey { name: n } => {
+                    failed = "unknown key name $n"
+                    0
+                }
+            }
+            fresh.insert(chord_key(code, mods), ChordAction { verdict, while_typing: c.bool_or("whileTyping", false)? })
+        }
+        false
+    } catch { std.json.Bad { .. } => true }
+    if bad { fail BadCall { why: "keys.table: the chords are not a list of Chord" } }
+    if !failed.is_empty() { fail UnknownKey { name: failed } }
+    t.chords = fresh
+}
+
+pub fn KeyTable.set_typing(mut t: KeyTable, typing: bool) {
+    t.typing = typing
+}
+
+pub fn KeyTable.typing(t: KeyTable) -> bool { t.typing }
+
+/// What a key event does. Releases, super and ctrl+alt always go to the page.
+pub fn KeyTable.verdict(t: KeyTable, code: u32, mods: u8, kind: u8) -> Verdict {
+    if kind == KEY_RELEASE { return .ToPage }
+    if (mods & MOD_SUPER) != 0 { return .ToPage }
+    if (mods & MOD_CTRL) != 0 && (mods & MOD_ALT) != 0 { return .ToPage }
+    let .Some(action) = t.chords.lookup(chord_key(code, mods)) else { return .ToPage }
+    if t.typing && !action.while_typing { return .ToPage }
+    action.verdict
+}
+
+test "the engine's chords decide, typing lets q through" {
+    let t = KeyTable.initial()
+    assert t.verdict('q', 0, KEY_PRESS) == Verdict.Quit
+    t.replace(r#"[{"key":"q","ctrl":false,"alt":false,"shift":false,"whileTyping":false,"command":"quit"},{"key":"o","ctrl":true,"alt":false,"shift":false,"whileTyping":true,"command":"older"},{"key":"left","ctrl":false,"alt":true,"shift":false,"whileTyping":false,"command":"older"},{"key":"]","ctrl":true,"alt":false,"shift":false,"whileTyping":true,"command":"newer"}]"#)?
+    assert t.verdict('q', 0, KEY_PRESS) == Verdict.Quit
+    assert t.verdict('q', 0, KEY_RELEASE) == Verdict.ToPage
+    assert t.verdict('q', MOD_SHIFT, KEY_PRESS) == Verdict.ToPage
+    assert t.verdict('o', MOD_CTRL, KEY_REPEAT) == Verdict.Older
+    assert t.verdict(KEY_LEFT, MOD_ALT, KEY_PRESS) == Verdict.Older
+    assert t.verdict(']', MOD_CTRL, KEY_PRESS) == Verdict.Newer
+    assert t.verdict('c', MOD_CTRL, KEY_PRESS) == Verdict.ToPage
+    t.set_typing(true)
+    assert t.verdict('q', 0, KEY_PRESS) == Verdict.ToPage
+    assert t.verdict('o', MOD_CTRL, KEY_PRESS) == Verdict.Older
+}
+
+test "an unknown key name fails the table" {
+    let t = KeyTable.initial()
+    let r: Option<()> = try t.replace(r#"[{"key":"hyper","ctrl":false,"alt":false,"shift":false,"whileTyping":false,"command":"quit"}]"#)
+    assert r.is_none()
+    assert t.verdict('q', 0, KEY_PRESS) == Verdict.Quit
+}

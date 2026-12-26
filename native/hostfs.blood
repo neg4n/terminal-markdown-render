@@ -1,0 +1,204 @@
+/// Files for the engine: stat, exists, realpath, readdir, mkdir, unlink, shaped like Node's so the kept TypeScript
+/// reads them unchanged; and the directory and file watches behind `fs.watchDir` and `fs.watchFile`.
+namespace tmdr
+
+/// A failed file operation: Node's error message, `ENOENT: no such file or directory, stat '/x'`.
+pub struct FsFailure { pub errno: i64, pub syscall: str, pub path: str }
+
+pub fn FsFailure.message(f: FsFailure) -> str {
+    "${errno_code(f.errno)}: ${errno_text(f.errno)}, ${f.syscall} '${f.path}'"
+}
+
+pub fn fs_stat(path: str, follow: bool) -> PlatStat needs { Plat } fails { FsFailure } {
+    let st = PlatStat { dev: 0, ino: 0, mode: 0, nlink: 0, uid: 0, gid: 0, size: 0, mtime_ms: 0.0, ctime_ms: 0.0, birthtime_ms: 0.0 }
+    let rc = Plat.stat(std.bytes.of_str(path), if follow { 1 } else { 0 }, mut st)
+    if rc < 0 { fail FsFailure { errno: (0 - rc).to_i64(), syscall: if follow { "stat" } else { "lstat" }, path: path.clone() } }
+    st
+}
+
+const S_IFMT: u32 = 0xF000
+const S_IFREG: u32 = 0x8000
+const S_IFDIR: u32 = 0x4000
+const S_IFLNK: u32 = 0xA000
+
+pub fn PlatStat.is_file(st: PlatStat) -> bool { (st.mode & S_IFMT) == S_IFREG }
+pub fn PlatStat.is_dir(st: PlatStat) -> bool { (st.mode & S_IFMT) == S_IFDIR }
+
+/// A StatResult of protocol.ts.
+pub fn stat_json(st: PlatStat) -> str {
+    let kind = st.mode & S_IFMT
+    "{\"dev\":${st.dev},\"ino\":${st.ino},\"mode\":${st.mode},\"nlink\":${st.nlink},\"uid\":${st.uid},\"gid\":${st.gid},\"size\":${st.size},\"mtimeMs\":${jnum(st.mtime_ms)},\"ctimeMs\":${jnum(st.ctime_ms)},\"birthtimeMs\":${jnum(st.birthtime_ms)},\"isFile\":${jbool(kind == S_IFREG)},\"isDirectory\":${jbool(kind == S_IFDIR)},\"isSymbolicLink\":${jbool(kind == S_IFLNK)}}"
+}
+
+/// What watched-file.ts compares: every field that changes when a file is replaced or written.
+pub fn stat_key(st: PlatStat) -> str {
+    "${st.dev}:${st.ino}:${st.mode}:${st.uid}:${st.gid}:${st.size}:${st.mtime_ms}:${st.ctime_ms}:${st.birthtime_ms}"
+}
+
+pub fn fs_exists(path: str) -> bool needs { Plat } {
+    let st = PlatStat { dev: 0, ino: 0, mode: 0, nlink: 0, uid: 0, gid: 0, size: 0, mtime_ms: 0.0, ctime_ms: 0.0, birthtime_ms: 0.0 }
+    Plat.stat(std.bytes.of_str(path), 1, mut st) == 0
+}
+
+pub fn fs_realpath(path: str) -> str needs { Plat } fails { FsFailure } {
+    let out = std.bytes.Bytes.new()
+    out.resize(4096, 0)
+    let n = Plat.realpath(std.bytes.of_str(path), mut out.slice_mut(0, 4096))
+    if n < 0 { fail FsFailure { errno: 0 - n, syscall: "realpath", path: path.clone() } }
+    std.text.from_utf8_lossy(out.view_range(0, n.to_u64()))
+}
+
+pub fn fs_readdir(path: str) -> Vec<str> needs { Plat } fails { FsFailure } {
+    let cap: u64 = 65536
+    let out = std.bytes.Bytes.new()
+    loop {
+        out.resize(cap, 0)
+        let n = Plat.readdir(std.bytes.of_str(path), mut out.slice_mut(0, cap))
+        if n == 0 - ERANGE && cap < 1 << 28 {
+            cap = cap * 4
+            continue
+        }
+        if n < 0 { fail FsFailure { errno: 0 - n, syscall: "scandir", path: path.clone() } }
+        let names: Vec<str> = []
+        let at: u64 = 0
+        let end = n.to_u64()
+        for i in 0..end {
+            if out.view_of()[i] == 0 {
+                names.push(std.text.from_utf8_lossy(out.view_range(at, i)))
+                at = i + 1
+            }
+        }
+        return names
+    }
+}
+
+pub fn fs_mkdir(path: str, mode: u32) needs { Plat } fails { FsFailure } {
+    let rc = Plat.mkdir_all(std.bytes.of_str(path), mode)
+    if rc < 0 { fail FsFailure { errno: (0 - rc).to_i64(), syscall: "mkdir", path: path.clone() } }
+}
+
+pub fn fs_unlink(path: str) needs { Plat } fails { FsFailure } {
+    let rc = Plat.unlink(std.bytes.of_str(path))
+    if rc < 0 { fail FsFailure { errno: (0 - rc).to_i64(), syscall: "unlink", path: path.clone() } }
+}
+
+// ------------------------------------------------------------------ watches
+
+@derive(Copy, Eq)
+pub enum WatchKind { Dir, File }
+
+pub struct Watch {
+    pub id: u32
+    pub kind: WatchKind
+    pub path: str
+    /// The vnode watch's token, or 0 while the path does not exist.
+    pub token: u32
+    pub interval_ms: f64
+    pub next_poll: f64
+    pub key: str
+}
+
+/// The engine's watches by id. A directory watch is a vnode source on the directory (it sees a rename-over save);
+/// a file watch is a vnode source on the file's inode plus a stat poll, like Node's fs.watchFile.
+pub struct Watches {
+    priv items: Map<u32, Watch>
+    priv by_token: Map<u32, u32>
+    priv next_token: u32
+}
+
+pub const WATCH_TOKEN_BASE: u32 = 1_000_000
+
+pub fn Watches.new() -> Watches {
+    Watches { items: Map.new(), by_token: Map.new(), next_token: WATCH_TOKEN_BASE }
+}
+
+priv fn arm(mut w: Watches, id: u32, path: str) -> u32 needs { Plat } {
+    let token = w.next_token
+    w.next_token += 1
+    if Plat.watch_path(std.bytes.of_str(path), token) != 0 { return 0 }
+    w.by_token.insert(token, id)
+    token
+}
+
+priv fn disarm(mut w: Watches, token: u32) needs { Plat } {
+    if token == 0 { return }
+    Plat.unwatch_path(token)
+    let _ = w.by_token.remove(token)
+}
+
+priv fn key_of(path: str) -> str needs { Plat } {
+    let st = fs_stat(path, true) ?? return ""
+    stat_key(st)
+}
+
+pub fn Watches.add(mut w: Watches, id: u32, kind: WatchKind, path: str, interval_ms: f64, now: f64) needs { Plat } {
+    w.remove(id)
+    let token = arm(mut w, id, path)
+    let key = if kind == .File { key_of(path) } else { "" }
+    w.items.insert(id, Watch { id, kind, path: path.clone(), token, interval_ms, next_poll: now + interval_ms, key })
+}
+
+pub fn Watches.remove(mut w: Watches, id: u32) needs { Plat } {
+    let .Some(old) = w.items.remove(id) else { return }
+    disarm(mut w, old.token)
+}
+
+pub fn Watches.clear(mut w: Watches) needs { Plat } {
+    let ids: Vec<u32> = []
+    for k in w.items.keys_view() { ids.push(k) }
+    for id in ids { w.remove(id) }
+}
+
+/// A vnode event: the id it belongs to. A file watch follows its path to a new inode.
+pub fn Watches.vnode(mut w: Watches, token: u32) -> Option<u32> needs { Plat } {
+    let .Some(id) = w.by_token.lookup(token) else { return .None }
+    let .Some(watch) = w.items.lookup(id) else { return .None }
+    if watch.kind == .File {
+        disarm(mut w, token)
+        let fresh = arm(mut w, id, watch.path)
+        let key = key_of(watch.path)
+        w.items.insert(id, Watch { token: fresh, key, ..watch })
+    }
+    .Some(id)
+}
+
+/// File watches whose poll is due and whose stat changed.
+pub fn Watches.poll(mut w: Watches, now: f64, mut changed: Vec<u32>) needs { Plat } {
+    let due: Vec<u32> = []
+    for k in w.items.keys_view() {
+        if w.items.get_view(k) is .Some(watch) {
+            if watch.kind == .File && watch.next_poll <= now { due.push(k) }
+        }
+    }
+    for id in due {
+        let .Some(watch) = w.items.lookup(id) else { continue }
+        let key = key_of(watch.path)
+        let token = watch.token
+        if key != watch.key {
+            changed.push(id)
+            disarm(mut w, token)
+            token = arm(mut w, id, watch.path)
+        }
+        let next_poll = now + watch.interval_ms
+        w.items.insert(id, Watch { key, token, next_poll, ..watch })
+    }
+}
+
+/// Milliseconds until the next poll, at most `cap`.
+pub fn Watches.deadline(w: Watches, now: f64, cap: f64) -> f64 {
+    let best = cap
+    for k in w.items.keys_view() {
+        if w.items.get_view(k) is .Some(watch) {
+            if watch.kind == .File {
+                let left = watch.next_poll - now
+                if left < best { best = left }
+            }
+        }
+    }
+    if best < 0.0 { 0.0 } else { best }
+}
+
+test "Node's error message" {
+    let f = FsFailure { errno: 2, syscall: "stat", path: "/x" }
+    assert f.message() == "ENOENT: no such file or directory, stat '/x'"
+}

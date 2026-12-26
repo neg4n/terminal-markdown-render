@@ -1,0 +1,249 @@
+/// `tmdr --bridge-selftest`: the runtime's half of the protocol, checked end to end. It compares the names in
+/// protocol.ts (carried in the binary) with the ops and events the runtime knows, then loads a script in the engine
+/// view that calls every op and checks the answers' shapes.
+namespace tmdr
+
+/// The quoted names in `export const <list> = [ ... ]` of protocol.ts.
+pub fn protocol_list(source: str, list: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let head = "export const $list = ["
+    let start = source.find(head) ?? return names
+    let rest: view str = source[start + head.len()..]
+    let end = rest.find("]") ?? return names
+    let body: view str = rest[0..end]
+    let i: u64 = 0
+    while i < body.len() {
+        if body.byte(i) == '"' {
+            let close = body.find_from("\"", i + 1) ?? break
+            names.push(body[i + 1..close].clone())
+            i = close + 1
+        } else {
+            i += 1
+        }
+    }
+    names
+}
+
+/// Differences between protocol.ts and the runtime, one line each; empty when they agree.
+pub fn protocol_mismatches(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let calls = protocol_list(source, "CALLS")
+    let syncs = protocol_list(source, "SYNC_CALLS")
+    let events = protocol_list(source, "EVENTS")
+    if calls.is_empty() || syncs.is_empty() || events.is_empty() { out.push("protocol.ts: a name list is missing or empty") }
+    for name in calls {
+        if op_of(name) is .Some(op) {
+            if op.blocking() { out.push("$name is in CALLS but the runtime answers it as a blocking call") }
+        } else {
+            out.push("$name is in CALLS but the runtime does not answer it")
+        }
+    }
+    for name in syncs {
+        if op_of(name) is .Some(op) {
+            if !op.blocking() { out.push("$name is in SYNC_CALLS but the runtime answers it as an async call") }
+        } else {
+            out.push("$name is in SYNC_CALLS but the runtime does not answer it")
+        }
+    }
+    for op in all_ops() {
+        let name = op.name()
+        if !calls.contains(name) && !syncs.contains(name) { out.push("the runtime answers $name, which protocol.ts does not list") }
+    }
+    let told = tell_names()
+    for name in events {
+        if !told.contains(name) { out.push("$name is in EVENTS but the runtime never sends it") }
+    }
+    for name in told {
+        if !events.contains(name) { out.push("the runtime sends $name, which protocol.ts does not list") }
+    }
+    out
+}
+
+test "protocol.ts's lists are read" {
+    let src = """
+        export const CALLS = [
+          "ready", "log",
+        ] as const satisfies readonly (keyof Calls)[];
+        export const SYNC_CALLS = ["fs.exists"] as const;
+        """
+    assert protocol_list(src, "CALLS") == ["ready", "log"]
+    assert protocol_list(src, "SYNC_CALLS") == ["fs.exists"]
+    assert protocol_list(src, "EVENTS").is_empty()
+}
+
+/// The self-test's editor: connects to the sync socket and says where it is, as Neovim's plugin does.
+pub fn selftest_editor(path: str) -> i32 needs { Plat } {
+    let fd = Plat.unix_connect(std.bytes.of_str(path))
+    if fd >= 0 { let _ = Plat.write(fd, std.bytes.of_str("{\"file\":\"/x.md\",\"line\":3}\n")) }
+    fd
+}
+
+/// The page script of the self-test's page view: what page.js posts, and nothing else.
+pub const SELFTEST_PAGE_JS: str = """
+    const post = (m) => window.webkit.messageHandlers.tmdr.postMessage(m);
+    post({ t: "ready", url: location.href });
+    addEventListener("pageshow", (e) => { if (e.persisted) post({ t: "restored", url: location.href }); });
+    document.addEventListener("scroll", () => post({ t: "dirt", sx: scrollX, sy: scrollY, watch: [] }), { capture: true, passive: true });
+    """
+
+pub const SELFTEST_HTML: str = r####"<!doctype html><html><head><meta charset="utf-8"><title>tmdr bridge self-test</title></head><body><script>
+"use strict";
+const T = { events: [], waiters: [], oks: 0, fails: 0 };
+globalThis.__tmdr = { dispatch(list) { for (const e of list) { T.events.push(e); for (const w of T.waiters.slice()) { if (!e.used && w.test(e)) { T.waiters.splice(T.waiters.indexOf(w), 1); e.used = true; w.resolve(e.payload); } } } } };
+const call = (op, ...args) => window.webkit.messageHandlers.call.postMessage({ op, args });
+const sync = (op, ...args) => { const r = JSON.parse(prompt("tmdr-sync", JSON.stringify({ op, args }))); if ("err" in r) throw new Error(r.err); return r.ok; };
+const event = (name, pred = () => true, ms = 5000) => {
+  const seen = T.events.find((e) => !e.used && e.event === name && pred(e.payload));
+  if (seen) { seen.used = true; return Promise.resolve(seen.payload); }
+  return new Promise((resolve, reject) => {
+    const w = { test: (e) => e.event === name && pred(e.payload), resolve };
+    T.waiters.push(w);
+    setTimeout(() => { const i = T.waiters.indexOf(w); if (i >= 0) { T.waiters.splice(i, 1); reject(new Error("no " + name + " event in " + ms + " ms")); } }, ms);
+  });
+};
+const expect = (cond, what) => { if (!cond) throw new Error(what); };
+const check = async (name, f) => {
+  try { const d = await f(); T.oks++; await call("log", "ok   " + name + (d === undefined ? "" : "  " + JSON.stringify(d).slice(0, 140))); }
+  catch (e) { T.fails++; await call("log", "FAIL " + name + ": " + ((e && e.message) || e)); }
+};
+const statShape = (s) => ["dev", "ino", "mode", "nlink", "uid", "gid", "size", "mtimeMs", "ctimeMs", "birthtimeMs"].every((k) => typeof s[k] === "number") && ["isFile", "isDirectory", "isSymbolicLink"].every((k) => typeof s[k] === "boolean");
+const rejects = async (p, code) => { let m; try { await p; } catch (e) { m = String((e && e.message) || e); } expect(m !== undefined, "resolved"); expect(m.startsWith(code + ":"), "rejected with " + m); return m; };
+const throwsSync = (f, code) => { let m; try { f(); } catch (e) { m = String(e.message); } expect(m !== undefined, "returned"); expect(m.startsWith(code + ":"), "threw " + m); return m; };
+const HEADERS = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'", "Cache-Control": "no-store" };
+const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" + name + "</title><style>p{height:3000px}</style></head><body><a id=b href='b.md'>to b</a> <a id=x href='#x'>frag</a><p>" + name + "</p><h2 id=x>x</h2></body></html>";
+
+(async () => {
+  const boot = await call("ready");
+  await check("ready", () => { expect(boot.mode === "preview" && typeof boot.file === "string" && boot.pid > 0 && typeof boot.home === "string" && typeof boot.tmpdir === "string" && (boot.stateHome === null || typeof boot.stateHome === "string") && boot.colors.palette.length === 16 && /^#[0-9a-f]{6}$/.test(boot.colors.background), JSON.stringify(boot)); return { mode: boot.mode, pid: boot.pid }; });
+  await check("log", () => call("log", "a line from the engine"));
+  const dir = boot.tmpdir + "/tmdr-selftest-" + boot.pid;
+  await check("fs.mkdir", () => { expect(sync("fs.mkdir", dir + "/sub", 0o700) === null, "mkdir"); });
+  await check("fs.exists", () => { expect(sync("fs.exists", dir) === true && sync("fs.exists", dir + "/nope") === false, "exists"); });
+  await check("fs.statSync", () => { const s = sync("fs.statSync", dir); expect(statShape(s) && s.isDirectory && !s.isFile && (s.mode & 0o777) === 0o700, JSON.stringify(s)); });
+  await check("fs.stat", async () => { const s = await call("fs.stat", boot.file); expect(statShape(s) && s.isFile && s.size > 0 && s.mtimeMs > 1e12, JSON.stringify(s)); return s; });
+  await check("fs.lstat", async () => { const s = await call("fs.lstat", boot.file); expect(statShape(s) && s.isFile, JSON.stringify(s)); });
+  await check("fs.stat ENOENT", () => rejects(call("fs.stat", dir + "/nope"), "ENOENT"));
+  await check("fs.stat ENOTDIR", () => rejects(call("fs.stat", boot.file + "/x"), "ENOTDIR"));
+  await check("fs.statSync ENOENT", () => throwsSync(() => sync("fs.statSync", dir + "/nope"), "ENOENT"));
+  await check("fs.realpath", () => { const r = sync("fs.realpath", dir + "/sub/.."); expect(typeof r === "string" && r.endsWith("/tmdr-selftest-" + boot.pid) && !r.includes(".."), r); return r; });
+  await check("fs.realpath ENOENT", () => throwsSync(() => sync("fs.realpath", dir + "/nope"), "ENOENT"));
+  await check("fs.readdir", () => { const r = sync("fs.readdir", dir); expect(Array.isArray(r) && r.length === 1 && r[0] === "sub", JSON.stringify(r)); });
+  await check("fs.readdir ENOTDIR", () => throwsSync(() => sync("fs.readdir", boot.file), "ENOTDIR"));
+  await check("fs.mkdir EEXIST on a file", () => throwsSync(() => sync("fs.mkdir", boot.file, 0o700), "EEXIST"));
+  await check("proc.alive", () => { expect(sync("proc.alive", boot.pid) === true && sync("proc.alive", 99999999) === false, "alive"); });
+  await check("fs.watchDir sees sync.listen's socket", async () => { await call("fs.watchDir", 1, dir); await call("sync.listen", dir + "/s.sock"); await event("fs.changed", (p) => p.id === 1); expect(sync("fs.readdir", dir).includes("s.sock"), "no socket file"); });
+  await check("sync.connected, sync.line, sync.send, sync.drop, sync.closed", async () => {
+    const c = await event("sync.connected");
+    const l = await event("sync.line", (p) => p.client === c.client);
+    expect(l.line === '{"file":"/x.md","line":3}', l.line);
+    await call("sync.send", c.client, '{"file":"/y.md"}');
+    await call("sync.send", null, "{}");
+    await call("sync.drop", c.client);
+    await event("sync.closed", (p) => p.client === c.client);
+    return c;
+  });
+  await check("sync.close unlinks the socket", async () => { await call("sync.close"); expect(!sync("fs.exists", dir + "/s.sock"), "socket file left"); });
+  await check("fs.unlink ENOENT", () => throwsSync(() => sync("fs.unlink", dir + "/s.sock"), "ENOENT"));
+  await check("fs.unlink of a directory", () => throwsSync(() => sync("fs.unlink", dir + "/sub"), "EPERM"));
+  await check("fs.watchFile + fs.unwatch", async () => { await call("fs.watchFile", 2, boot.file, 50); await call("fs.unwatch", 2); await call("fs.unwatch", 1); });
+
+  const url = "md://local" + boot.file.split("/").map(encodeURIComponent).join("/");
+  await check("page.load, serve, serve.html, nav.started, nav.committed, page.ready, page.loaded", async () => {
+    await call("page.load", url);
+    const s = await event("serve");
+    await call("serve.html", s.task, 200, HEADERS, PAGE("a"));
+    await event("nav.started");
+    const c = await event("nav.committed");
+    await event("page.ready");
+    await event("page.loaded");
+    return c.url;
+  });
+  await check("page.eval", async () => { expect((await call("page.eval", "1 + 2")) === 3, "1 + 2"); const o = await call("page.eval", "Promise.resolve({ a: [1, 'x'] })"); expect(JSON.stringify(o) === '{"a":[1,"x"]}', JSON.stringify(o)); expect((await call("page.eval", "undefined")) === null, "undefined"); expect((await call("page.eval", "document.title")) === "a", "title"); });
+  await check("page.eval rejects a throw", async () => { let m; try { await call("page.eval", "throw new Error('boom')"); } catch (e) { m = String(e.message || e); } expect(m && m.includes("boom"), String(m)); return m; });
+  await check("history.get", () => { const h = sync("history.get"); expect(h.active === 0 && h.urls.length === 1 && h.urls[0].endsWith("/" + boot.file.split("/").pop()), JSON.stringify(h)); return h; });
+  await check("nav.asked, nav.decide(true), serve.file", async () => {
+    await call("page.eval", "document.getElementById('b').click(), 1");
+    const a = await event("nav.asked");
+    expect(a.kind === "link" && a.newWindow === false && a.url.endsWith("/b.md"), JSON.stringify(a));
+    await call("nav.decide", a.nav, true);
+    const s = await event("serve", (p) => p.url.endsWith("/b.md"));
+    await call("serve.file", s.task, boot.file);
+    await event("nav.committed", (p) => p.url.endsWith("/b.md"));
+    const h = sync("history.get");
+    expect(h.active === 1 && h.urls.length === 2, JSON.stringify(h));
+    return a;
+  });
+  await check("nav.decide(false) keeps the page", async () => {
+    await call("page.eval", "location.href = '" + url + "?again', 1");
+    const a = await event("nav.asked");
+    await call("nav.decide", a.nav, false);
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await call("page.eval", "location.pathname")).endsWith("/b.md"), "navigated anyway");
+    return a.kind;
+  });
+  await check("page.goTo, then page.restored or serve", async () => {
+    await call("page.goTo", 0);
+    await event("nav.committed", (p) => !p.url.endsWith("/b.md"));
+    await new Promise((r) => setTimeout(r, 300));
+    const served = T.events.find((e) => !e.used && e.event === "serve");
+    if (served) { served.used = true; await call("serve.html", served.payload.task, 200, HEADERS, PAGE("a")); }
+    const which = served ? "served" : (await event("page.restored"), "restored");
+    const h = sync("history.get");
+    expect(h.active === 0 && h.urls.length === 2, JSON.stringify(h));
+    return which;
+  });
+  await check("page.reload, serve.stopped", async () => {
+    await call("page.reload");
+    const s = await event("serve");
+    await call("serve.stopped", s.task);
+  });
+  await check("page.load again, serve.html", async () => {
+    await call("page.load", url);
+    const s = await event("serve");
+    await call("serve.html", s.task, 200, HEADERS, PAGE("c"));
+    await event("page.ready");
+  });
+  await check("nav.inPage", async () => {
+    await call("page.eval", "document.getElementById('x').click(), 1");
+    const a = await event("nav.asked", (p) => p.url.endsWith("#x"));
+    await call("nav.decide", a.nav, true);
+    const p = await event("nav.inPage");
+    expect(p.url.endsWith("#x"), p.url);
+    return p.url;
+  });
+  await check("scheme.set", async () => {
+    await call("scheme.set", "dark");
+    expect((await call("page.eval", "matchMedia('(prefers-color-scheme: dark)').matches")) === true, "not dark");
+    await call("scheme.set", "light");
+    expect((await call("page.eval", "matchMedia('(prefers-color-scheme: dark)').matches")) === false, "still dark");
+  });
+  await check("worker.open, worker.eval, worker.close", async () => {
+    await call("worker.open", 7, "lexer");
+    expect((await call("worker.eval", 7, "isSecureContext")) === true, "not a secure context");
+    expect((await call("worker.eval", 7, "Promise.resolve(6 * 7)")) === 42, "eval");
+    const gpu = await call("worker.eval", 7, "!!navigator.gpu");
+    await call("worker.close", 7);
+    let m; try { await call("worker.eval", 7, "1"); } catch (e) { m = String(e.message || e); }
+    expect(m && m.includes("no worker"), String(m));
+    return { gpu };
+  });
+  await check("worker.open of an unknown kind", async () => { let m; try { await call("worker.open", 8, "nope"); } catch (e) { m = String(e.message || e); } expect(m, "resolved"); });
+  await check("keys.table, keys.typing", async () => {
+    await call("keys.table", [{ key: "q", ctrl: false, alt: false, shift: false, whileTyping: false, command: "quit" }, { key: "left", ctrl: false, alt: true, shift: false, whileTyping: true, command: "older" }, { key: "]", ctrl: true, alt: false, shift: false, whileTyping: true, command: "newer" }]);
+    let m; try { await call("keys.table", [{ key: "hyper", ctrl: false, alt: false, shift: false, whileTyping: false, command: "quit" }]); } catch (e) { m = String(e.message || e); }
+    expect(m && m.includes("hyper"), "an unknown key name was accepted");
+    await call("keys.typing", true);
+    await call("keys.typing", false);
+  });
+  await check("title.set, clipboard.write, open.external, open.reveal, dump.write", async () => {
+    await call("title.set", "README.md");
+    await call("clipboard.write", "copied text");
+    await call("open.external", "https://example.com/");
+    await call("open.reveal", boot.file);
+    await call("dump.write", "<!doctype html><p>dumped</p>");
+  });
+  await check("an unknown op is refused", async () => { let m; try { await call("nope.nope"); } catch (e) { m = String(e.message || e); } expect(m && m.includes("no such call"), String(m)); });
+  await call("log", "selftest: " + T.oks + " passed, " + T.fails + " failed");
+  await call("quit", T.fails ? 1 : 0);
+})();
+</script></body></html>"####

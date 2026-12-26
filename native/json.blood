@@ -1,0 +1,130 @@
+/// Small JSON writers for the engine protocol. Reading goes through std.json.Cursor.
+namespace tmdr
+
+/// `s` as a JSON string literal.
+pub fn jstr(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+pub fn jbool(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+/// A list of strings as a JSON array.
+pub fn jstrs(items: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..items.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, items[i])
+    }
+    out.push_byte(']')
+    out.to_str() ?? "[]"
+}
+
+/// A JSON number for a float; JSON has no NaN or infinity.
+pub fn jnum(x: f64) -> str {
+    if x.is_finite() { "$x" } else { "0" }
+}
+
+/// The argument list of a call: `{"op":..,"args":[..]}`.
+pub struct CallMsg { pub op: str, pub args: Vec<std.bytes.Bytes> }
+
+pub struct BadCall { pub why: str }
+
+pub fn parse_call(json: str) -> CallMsg fails { BadCall } {
+    let src = std.bytes.of_str(json)
+    let msg = try { split_call(src)? } catch { std.json.Bad { .. } => fail BadCall { why: "not a call: $json" } }
+    if msg.op.is_empty() { fail BadCall { why: "no op in $json" } }
+    msg
+}
+
+priv fn split_call(src: [u8]) -> CallMsg fails { std.json.Bad } {
+    let c = std.json.Cursor.new(src)
+    let op = c.field("op")?.as_str()?
+    let args: Vec<std.bytes.Bytes> = []
+    if c.opt_field("args")? is .Some(list) {
+        let items = list
+        while items.next_elem()? is .Some(item) {
+            let b = std.bytes.Bytes.new()
+            b.push_bytes(item.raw()?)
+            args.push(b)
+        }
+    }
+    CallMsg { op, args }
+}
+
+/// The raw JSON of argument `i`, or `null`.
+pub fn CallMsg.raw(m: CallMsg, i: u64) -> str {
+    if i >= m.args.len() { return "null" }
+    m.args[i].to_str() ?? "null"
+}
+
+pub fn CallMsg.str_arg(m: CallMsg, i: u64) -> str fails { BadCall } {
+    if i >= m.args.len() { fail BadCall { why: "${m.op}: argument ${i} is missing" } }
+    let c = std.json.Cursor.new(m.args[i].view_of())
+    c.as_str() ?? fail BadCall { why: "${m.op}: argument ${i} is not a string" }
+}
+
+/// A string argument that may be null.
+pub fn CallMsg.opt_str_arg(m: CallMsg, i: u64) -> Option<str> {
+    if i >= m.args.len() { return .None }
+    let c = std.json.Cursor.new(m.args[i].view_of())
+    Option<str>.Some(c.as_str() ?? return .None)
+}
+
+pub fn CallMsg.num_arg(m: CallMsg, i: u64) -> f64 fails { BadCall } {
+    if i >= m.args.len() { fail BadCall { why: "${m.op}: argument ${i} is missing" } }
+    let c = std.json.Cursor.new(m.args[i].view_of())
+    c.as_f64() ?? fail BadCall { why: "${m.op}: argument ${i} is not a number" }
+}
+
+pub fn CallMsg.u64_arg(m: CallMsg, i: u64) -> u64 fails { BadCall } {
+    let x = m.num_arg(i)?
+    if x < 0.0 { fail BadCall { why: "${m.op}: argument ${i} is negative" } }
+    x.to_u64()
+}
+
+pub fn CallMsg.bool_arg(m: CallMsg, i: u64) -> bool fails { BadCall } {
+    if i >= m.args.len() { fail BadCall { why: "${m.op}: argument ${i} is missing" } }
+    let c = std.json.Cursor.new(m.args[i].view_of())
+    c.as_bool() ?? fail BadCall { why: "${m.op}: argument ${i} is not a boolean" }
+}
+
+/// A string field of a JSON object, or "".
+pub fn json_field_str(json: str, key: str) -> str {
+    let src = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(src)
+    c.str_or(key, "") ?? ""
+}
+
+/// A JSON string's value, or "" for anything else.
+pub fn json_string(json: str) -> str {
+    let src = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(src)
+    c.as_str() ?? ""
+}
+
+pub fn json_field_f64(json: str, key: str, fallback: f64) -> f64 {
+    let src = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(src)
+    c.f64_or(key, fallback) ?? fallback
+}
+
+test "a call's op and arguments" {
+    let m = parse_call(r#"{"op":"fs.watchFile","args":[3,"/a b\"c",100,null,{"x":[1]}]}"#)?
+    assert m.op == "fs.watchFile"
+    assert m.u64_arg(0)? == 3
+    assert m.str_arg(1)? == "/a b\"c"
+    assert m.num_arg(2)? == 100.0
+    assert m.opt_str_arg(3) is .None
+    assert m.raw(4) == r#"{"x":[1]}"#
+    assert m.raw(9) == "null"
+}
+
+test "strings as JSON" {
+    assert jstr("a\"b\n") == r#""a\"b\n""#
+    assert jstrs(["x", "y"]) == r#"["x","y"]"#
+}
