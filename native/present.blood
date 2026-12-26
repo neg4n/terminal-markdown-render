@@ -1,6 +1,15 @@
 /// The presenter, flat mode: every frame is one whole image at the top left, then the previous image is deleted,
 /// then an `a=q` query whose OK is the ack. Until the ack arrives no next frame is sent, so a slow terminal drops
-/// frames instead of queueing them. Bands (native/DESIGN.md 6.2) come later.
+/// frames instead of queueing them. Bands (native/DESIGN.md 6.2) are not written.
+///
+/// A frame that goes by shared memory or a temp file leaves an object the terminal removes once it reads it. The
+/// presenter removes it too: the object of an unacknowledged frame when the next frame replaces it, the object of an
+/// acknowledged frame when the next ack comes (the terminal has read it by then), and both on the way out. The crash
+/// handler knows them as well (plat_crash_owned). Removing an object the terminal already removed does nothing.
+///
+/// An ack that does not come in time sends the frame once more, since tmux drops what passes through while it redraws
+/// a pane. A second miss sends nothing until the page changes, and each miss doubles the wait for the next ack, up to
+/// ACK_TIMEOUT_MS << ACK_MAX_MISSES, so a slow link is not fed frames faster than it takes them.
 ///
 /// Inside tmux (`cells`) the terminal never sees a placement at a cursor, since tmux would neither move nor clip it
 /// with the pane. Every graphics command goes through tmux's passthrough to the terminal outside, and the image is
@@ -13,9 +22,35 @@ namespace tmdr
 
 pub const ACK_BASE: u32 = 5000
 pub const ACK_SPAN: u32 = 4000
-/// An ack that never comes stops holding frames after this long.
+/// An ack that never comes stops holding frames after this long, doubled for each miss in a row.
 pub const ACK_TIMEOUT_MS: f64 = 1500.0
+pub const ACK_MAX_MISSES: u32 = 3
 pub const DIRECT_CHUNK: u64 = 4096
+
+/// The crash handler's slots (plat_crash_owned): the presenter's two uploads, then the terminal's two probes.
+pub const SLOT_SENT: u32 = 0
+pub const SLOT_TAKEN: u32 = 1
+pub const SLOT_PROBE_SHM: u32 = 2
+pub const SLOT_PROBE_FILE: u32 = 3
+
+/// A shared memory object (`shm`) or a temp file made for the terminal; an empty name is none.
+pub struct Upload { pub name: str, pub shm: bool }
+
+pub fn Upload.none() -> Upload { Upload { name: "", shm: false } }
+
+/// Makes the object known to the crash handler in `slot`.
+pub fn Upload.own(u: Upload, slot: u32) needs { Plat } {
+    let shm: u32 = if u.shm { 1 } else { 0 }
+    Plat.crash_owned(slot, shm, std.bytes.of_str(u.name))
+}
+
+/// Removes the object, if there is one, and empties its crash slot.
+pub fn Upload.remove(mut u: Upload, slot: u32) needs { Plat } {
+    if u.name.is_empty() { return }
+    if u.shm { let _ = Plat.shm_unlink(std.bytes.of_str(u.name)) } else { let _ = Plat.unlink(std.bytes.of_str(u.name)) }
+    u.name = ""
+    u.own(slot)
+}
 
 pub struct Presenter {
     pub rgba: std.bytes.Bytes
@@ -28,9 +63,16 @@ pub struct Presenter {
     pub image: u32
     pub ack: u32
     pub ack_since: f64
-    /// The last frame's ack never came: the terminal may not have the frame (tmux drops what passes through while
-    /// it redraws a pane), so the next turn sends one again.
+    /// Acks missed in a row.
+    pub misses: u32
+    /// The last frame's ack never came and the frame was not itself sent again: the terminal may not have the frame,
+    /// so the next turn sends it once more.
     pub lost: bool
+    /// The frame in flight is a frame sent again.
+    pub resent: bool
+    /// The object of the last frame sent, until its ack; the object of the last acknowledged frame.
+    pub sent: Upload
+    pub taken: Upload
     pub next_ack: u32
     pub uploads: u64
     pub frames: u64
@@ -47,7 +89,11 @@ pub fn Presenter.new() -> Presenter {
         image: 0
         ack: 0
         ack_since: 0.0
+        misses: 0
         lost: false
+        resent: false
+        sent: Upload.none()
+        taken: Upload.none()
         next_ack: 0
         uploads: 0
         frames: 0
@@ -55,20 +101,38 @@ pub fn Presenter.new() -> Presenter {
     }
 }
 
+/// How long the frame in flight waits for its ack.
+pub fn Presenter.ack_timeout(p: Presenter) -> f64 {
+    ACK_TIMEOUT_MS * (1 << p.misses).to_f64()
+}
+
 /// Waiting for the terminal to take the last frame.
 pub fn Presenter.busy(mut p: Presenter, now: f64) -> bool {
-    if p.ack != 0 && now - p.ack_since > ACK_TIMEOUT_MS {
+    if p.ack != 0 && now - p.ack_since > p.ack_timeout() {
         p.ack = 0
-        p.lost = true
+        if p.misses < ACK_MAX_MISSES { p.misses += 1 }
+        p.lost = !p.resent
     }
     p.ack != 0
 }
 
 /// A graphics reply: true when it was the ack of the last frame.
-pub fn Presenter.acked(mut p: Presenter, id: u32) -> bool {
+pub fn Presenter.acked(mut p: Presenter, id: u32) -> bool needs { Plat } {
     if p.ack == 0 || id != p.ack { return false }
     p.ack = 0
+    p.misses = 0
+    p.taken.remove(SLOT_TAKEN)
+    p.taken = Upload { name: p.sent.name.clone(), shm: p.sent.shm }
+    p.taken.own(SLOT_TAKEN)
+    p.sent = Upload.none()
+    p.sent.own(SLOT_SENT)
     true
+}
+
+/// Removes every object the presenter made that may still be there, on the way out.
+pub fn Presenter.release(mut p: Presenter) needs { Plat } {
+    p.sent.remove(SLOT_SENT)
+    p.taken.remove(SLOT_TAKEN)
 }
 
 /// Placeholders from now on, for the image `id` (16 to 255: tmux keeps a 256-colour index as it is, and turns
@@ -103,6 +167,7 @@ priv fn push_apc(mut out: std.bytes.Bytes, body: str, wrap: bool) {
 pub fn Presenter.forget(mut p: Presenter) {
     p.image = 0
     p.ack = 0
+    p.lost = false
     p.grid_cols = 0
     p.grid_rows = 0
 }
@@ -148,32 +213,37 @@ pub fn placeholder_grid(id: u32, cols: u32, rows: u32) -> str {
 }
 
 /// Writes one frame of `rgba[0 .. w*h*4]` into `out`, wrapped in synchronized output. `cols` x `rows` is the pane in
-/// cells, which the placeholders cover.
-pub fn Presenter.frame(mut p: Presenter, w: u32, h: u32, cols: u32, rows: u32, medium: Medium, now: f64, mut out: std.bytes.Bytes) needs { Plat } {
+/// cells, which the placeholders cover. `resend`: the frame is the last one again, after its ack did not come.
+pub fn Presenter.frame(mut p: Presenter, w: u32, h: u32, cols: u32, rows: u32, medium: Medium, resend: bool, now: f64, mut out: std.bytes.Bytes) needs { Plat } {
+    // The frame in flight, if any, was never acknowledged: this one replaces it.
+    p.sent.remove(SLOT_SENT)
+    p.resent = resend
     let wrap = p.cells
     let image: u32 = if p.cells { p.cell_image } else if p.image == 1 { 2 } else { 1 }
     let len = w.to_u64() * h.to_u64() * 4
     out.push_str("\u{1b}[?2026h\u{1b}[H")
     let head = if p.cells { "a=T,U=1,c=$cols,r=$rows,f=32,s=$w,v=$h,i=$image,q=2" } else { "a=T,f=32,s=$w,v=$h,i=$image,p=1,C=1,q=1" }
-    let sent = false
+    let handed = false
     if medium == .Shm {
         p.uploads += 1
         let name = "/tmdr-${Plat.pid()}-${p.uploads % 100000}"
         if Plat.shm_put(std.bytes.of_str(name), p.rgba.view_range(0, len)) == 0 {
+            p.sent = Upload { name: name.clone(), shm: true }
             push_apc(mut out, "$head,t=s,S=$len;${b64(std.bytes.of_str(name).view_of())}", wrap)
-            sent = true
+            handed = true
         }
     }
-    if !sent && medium == .File {
+    if !handed && medium == .File {
         let path = std.bytes.Bytes.new()
         path.resize(1024, 0)
         let n = Plat.temp_put(p.rgba.view_range(0, len), mut path.slice_mut(0, 1024))
         if n > 0 {
+            p.sent = Upload { name: std.text.from_utf8_lossy(path.view_range(0, n.to_u64())), shm: false }
             push_apc(mut out, "$head,t=t,S=$len;${b64(path.view_range(0, n.to_u64()))}", wrap)
-            sent = true
+            handed = true
         }
     }
-    if !sent {
+    if !handed {
         let packed = std.compress.deflate.deflate_zlib_level(p.rgba.view_range(0, len), 1)
         let text = b64(packed.view_of())
         let at: u64 = 0
@@ -187,6 +257,7 @@ pub fn Presenter.frame(mut p: Presenter, w: u32, h: u32, cols: u32, rows: u32, m
             first = false
         }
     }
+    p.sent.own(SLOT_SENT)
     if p.cells {
         if cols != p.grid_cols || rows != p.grid_rows {
             out.push_str("\u{1b}[2J")
@@ -217,4 +288,30 @@ test "placeholder cells" {
     assert cell_image_id(0) == 16
     assert cell_image_id(239) == 255
     assert cell_image_id(240) == 16
+}
+
+test "an ack that does not come: the frame once more, then nothing, and longer waits" {
+    let p = Presenter.new()
+    p.ack = ACK_BASE + 1
+    p.ack_since = 0.0
+    assert p.busy(ACK_TIMEOUT_MS)
+    assert !p.busy(ACK_TIMEOUT_MS + 1.0)
+    assert p.lost
+    assert p.misses == 1
+    // The frame sent again waits twice as long, and its miss loses nothing more.
+    p.lost = false
+    p.resent = true
+    p.ack = ACK_BASE + 2
+    p.ack_since = 2000.0
+    assert p.busy(2000.0 + 2.0 * ACK_TIMEOUT_MS)
+    assert !p.busy(2001.0 + 2.0 * ACK_TIMEOUT_MS)
+    assert !p.lost
+    assert p.misses == 2
+    p.ack = ACK_BASE + 3
+    p.ack_since = 0.0
+    assert !p.busy(100000.0)
+    p.ack = ACK_BASE + 4
+    assert !p.busy(100000.0)
+    assert p.misses == ACK_MAX_MISSES
+    assert p.ack_timeout() == 8.0 * ACK_TIMEOUT_MS
 }

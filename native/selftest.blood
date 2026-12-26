@@ -114,7 +114,7 @@ const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" 
 
 (async () => {
   const boot = await call("ready");
-  await check("ready", () => { expect(boot.mode === "preview" && typeof boot.file === "string" && boot.pid > 0 && typeof boot.home === "string" && typeof boot.tmpdir === "string" && (boot.stateHome === null || typeof boot.stateHome === "string") && boot.colors.palette.length === 16 && /^#[0-9a-f]{6}$/.test(boot.colors.background), JSON.stringify(boot)); return { mode: boot.mode, pid: boot.pid }; });
+  await check("ready", () => { expect(boot.mode === "preview" && typeof boot.file === "string" && boot.pid > 0 && typeof boot.home === "string" && typeof boot.tmpdir === "string" && (boot.stateHome === null || typeof boot.stateHome === "string") && boot.colors.palette.length === 16 && (boot.colors.background === null || /^#[0-9a-f]{6}$/.test(boot.colors.background)), JSON.stringify(boot)); return { mode: boot.mode, pid: boot.pid }; });
   await check("log", () => call("log", "a line from the engine"));
   await check("events wait for listening", async () => {
     await call("page.load", "md://local" + boot.file.split("/").map(encodeURIComponent).join("/"));

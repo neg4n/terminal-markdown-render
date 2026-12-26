@@ -7,7 +7,7 @@ import { spawn } from '@lydell/node-pty';
 import { onTestFinished } from 'vitest';
 
 import { CELL, DEFAULT_SETUP, Terminal } from '../e2e/support/terminal.ts';
-import type { Background, Frame } from '../e2e/support/terminal.ts';
+import type { Background, Connection, Frame } from '../e2e/support/terminal.ts';
 
 // The native binary in a pseudo-terminal that the fake terminal of the e2e tests reads and answers.
 
@@ -31,6 +31,11 @@ export interface StartOptions {
    * it takes graphics from tmux's passthrough and shows what the Unicode placeholder cells name.
    */
   readonly tmux?: boolean;
+  /** Passed to the fake terminal: see `Connection` in test/e2e/support/terminal.ts. */
+  readonly media?: Connection['media'];
+  readonly hangsAfterFirstImage?: boolean;
+  readonly answersColours?: boolean;
+  readonly pauseInReplies?: number;
 }
 
 export interface App {
@@ -130,6 +135,10 @@ export function start(file: string, options: StartOptions = {}): App {
     setup,
     composes: true,
     placeholders: options.tmux === true,
+    media: options.media,
+    hangsAfterFirstImage: options.hangsAfterFirstImage,
+    answersColours: options.answersColours,
+    pauseInReplies: options.pauseInReplies,
     send: write,
     exitCode: () => code,
     resize: (cols, rows) => pty.resize(cols, rows),

@@ -234,6 +234,8 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
         .SchemeChanged { .. } => {
             if !app.screen.term.colors_round {
                 app.screen.term.colors_round = true
+                app.screen.term.reported = Colors.unreported()
+                app.screen.term.asked_at = Web.now_ms()
                 let _ = app.screen.term.write("${color_queries()}\u{1b}[c")
             }
         }
@@ -402,7 +404,9 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web } {
 pub fn App.screen_tick(mut app: App, now: f64) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
     if !app.screen.active { return }
     app.screen.told_wheel = false
-    if !app.screen.term.input.is_empty() && now - app.screen.term.last_read >= INPUT_SETTLE_MS { app.decode_terminal(true) }
+    if !app.screen.term.input.is_empty() && now - app.screen.term.last_read >= INPUT_SETTLE_MS && !app.screen.term.owes_replies(now) {
+        app.decode_terminal(true)
+    }
     if app.screen.term.probe == .Waiting && now - app.screen.term.probe_started > PROBE_TIMEOUT_MS {
         app.probe_finished()
         if app.exit is .None && !app.colors_known {
@@ -424,9 +428,13 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
     let wait = PARENT_CHECK_MS - (now - app.screen.parent_checked)
     if !app.screen.term.input.is_empty() { wait = std.f64.min(wait, INPUT_SETTLE_MS) }
     if app.screen.term.probe == .Waiting { wait = std.f64.min(wait, PROBE_TIMEOUT_MS - (now - app.screen.term.probe_started)) }
-    if app.screen.trailing { wait = std.f64.min(wait, TRAILING_MS - (now - app.screen.last_dirt)) }
-    if app.screen.presenter.ack != 0 { wait = std.f64.min(wait, ACK_TIMEOUT_MS - (now - app.screen.presenter.ack_since)) }
-    if app.screen.dirty { wait = std.f64.min(wait, 5.0) }
+    // No frame goes before the last one's ack, which wakes the loop by itself, or its timeout.
+    if app.screen.presenter.ack != 0 {
+        wait = std.f64.min(wait, app.screen.presenter.ack_timeout() - (now - app.screen.presenter.ack_since))
+    } else {
+        if app.screen.trailing { wait = std.f64.min(wait, TRAILING_MS - (now - app.screen.last_dirt)) }
+        if app.screen.dirty { wait = std.f64.min(wait, 5.0) }
+    }
     std.f64.max(wait, 0.0)
 }
 
@@ -435,14 +443,15 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
     if app.page == 0 || app.screen.held || app.screen.term.probe != .Supported || app.exit is .Some(_) { return }
     if app.screen.px_w == 0 { return }
     if app.screen.presenter.busy(now) { return }
-    if app.screen.presenter.lost {
-        app.screen.presenter.lost = false
-        app.screen.dirty = true
-        if app.debug { print_err("tmdr: no ack for the last frame, sending it again") }
-    }
     let late = app.screen.trailing && now - app.screen.last_dirt >= TRAILING_MS
-    if !app.screen.dirty && !late { return }
-    if late && !app.screen.dirty { app.screen.trailing = false }
+    // A lost frame goes once more, unless the page changed since and the next frame is a new one anyway. The trailing
+    // snapshot of a page that did not change is that frame sent again.
+    let resend = app.screen.presenter.lost && !app.screen.dirty
+    app.screen.presenter.lost = false
+    if !app.screen.dirty && !late && !resend { return }
+    if resend && app.debug { print_err("tmdr: no ack for the last frame, sending it again") }
+    // A snapshot taken TRAILING_MS after the last dirt is the trailing one, whatever else asked for it.
+    if late { app.screen.trailing = false }
     app.screen.dirty = false
     let px_w = app.screen.px_w
     let rows = (app.page_size.css_h.to_f64() * px_w.to_f64() / app.page_size.css_w.to_f64()).ceil().to_u64() + 4
@@ -456,7 +465,7 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
         }
     }
     let out = std.bytes.Bytes.new()
-    app.screen.presenter.frame(info.width, info.height, app.screen.term.size.cols, app.screen.term.size.rows, app.screen.term.medium, now, mut out)
+    app.screen.presenter.frame(info.width, info.height, app.screen.term.size.cols, app.screen.term.size.rows, app.screen.term.medium, resend, now, mut out)
     if !app.screen.term.write_bytes(out.view_of()) {
         if app.exit is .None { app.exit = .Some(0) }
     }
@@ -474,6 +483,7 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
 /// Gives the terminal back: the reset bytes and the tty's settings, then the message, if any.
 pub fn App.leave_screen(mut app: App) needs { Plat, std.sys.Stdio } {
     if !app.screen.active { return }
+    app.screen.presenter.release()
     app.screen.term.leave()
     app.screen.active = false
     if !app.screen.message.is_empty() { print_err("terminal-markdown-render: ${app.screen.message}") }

@@ -105,6 +105,23 @@ export interface Connection {
    * frame is what a synchronized update leaves in those cells. Implies `composes`.
    */
   readonly placeholders?: boolean;
+  /**
+   * Ways besides inline data in which the terminal takes images: it answers OK to graphics queries that use shared
+   * memory (t=s) or a file (t=t). It reads neither, so give it `hangsAfterFirstImage` too.
+   */
+  readonly media?: readonly ('shm' | 'file')[];
+  /**
+   * Once the first image arrives the terminal stops: it takes and answers no more graphics commands, so no frame is
+   * acknowledged and no shared memory object or file is read or removed.
+   */
+  readonly hangsAfterFirstImage?: boolean;
+  /** False: the terminal answers no colour query (OSC 10, 11 and 4), as some terminals do. */
+  readonly answersColours?: boolean;
+  /**
+   * Milliseconds the terminal waits between the first byte of each reply (ESC) and the rest, as a slow link can cut
+   * a reply between two reads. Replies keep their order.
+   */
+  readonly pauseInReplies?: number;
 }
 
 export class Terminal {
@@ -129,6 +146,8 @@ export class Terminal {
   private readonly cells = new CellGrid();
   private utf8 = Buffer.alloc(0);
   private shown: Frame | undefined;
+  private hung = false;
+  private replies: Promise<void> = Promise.resolve();
 
   constructor(connection: Connection) {
     this.connection = connection;
@@ -288,14 +307,26 @@ export class Terminal {
     if (kind === '[') return this.csi(sequence.slice(2));
   }
 
+  // An answer to a query of the app's.
+  private reply(bytes: string): void {
+    const pause = this.connection.pauseInReplies;
+    if (!pause) return this.connection.send(bytes);
+    this.replies = this.replies.then(async () => {
+      this.connection.send(bytes.slice(0, 1));
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      this.connection.send(bytes.slice(1));
+    });
+  }
+
   private osc(body: string): void {
     const colours = COLOURS[this.setup.background];
     if (body.startsWith('2;')) this.titled = body.slice(2);
-    else if (body === '10;?') this.connection.send(`\x1b]10;rgb:${colours.fg}\x1b\\`);
-    else if (body === '11;?') this.connection.send(`\x1b]11;rgb:${colours.bg}\x1b\\`);
+    else if (this.connection.answersColours === false) return;
+    else if (body === '10;?') this.reply(`\x1b]10;rgb:${colours.fg}\x1b\\`);
+    else if (body === '11;?') this.reply(`\x1b]11;rgb:${colours.bg}\x1b\\`);
     else {
       const index = /^4;(\d+);\?$/.exec(body)?.[1];
-      if (index !== undefined) this.connection.send(`\x1b]4;${index};rgb:${colours.palette[Number(index)] ?? colours.fg}\x1b\\`);
+      if (index !== undefined) this.reply(`\x1b]4;${index};rgb:${colours.palette[Number(index)] ?? colours.fg}\x1b\\`);
     }
   }
 
@@ -304,15 +335,15 @@ export class Terminal {
     if (this.connection.placeholders && this.cells.csi(body)) return this.touch();
     if ((this.connection.composes || this.connection.placeholders) && this.screenCsi(body)) return;
     if (body === '?u') {
-      if (keyboard === 'kitty') this.connection.send('\x1b[?0u');
-    } else if (body === '16t') this.connection.send(`\x1b[6;${CELL.height};${CELL.width}t`);
-    else if (body === '14t') this.connection.send(`\x1b[4;${rows * CELL.height};${cols * CELL.width}t`);
-    else if (body === '18t') this.connection.send(`\x1b[8;${rows};${cols}t`);
-    else if (body === '>0q' || body === '>q') this.connection.send('\x1bP>|fake-terminal 1.0\x1b\\');
-    else if (body === 'c') this.connection.send('\x1b[?62;22c');
+      if (keyboard === 'kitty') this.reply('\x1b[?0u');
+    } else if (body === '16t') this.reply(`\x1b[6;${CELL.height};${CELL.width}t`);
+    else if (body === '14t') this.reply(`\x1b[4;${rows * CELL.height};${cols * CELL.width}t`);
+    else if (body === '18t') this.reply(`\x1b[8;${rows};${cols}t`);
+    else if (body === '>0q' || body === '>q') this.reply('\x1bP>|fake-terminal 1.0\x1b\\');
+    else if (body === 'c') this.reply('\x1b[?62;22c');
     else {
       const mode = /^\?(\d+)\$p$/.exec(body)?.[1];
-      if (mode !== undefined) this.connection.send(`\x1b[?${mode};0$y`);
+      if (mode !== undefined) this.reply(`\x1b[?${mode};0$y`);
     }
   }
 
@@ -327,11 +358,11 @@ export class Terminal {
       this.synchronized = false;
       this.show();
     } else if (body === '5n') {
-      this.connection.send('\x1b[0n');
+      this.reply('\x1b[0n');
     } else if (body === '6n') {
-      this.connection.send(`\x1b[${this.cursor.row + 1};${this.cursor.col + 1}R`);
+      this.reply(`\x1b[${this.cursor.row + 1};${this.cursor.col + 1}R`);
     } else if (body === '?996n') {
-      this.connection.send(`\x1b[?997;${this.setup.background === 'light' ? 2 : 1}n`);
+      this.reply(`\x1b[?997;${this.setup.background === 'light' ? 2 : 1}n`);
     } else return false;
     return true;
   }
@@ -347,10 +378,17 @@ export class Terminal {
     );
     const payload = separator === -1 ? '' : body.slice(separator + 1);
     const action = keys.get('a');
+    if (this.hung) return;
     if (action === 'q') {
-      // Images come inline, where the test can read them: no shared memory and no files.
-      const inline = keys.get('t') === undefined || keys.get('t') === 'd';
-      this.connection.send(`\x1b_Gi=${keys.get('i') ?? '0'};${inline ? 'OK' : 'ENOTSUPPORTED:inline only'}\x1b\\`);
+      // Images come inline, where the test can read them, unless the test asked for shared memory or files.
+      const medium = keys.get('t') ?? 'd';
+      const media = this.connection.media ?? [];
+      const ok = medium === 'd' || (medium === 's' && media.includes('shm')) || (medium === 't' && media.includes('file'));
+      this.reply(`\x1b_Gi=${keys.get('i') ?? '0'};${ok ? 'OK' : 'ENOTSUPPORTED:inline only'}\x1b\\`);
+      return;
+    }
+    if (this.connection.hangsAfterFirstImage && (action === 'T' || action === 't')) {
+      this.hung = true;
       return;
     }
     const composes = this.connection.composes || this.connection.placeholders;

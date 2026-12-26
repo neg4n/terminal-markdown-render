@@ -499,3 +499,63 @@ test "replies: colours, sizes, modes, graphics, DA1, focus, paste" {
     if out[11] is .Paste { text } { assert text == "a\nb" } else { assert false }
     assert hex_color(0x0d1117) == "#0d1117"
 }
+
+/// Rex's answer to the 16 OSC 4 queries and DA1, byte for byte, as one read brought it. Rex did not answer OSC 10 or 11.
+pub const REX_PALETTE_REPLY: str = "\u{1b}]4;0;rgb:1d1d/1f1f/2121\u{1b}\\\u{1b}]4;1;rgb:cccc/6666/6666\u{1b}\\\u{1b}]4;2;rgb:b5b5/bdbd/6868\u{1b}\\\u{1b}]4;3;rgb:f0f0/c6c6/7474\u{1b}\\\u{1b}]4;4;rgb:8181/a2a2/bebe\u{1b}\\\u{1b}]4;5;rgb:b2b2/9494/bbbb\u{1b}\\\u{1b}]4;6;rgb:8a8a/bebe/b7b7\u{1b}\\\u{1b}]4;7;rgb:c5c5/c8c8/c6c6\u{1b}\\\u{1b}]4;8;rgb:6666/6666/6666\u{1b}\\\u{1b}]4;9;rgb:d5d5/4e4e/5353\u{1b}\\\u{1b}]4;10;rgb:b9b9/caca/4a4a\u{1b}\\\u{1b}]4;11;rgb:e7e7/c5c5/4747\u{1b}\\\u{1b}]4;12;rgb:7a7a/a6a6/dada\u{1b}\\\u{1b}]4;13;rgb:c3c3/9797/d8d8\u{1b}\\\u{1b}]4;14;rgb:7070/c0c0/b1b1\u{1b}\\\u{1b}]4;15;rgb:eaea/eaea/eaea\u{1b}\\\u{1b}[?62;22c"
+
+/// The palette entries in `inputs`, by index; 0x1000000 where none came.
+priv fn palette_of(inputs: Vec<Input>) -> Vec<u32> {
+    let palette: Vec<u32> = []
+    for _ in 0..16 { palette.push(0x1000000) }
+    for input in inputs {
+        if input is .Palette { index, rgb } { palette[index.to_u64()] = rgb }
+    }
+    palette
+}
+
+test "Rex's palette reply, whole and cut into two reads at every byte" {
+    let reply = std.bytes.of_str(REX_PALETTE_REPLY)
+    let whole: Vec<Input> = []
+    assert decode_input(reply.view_of(), mut whole, false) == reply.len()
+    let expected = palette_of(whole)
+    assert expected[12] == 0x7aa6da
+    assert expected[4] == 0x81a2be
+    assert expected[0] == 0x1d1f21
+    assert expected[15] == 0xeaeaea
+    assert whole.len() == 17
+    for cut in 1..reply.len() {
+        // As Terminal.decode does: decode what came, keep the rest, append the next read.
+        let buf = std.bytes.Bytes.new()
+        buf.push_bytes(reply.view_range(0, cut))
+        let inputs: Vec<Input> = []
+        let used = decode_input(buf.view_of(), mut inputs, false)
+        buf.consume(used)
+        buf.push_bytes(reply.view_range(cut, reply.len()))
+        assert decode_input(buf.view_of(), mut inputs, false) == buf.len()
+        assert inputs.len() == 17
+        assert palette_of(inputs) == expected
+    }
+}
+
+test "Rex's reply in a themed block, in the four reads it came in" {
+    let reads: Vec<str> = [
+        "\u{1b}]10;rgb:b4b4/b4b4/b4b4\u{7}\u{1b}]11;rgb:1313/1313/1313\u{7}\u{1b}]4;0;rgb:1d1d/1f1f/2121\u{1b}\\\u{1b}]4;4;rgb:7070/7070/7070\u{1b}\\",
+        "\u{1b}]4;9;rgb:d5d5/4e4e/5353\u{1b}\\\u{1b}]4;11;rgb:e7e7/c5c5/4747\u{1b}\\",
+        "\u{1b}]4;12;rgb:b4b4/b4b4/b4b4\u{1b}\\\u{1b}]4;15;rgb:eaea/eaea/eaea\u{1b}\\",
+        "\u{1b}[?62;22c",
+    ]
+    let buf = std.bytes.Bytes.new()
+    let inputs: Vec<Input> = []
+    for read in reads {
+        buf.push_bytes(std.bytes.of_str(read).view_of())
+        let used = decode_input(buf.view_of(), mut inputs, false)
+        buf.consume(used)
+    }
+    assert buf.is_empty()
+    assert inputs[0] is .Foreground { rgb: 0xb4b4b4 }
+    assert inputs[1] is .Background { rgb: 0x131313 }
+    let palette = palette_of(inputs)
+    assert palette[12] == 0xb4b4b4
+    assert palette[4] == 0x707070
+    assert inputs[inputs.len() - 1] is .DeviceAttrs
+}

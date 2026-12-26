@@ -35,6 +35,25 @@ describe.each([
   });
 });
 
+// pixel's makeTheme puts its own colours in place of those a terminal does not report: a dark page, as in Electron.
+test('a terminal that answers no colour query gets the dark page pixel falls back to', async () => {
+  const app = start(document('notes.md', '# Notes\n'), { answersColours: false });
+
+  const [r, g, b] = (await app.settle()).pixel(4, 4);
+
+  expect([r, g, b]).toEqual([30, 32, 38]);
+});
+
+// A lone ESC that nothing follows for a moment is the escape key, but not while the terminal still owes replies: there
+// it is the start of a reply that the next read completes.
+test('replies cut after their ESC still give the page the terminal\'s colours', async () => {
+  const app = start(document('notes.md', '# Notes\n'), { pauseInReplies: 60 });
+
+  const [r, g, b] = (await app.settle()).pixel(4, 4);
+
+  expect([r, g, b]).toEqual([0x0d, 0x11, 0x17]);
+});
+
 test("the window title is the file's name", async () => {
   const app = start(document('release notes.md', '# Notes\n'));
   await app.waitForFrame();

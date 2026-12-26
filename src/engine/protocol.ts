@@ -31,12 +31,12 @@ export interface Boot {
   colors: TerminalColors;
 }
 
-/** Colours the terminal reported (OSC 10, 11 and 4), as "#rrggbb". */
+/** Colours the terminal reported (OSC 10, 11 and 4), as "#rrggbb"; null for one it did not report, as in pixel. */
 export interface TerminalColors {
-  foreground: string;
-  background: string;
+  foreground: string | null;
+  background: string | null;
   /** The 16 ANSI colours, index 0 to 15. */
-  palette: string[];
+  palette: (string | null)[];
 }
 
 export interface StatResult {

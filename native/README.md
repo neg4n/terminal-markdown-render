@@ -63,12 +63,16 @@ node scripts/rex-check.mjs [--clean-env]
 
 ## Not done yet
 
-- Frames are whole images. The band presenter of DESIGN.md (sending only the rows that changed) is not written.
+- Frames are whole images. The band presenter of DESIGN.md section 6.2 (sending only the rows that changed) is not
+  written.
+- Speed has not been measured against the Electron app: no start-up, frame or scroll timings compare the two.
+- There is no shared-process mode. `TERMINAL_MARKDOWN_RENDER_SHARE=1`, which makes the Node CLI reuse one running
+  Electron process, does nothing here: every run starts its own process.
 - Inside tmux, two previews in one tmux session can pick the same image id (one of 240, from the process id).
   Placeholder rows past the 297th are not drawn.
 - Splits in kitty, Ghostty, iTerm2, cmux, herdr, tty7, supacode and thurm run the same commands as the Node CLI, but
   they were checked only against stand-in programs that record their arguments. None of those terminals ran them.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
-- Only macOS is built. DESIGN.md section 9 describes the boundary for a Linux build with WPE WebKit.
+- Only macOS is built. There is no Linux build. DESIGN.md section 9 describes the boundary for one with WPE WebKit.
 - There is no release packaging yet: no tarball, no Homebrew formula, and the npm package still ships the Node CLI.
