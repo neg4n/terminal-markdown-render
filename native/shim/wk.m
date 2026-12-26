@@ -821,10 +821,13 @@ int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t ca
         if (!cg) return -4;
         size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
         if (w * h * 4 > cap) return -5;
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        // The image's own colour space (sRGB): drawing into another one converts every pixel, which took 3-5 ms of
+        // a 2898x1480 frame against 0.6 ms, for the same bytes.
+        CGColorSpaceRef cs = CGImageGetColorSpace(cg);
+        CGColorSpaceRef rgb = cs && CGColorSpaceGetModel(cs) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(cs) : CGColorSpaceCreateDeviceRGB();
         CGContextRef ctx =
-            CGBitmapContextCreate(rgba, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(cs);
+            CGBitmapContextCreate(rgba, w, h, 8, w * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(rgb);
         if (!ctx) return -6;
         CGContextSetBlendMode(ctx, kCGBlendModeCopy);
         CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);

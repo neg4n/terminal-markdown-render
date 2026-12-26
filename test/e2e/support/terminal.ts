@@ -79,6 +79,8 @@ interface Placement {
   readonly height: number;
   readonly x: number;
   readonly y: number;
+  // Stacking: higher draws over lower; equal keeps the order placed.
+  readonly z: number;
 }
 
 /** How the terminal reaches the app. */
@@ -447,6 +449,7 @@ export class Terminal {
       height: Math.min(number('h') || image.height, image.height - sourceY),
       x: this.cursor.col * CELL.width + number('X'),
       y: this.cursor.row * CELL.height + number('Y'),
+      z: number('z'),
     });
     this.touch();
   }
@@ -661,7 +664,7 @@ function composite(placements: readonly Placement[]): Frame {
   const width = Math.max(...placements.map((p) => p.x + p.width));
   const height = Math.max(...placements.map((p) => p.y + p.height));
   const screen = Buffer.alloc(width * height * 4);
-  for (const { image, sourceX, sourceY, x, y, ...size } of placements) {
+  for (const { image, sourceX, sourceY, x, y, ...size } of [...placements].sort((a, b) => a.z - b.z)) {
     const pixels = decode(image);
     if (pixels.length !== image.width * image.height * 4) {
       throw new Error(`an image is not ${image.width}x${image.height} RGBA sent inline: it has ${pixels.length} bytes`);

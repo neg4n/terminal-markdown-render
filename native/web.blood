@@ -184,4 +184,13 @@ pub fn snapshot_into(view: u32, rect: Rect, px_w: u32, mut rgba: std.bytes.Bytes
     info
 }
 
+/// Takes a snapshot of `rect` (CSS pixels) `px_w` device pixels wide into `rgba` from byte `at` on.
+pub fn snapshot_rows(view: u32, rect: Rect, px_w: u32, mut rgba: std.bytes.Bytes, at: u64) -> FrameInfo needs { Web } fails { SnapshotFailed } {
+    let info = FrameInfo { px_w, width: 0, height: 0, pad: 0, ms: 0.0, backing: 0.0 }
+    let cap = rgba.len()
+    let rc = Web.snapshot(view, rect, mut rgba.slice_mut(at, cap), mut info)
+    if rc != 0 { fail SnapshotFailed { code: rc } }
+    info
+}
+
 pub struct SnapshotFailed { pub code: i32 }

@@ -1,0 +1,549 @@
+/// The band model of native/DESIGN.md 6.2: what the terminal shows, as full-width slices of uploaded images, and the
+/// plans that turn a scroll or a snapshot into the fewest new pixels. Pure: no terminal, no web view. screen.blood
+/// takes the snapshots and present.blood writes the commands.
+///
+/// Rows are device pixels. The pane is `w` x `h`. Rows [0, pin) are pinned to the pane (the sticky header); every row
+/// below shows the document row `y + row`, where `y` is the root scroller's offset in device pixels. An image keeps,
+/// per segment, which document rows it holds, so a scroll is placements of images the terminal already has (Moved,
+/// or back over content shown before), plus a strip snapshot of what no image holds.
+///
+/// Something pinned may also float over rows that scroll, as the outline button does when the header is hidden: a
+/// sprite, placed above the bands, over pane rows [mask_top, over) and columns the caller keeps. Its columns are left
+/// out of those rows' hashes (`masked`), and no snapshot row above `over` is a document row anywhere else.
+///
+/// An image is `cacheable` while the page has not changed since it was taken: any change but a scroll or a hover
+/// makes every image only as good as the rows the screen shows of it, which a diff checked.
+namespace tmdr
+
+/// More bands than this make one whole image instead.
+pub const MAX_BANDS: u64 = 24
+/// Changed runs this close join into one, so a frame of many small changes makes few bands.
+pub const JOIN_ROWS: u32 = 8
+/// Image ids of bands start here, away from the probes', the flat frames' (1, 2) and tmux's (16 to 255).
+pub const FIRST_BAND_IMAGE: u32 = 20000
+
+/// Image rows [src, src + h) shown at pane rows [dst, dst + h), as placement `place` of image `img`.
+@derive(Copy, Eq)
+pub struct Band { pub img: u32, pub place: u32, pub src: u32, pub dst: u32, pub h: u32 }
+
+/// Image rows [row, row + h) were pane rows of a snapshot whose row 0 showed document row `doc`; the first `pinned`
+/// of them were the pinned header and hold no document row.
+@derive(Copy, Eq)
+pub struct Seg { pub row: u32, pub h: u32, pub doc: i64, pub pinned: u32 }
+
+/// `hashes` hash its rows whole, `masked` without the sprite's columns.
+pub struct Img { pub id: u32, pub h: u32, pub segs: Vec<Seg>, pub hashes: Vec<u64>, pub masked: Vec<u64>, pub cacheable: bool, pub used: u64 }
+
+/// Image rows [src, src + h) show document rows [doc, doc + h).
+@derive(Copy, Eq)
+pub struct Span { pub img: u32, pub src: u32, pub doc: i64, pub h: u32 }
+
+/// Pane rows [row, row + h).
+@derive(Copy, Eq)
+pub struct Run { pub row: u32, pub h: u32 }
+
+pub enum Cmd {
+    /// Upload is written by the caller; then these, in order.
+    Unplace { img: u32, place: u32 }
+    Place { band: Band }
+    Free { img: u32 }
+}
+
+pub struct Bands {
+    pub w: u32
+    pub h: u32
+    pub pin: u32
+    /// The sprite's rows, [mask_top, over); none when over <= mask_top.
+    pub mask_top: u32
+    pub over: u32
+    pub y: i64
+    pub bands: Vec<Band>
+    pub imgs: Vec<Img>
+    /// The hash of each pane row as the terminal shows it.
+    pub front: Vec<u64>
+    pub next_img: u32
+    pub next_place: u32
+    pub seq: u64
+    /// The bands describe the screen. False before the first frame, after a resize and after a lost frame: the next
+    /// frame is one whole image.
+    pub valid: bool
+    /// Images the terminal holds that no longer belong to the model (a resize, a lost frame): freed by the next frame.
+    pub orphans: Vec<u32>
+}
+
+pub fn Bands.new() -> Bands {
+    Bands { w: 0, h: 0, pin: 0, mask_top: 0, over: 0, y: 0, bands: [], imgs: [], front: [], next_img: FIRST_BAND_IMAGE, next_place: 1, seq: 0, valid: false, orphans: [] }
+}
+
+/// Forgets the screen: every image is freed by the next frame, which is whole.
+pub fn Bands.reset(mut b: Bands) {
+    for img in b.imgs { b.orphans.push(img.id) }
+    b.imgs = []
+    b.bands = []
+    b.front = []
+    b.valid = false
+}
+
+/// Every image is only as good as the rows the screen shows of it: the page changed in a way no diff saw off screen.
+pub fn Bands.invalidate(mut b: Bands) {
+    for i in 0..b.imgs.len() { b.imgs[i].cacheable = false }
+}
+
+pub fn Bands.new_image_id(mut b: Bands) -> u32 {
+    let id = b.next_img
+    b.next_img = if b.next_img >= 4000000000 { FIRST_BAND_IMAGE } else { b.next_img + 1 }
+    id
+}
+
+/// Bytes the images take in the terminal.
+pub fn Bands.bytes(b: Bands) -> u64 {
+    let total: u64 = 0
+    for img in b.imgs { total += b.w.to_u64() * img.h.to_u64() * 4 }
+    total
+}
+
+priv fn Bands.img_index(b: Bands, id: u32) -> Option<u64> {
+    for i in 0..b.imgs.len() {
+        if b.imgs[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Rows above this are no document rows: the pinned header, and the rows the sprite floats over.
+pub fn Bands.top(b: Bands) -> u32 { std.num.max(b.pin, b.over) }
+
+/// Whether pane row `r` is hashed without the sprite's columns.
+pub fn Bands.masked_row(b: Bands, r: u32) -> bool { r >= b.mask_top && r < b.over }
+
+/// Where document rows can come from: the content rows the screen shows (checked), then every cacheable image.
+pub fn Bands.spans(b: Bands) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let top = b.top()
+    for band in b.bands {
+        let end = band.dst + band.h
+        if end <= top { continue }
+        let skip = if band.dst < top { top - band.dst } else { 0 }
+        out.push(Span { img: band.img, src: band.src + skip, doc: b.y + (band.dst + skip).to_i64(), h: band.h - skip })
+    }
+    for img in b.imgs {
+        if !img.cacheable { continue }
+        for seg in img.segs {
+            if seg.pinned >= seg.h { continue }
+            out.push(Span { img: img.id, src: seg.row + seg.pinned, doc: seg.doc + seg.pinned.to_i64(), h: seg.h - seg.pinned })
+        }
+    }
+    out
+}
+
+/// The bands of the screen scrolled to `y2` with the pinned rows kept, and the pane rows no image holds. New bands
+/// have place 0.
+pub fn Bands.plan_scroll(b: Bands, y2: i64) -> (Vec<Band>, Vec<Run>) {
+    let out: Vec<Band> = []
+    let gaps: Vec<Run> = []
+    for band in b.bands {
+        if band.dst >= b.pin { continue }
+        if band.dst + band.h <= b.pin {
+            out.push(band)
+        } else {
+            out.push(Band { img: band.img, place: 0, src: band.src, dst: band.dst, h: b.pin - band.dst })
+        }
+    }
+    let spans = b.spans()
+    let r = b.pin
+    while r < b.h {
+        let d = y2 + r.to_i64()
+        let best: Option<Span> = .None
+        let best_left: i64 = 0
+        let next_start: i64 = (b.h).to_i64()
+        for s in spans {
+            let end = s.doc + s.h.to_i64()
+            if s.doc <= d && d < end {
+                if end - d > best_left {
+                    best = .Some(s)
+                    best_left = end - d
+                }
+            } else if s.doc > d {
+                next_start = std.num.min(next_start, s.doc - y2)
+            }
+        }
+        if best is .Some(s) {
+            let len = std.num.min(best_left, (b.h - r).to_i64()).to_u32()
+            out.push(Band { img: s.img, place: 0, src: s.src + (d - s.doc).to_u32(), dst: r, h: len })
+            r += len
+        } else {
+            let end = std.num.min(next_start, b.h.to_i64()).to_u32()
+            gaps.push(Run { row: r, h: end - r })
+            r = end
+        }
+    }
+    (keep_places(b.bands, out), gaps)
+}
+
+/// Bands of `next` equal to one of `old` (same image and rows) keep its placement.
+pub fn keep_places(old: Vec<Band>, next: Vec<Band>) -> Vec<Band> {
+    let out: Vec<Band> = []
+    for n in next {
+        let found = n
+        for o in old {
+            if o.img == n.img && o.src == n.src && o.dst == n.dst && o.h == n.h { found = o }
+        }
+        out.push(found)
+    }
+    out
+}
+
+/// A snapshot of the whole pane at the screen's offset, as row hashes: the bands of the rows that hash as the screen
+/// shows them (Same), and the runs that changed. With nothing valid, everything changed.
+pub fn Bands.plan_diff(b: Bands, hashes: Vec<u64>, masked: Vec<u64>) -> (Vec<Band>, Vec<Run>) {
+    let h = hashes.len().to_u32()
+    if !b.valid || h != b.h || b.front.len() != hashes.len() || masked.len() != hashes.len() { return ([], [Run { row: 0, h }]) }
+    let runs: Vec<Run> = []
+    let r: u32 = 0
+    while r < h {
+        if b.row_hash(hashes, masked, r) == b.front[r.to_u64()] {
+            r += 1
+            continue
+        }
+        let start = r
+        while r < h && b.row_hash(hashes, masked, r) != b.front[r.to_u64()] { r += 1 }
+        let n = runs.len()
+        if n > 0 && start - (runs[n - 1].row + runs[n - 1].h) < JOIN_ROWS {
+            runs[n - 1].h = r - runs[n - 1].row
+        } else {
+            runs.push(Run { row: start, h: r - start })
+        }
+    }
+    (b.clip_out(runs), runs)
+}
+
+/// Pane row `r`'s hash as the front keeps it: masked in the sprite's rows.
+pub fn Bands.row_hash(b: Bands, hashes: Vec<u64>, masked: Vec<u64>, r: u32) -> u64 {
+    if b.masked_row(r) { masked[r.to_u64()] } else { hashes[r.to_u64()] }
+}
+
+/// The current bands without the rows of `runs`, cut where a run crosses them.
+pub fn Bands.clip_out(b: Bands, runs: Vec<Run>) -> Vec<Band> { keep_places(b.bands, clip_bands(b.bands, runs)) }
+
+/// `bands` without the rows of `runs`, cut where a run crosses them.
+pub fn clip_bands(bands: Vec<Band>, runs: Vec<Run>) -> Vec<Band> {
+    let out: Vec<Band> = []
+    for band in bands {
+        let pieces: Vec<Band> = [band]
+        for run in runs {
+            let next: Vec<Band> = []
+            for p in pieces {
+                let p_end = p.dst + p.h
+                let r_end = run.row + run.h
+                if r_end <= p.dst || run.row >= p_end {
+                    next.push(p)
+                    continue
+                }
+                let cut_place: u32 = 0
+                if run.row > p.dst { next.push(Band { img: p.img, place: cut_place, src: p.src, dst: p.dst, h: run.row - p.dst }) }
+                if r_end < p_end { next.push(Band { img: p.img, place: cut_place, src: p.src + (r_end - p.dst), dst: r_end, h: p_end - r_end }) }
+            }
+            pieces = next
+        }
+        for p in pieces { out.push(p) }
+    }
+    out
+}
+
+/// Runs sorted by row, with overlapping and touching ones joined.
+pub fn merge_runs(move runs: Vec<Run>) -> Vec<Run> {
+    let n = runs.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && runs[j - 1].row > runs[j].row {
+            runs.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    let out: Vec<Run> = []
+    for r in runs {
+        let m = out.len()
+        if m > 0 && r.row <= out[m - 1].row + out[m - 1].h {
+            let end = std.num.max(out[m - 1].row + out[m - 1].h, r.row + r.h)
+            out[m - 1].h = end - out[m - 1].row
+        } else {
+            out.push(r)
+        }
+    }
+    out
+}
+
+/// When `bands` (sorted by row) and `gaps` would make more than MAX_BANDS, the rows of the run of consecutive bands
+/// below `pin` with the fewest rows whose new snapshot brings the count down to `keep`; else none.
+pub fn compact_run(bands: Vec<Band>, gaps: u64, pin: u32, keep: u64) -> Option<Run> {
+    if bands.len() + gaps <= MAX_BANDS { return .None }
+    let c = bands.len() + gaps - keep + 1
+    let best: Option<Run> = .None
+    for i in 0..bands.len() {
+        if bands[i].dst < pin || i + c > bands.len() { continue }
+        let last = bands[i + c - 1]
+        let run = Run { row: bands[i].dst, h: last.dst + last.h - bands[i].dst }
+        if best is .Some(r) {
+            if run.h < r.h { best = .Some(run) }
+        } else {
+            best = .Some(run)
+        }
+    }
+    best
+}
+
+/// Adds an uploaded image: `segs` say which document rows its rows hold, `hashes` and `masked` hash its rows.
+pub fn Bands.add_image(mut b: Bands, id: u32, h: u32, move segs: Vec<Seg>, move hashes: Vec<u64>, move masked: Vec<u64>) {
+    b.seq += 1
+    b.imgs.push(Img { id, h, segs, hashes, masked, cacheable: true, used: b.seq })
+}
+
+/// The bands of an image made of `runs` stacked in order from its row 0.
+pub fn run_bands(img: u32, runs: Vec<Run>) -> Vec<Band> {
+    let out: Vec<Band> = []
+    let at: u32 = 0
+    for run in runs {
+        out.push(Band { img, place: 0, src: at, dst: run.row, h: run.h })
+        at += run.h
+    }
+    out
+}
+
+/// The segments of an image made of pane rows `runs` of a snapshot taken at offset `y` with `pin` pinned rows.
+pub fn run_segs(runs: Vec<Run>, y: i64, pin: u32) -> Vec<Seg> {
+    let out: Vec<Seg> = []
+    let at: u32 = 0
+    for run in runs {
+        let pinned = if run.row < pin { std.num.min(pin - run.row, run.h) } else { 0 }
+        out.push(Seg { row: at, h: run.h, doc: y + run.row.to_i64(), pinned })
+        at += run.h
+    }
+    out
+}
+
+/// Sorted by pane row.
+pub fn sort_bands(mut bands: Vec<Band>) {
+    let n = bands.len()
+    for i in 1..n {
+        let j = i
+        while j > 0 && bands[j - 1].dst > bands[j].dst {
+            bands.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}
+
+/// Makes `next` the screen at offset `y2`: new bands get placement ids, the commands that turn the old screen into
+/// the new one come out in order (unplace, place, free), the front hashes follow, and images past `budget` bytes that
+/// no band shows are freed, least recently used first, as are images that are neither shown nor cacheable.
+pub fn Bands.commit(mut b: Bands, move next: Vec<Band>, y2: i64, budget: u64) -> Vec<Cmd> {
+    sort_bands(mut next)
+    let cmds: Vec<Cmd> = []
+    for id in b.orphans { cmds.push(Cmd.Free { img: id }) }
+    b.orphans = []
+    for o in b.bands {
+        let kept = false
+        for n in next {
+            if n.place == o.place && n.img == o.img { kept = true }
+        }
+        if !kept { cmds.push(Cmd.Unplace { img: o.img, place: o.place }) }
+    }
+    for i in 0..next.len() {
+        if next[i].place != 0 { continue }
+        next[i].place = b.next_place
+        b.next_place = if b.next_place >= 4000000000 { 1 } else { b.next_place + 1 }
+        cmds.push(Cmd.Place { band: next[i] })
+    }
+    b.seq += 1
+    let front: Vec<u64> = Vec.filled(b.h.to_u64(), 0)
+    for band in next {
+        if b.img_index(band.img) is .Some(i) {
+            b.imgs[i].used = b.seq
+            for k in 0..band.h {
+                let src = (band.src + k).to_u64()
+                let dst = band.dst + k
+                if src < b.imgs[i].hashes.len() && dst.to_u64() < front.len() {
+                    front[dst.to_u64()] = if b.masked_row(dst) { b.imgs[i].masked[src] } else { b.imgs[i].hashes[src] }
+                }
+            }
+        }
+    }
+    b.front = front
+    b.bands = next
+    b.y = y2
+    b.valid = true
+    // Images no band shows: those that are not cacheable go at once, the rest when over the budget, oldest first.
+    loop {
+        let total = b.bytes()
+        let victim: Option<u64> = .None
+        let oldest: u64 = std.u64.MAX
+        for i in 0..b.imgs.len() {
+            if b.shows(b.imgs[i].id) { continue }
+            if !b.imgs[i].cacheable {
+                victim = .Some(i)
+                break
+            }
+            if total > budget && b.imgs[i].used < oldest {
+                oldest = b.imgs[i].used
+                victim = .Some(i)
+            }
+        }
+        let .Some(i) = victim else { break }
+        let gone = b.imgs.remove(i) catch { _ => break }
+        cmds.push(Cmd.Free { img: gone.id })
+    }
+    cmds
+}
+
+pub fn Bands.shows(b: Bands, img: u32) -> bool {
+    for band in b.bands {
+        if band.img == img { return true }
+    }
+    false
+}
+
+priv fn test_bands(h: u32, pin: u32) -> Bands {
+    let b = Bands.new()
+    b.w = 4
+    b.h = h
+    b.pin = pin
+    b
+}
+
+priv fn freed(c: Cmd) -> u32 {
+    match c {
+        .Free { img } => img
+        _ => 0
+    }
+}
+
+priv fn hashes_of(from: u64, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(from + i) }
+    out
+}
+
+test "a whole first frame, then a scroll moves it and leaves a strip at the bottom" {
+    let b = test_bands(100, 10)
+    // The first frame at offset 0: everything changed.
+    let (kept, runs) = b.plan_diff(hashes_of(1000, 100), hashes_of(1000, 100))
+    assert kept.is_empty()
+    assert runs == [Run { row: 0, h: 100 }]
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs(runs, 0, 10), move hashes_of(1000, 100), move hashes_of(1000, 100))
+    let cmds = b.commit(run_bands(id, runs), 0, 1000000)
+    assert cmds.len() == 1
+    assert b.bands.len() == 1
+    // Scroll by 20: the header stays, rows 30.. of the image move up to 10.., and 20 rows at the bottom are new.
+    let (next, gaps) = b.plan_scroll(20)
+    assert gaps == [Run { row: 80, h: 20 }]
+    assert next.len() == 2
+    assert next[0] == Band { img: id, place: 0, src: 0, dst: 0, h: 10 }
+    assert next[1] == Band { img: id, place: 0, src: 30, dst: 10, h: 70 }
+    let strip = b.new_image_id()
+    b.add_image(strip, 20, move run_segs(gaps, 20, 10), move hashes_of(5000, 20), move hashes_of(5000, 20))
+    let (next2, gaps2) = b.plan_scroll(20)
+    assert gaps2.is_empty()
+    assert next2.len() == 3
+    assert next2[2] == Band { img: strip, place: 0, src: 0, dst: 80, h: 20 }
+    let cmds2 = b.commit(next2, 20, 1000000)
+    // The old whole band goes, three come.
+    assert cmds2.len() == 4
+    assert b.front[0] == 1000
+    assert b.front[10] == 1030
+    assert b.front[80] == 5000
+    // Back up by 20: every row is in an image already.
+    let (back, gaps3) = b.plan_scroll(0)
+    assert gaps3.is_empty()
+    assert back.len() == 2
+    assert back[1] == Band { img: id, place: 0, src: 10, dst: 10, h: 90 }
+}
+
+test "a diff keeps the rows that hash the same and joins close changes" {
+    let b = test_bands(100, 0)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 0, 0), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 0, 1000000)
+    let now = hashes_of(0, 100)
+    now[40] = 7
+    now[45] = 7
+    now[90] = 7
+    let (kept, runs) = b.plan_diff(now, now)
+    assert runs == [Run { row: 40, h: 6 }, Run { row: 90, h: 1 }]
+    assert kept.len() == 3
+    assert kept[0] == Band { img: id, place: 0, src: 0, dst: 0, h: 40 }
+    assert kept[1] == Band { img: id, place: 0, src: 46, dst: 46, h: 44 }
+    assert kept[2] == Band { img: id, place: 0, src: 91, dst: 91, h: 9 }
+    // The same hashes: nothing changed.
+    let (same, none) = b.plan_diff(hashes_of(0, 100), hashes_of(0, 100))
+    assert none.is_empty()
+    assert same.len() == 1
+    assert same[0].place != 0
+}
+
+test "images no band shows go when over the budget, and at once when the page changed" {
+    let b = test_bands(10, 0)
+    let a = b.new_image_id()
+    b.add_image(a, 10, move run_segs([Run { row: 0, h: 10 }], 0, 0), move hashes_of(0, 10), move hashes_of(0, 10))
+    let _ = b.commit([Band { img: a, place: 0, src: 0, dst: 0, h: 10 }], 0, 1000000)
+    let c = b.new_image_id()
+    b.add_image(c, 10, move run_segs([Run { row: 0, h: 10 }], 100, 0), move hashes_of(100, 10), move hashes_of(100, 10))
+    // Over a budget of one image: a, which no band shows any more, goes.
+    let cmds = b.commit([Band { img: c, place: 0, src: 0, dst: 0, h: 10 }], 100, 160)
+    assert b.imgs.len() == 1
+    assert cmds.len() == 3
+    assert freed(cmds[2]) == a
+    // Room for both: the old one stays, until the page changes.
+    let d = b.new_image_id()
+    b.add_image(d, 10, move run_segs([Run { row: 0, h: 10 }], 200, 0), move hashes_of(200, 10), move hashes_of(200, 10))
+    let _ = b.commit([Band { img: d, place: 0, src: 0, dst: 0, h: 10 }], 200, 1000000)
+    assert b.imgs.len() == 2
+    b.invalidate()
+    let cmds2 = b.commit(b.bands.clone(), 200, 1000000)
+    assert b.imgs.len() == 1
+    assert cmds2.len() == 1
+    assert freed(cmds2[0]) == c
+}
+
+test "rows under a floating sprite are filled from clean rows and hashed without it" {
+    // No header; a sprite over rows [2, 6).
+    let b = test_bands(20, 0)
+    b.mask_top = 2
+    b.over = 6
+    let id = b.new_image_id()
+    let runs: Vec<Run> = [Run { row: 0, h: 20 }]
+    b.add_image(id, 20, move run_segs(runs, 0, b.over), move hashes_of(100, 20), move hashes_of(500, 20))
+    let _ = b.commit(run_bands(id, runs), 0, 1000000)
+    assert b.front[1] == 101
+    assert b.front[2] == 502
+    assert b.front[6] == 106
+    // Scroll by 4: rows [0, 6) of the snapshot held the sprite, so rows 0..2 of the pane have nothing to come from;
+    // rows 2.. come from image rows 6.. (document rows 6..).
+    let (next, gaps) = b.plan_scroll(4)
+    assert gaps == [Run { row: 0, h: 2 }, Run { row: 16, h: 4 }]
+    assert next.len() == 1
+    assert next[0] == Band { img: id, place: 0, src: 6, dst: 2, h: 14 }
+    // A snapshot whose sprite rows differ only under the sprite is the same.
+    let _ = b.commit(next, 4, 1000000)
+    let whole = hashes_of(1000, 20)
+    let masked = hashes_of(1000, 20)
+    for r in 2..6 {
+        whole[r] = 9
+        masked[r] = 500 + r + 4
+    }
+    for r in 6..16 { whole[r] = 100 + r + 4 }
+    let (_, changed) = b.plan_diff(whole, masked)
+    assert changed == [Run { row: 0, h: 2 }, Run { row: 16, h: 4 }]
+}
+
+test "too many thin bands: the thinnest neighbours are snapshot again as one" {
+    let bands: Vec<Band> = []
+    for i in 0..30 { bands.push(Band { img: 1, place: 0, src: 0, dst: (i * 10).to_u32(), h: 10 }) }
+    // Rows 0..10 are pinned; 30 bands and a gap make 31; keeping 12 snapshots 20 neighbours again.
+    let run = compact_run(bands, 1, 10, 12)
+    assert run == .Some(Run { row: 10, h: 200 })
+    assert compact_run([Band { img: 1, place: 0, src: 0, dst: 0, h: 10 }], 1, 0, 12) == .None
+    let merged = merge_runs(move [Run { row: 50, h: 10 }, Run { row: 0, h: 10 }, Run { row: 55, h: 20 }, Run { row: 10, h: 5 }])
+    assert merged == [Run { row: 0, h: 15 }, Run { row: 50, h: 25 }]
+    let clipped = clip_bands([Band { img: 1, place: 3, src: 0, dst: 0, h: 100 }], [Run { row: 40, h: 10 }])
+    assert clipped == [Band { img: 1, place: 0, src: 0, dst: 0, h: 40 }, Band { img: 1, place: 0, src: 50, dst: 50, h: 50 }]
+}

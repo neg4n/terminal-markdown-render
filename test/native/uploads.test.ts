@@ -35,7 +35,7 @@ function shmExisting(names: readonly string[]): string[] {
 
 // The name or path each frame handed over, from the transmissions' payloads.
 const uploads = (output: string, medium: 's' | 't') =>
-  [...output.matchAll(new RegExp(`\\x1b_G[^;\\x1b]*a=T[^;\\x1b]*t=${medium}[^;\\x1b]*;([^\\x1b]*)`, 'g'))].map(([, b64 = '']) =>
+  [...output.matchAll(new RegExp(`\\x1b_G[^;\\x1b]*a=[Tt][^;\\x1b]*t=${medium}[^;\\x1b]*;([^\\x1b]*)`, 'g'))].map(([, b64 = '']) =>
     Buffer.from(b64, 'base64').toString('utf8'),
   );
 

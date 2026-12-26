@@ -5,7 +5,7 @@ import { INSTALL } from "../page-script";
 import { pageNative } from "./page-native";
 import type { PageNativeIds } from "./page-native";
 
-const IDS: PageNativeIds = { outline: OUTLINE_ID, currentClass: CURRENT_SECTION_CLASS, handler: "tmdr" };
+const IDS: PageNativeIds = { outline: OUTLINE_ID, currentClass: CURRENT_SECTION_CLASS, handler: "tmdr", header: "header.page-header" };
 
 export const PAGE_SCRIPT = `${INSTALL};
 void (globalThis.pageNative ??= (${String(pageNative)})(${JSON.stringify(IDS)}));

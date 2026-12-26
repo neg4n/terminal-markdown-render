@@ -60,6 +60,7 @@ extern service Plat {
     fn log_open(path: [u8]) -> i32 = "plat_log_open"
     fn cpu_ms() -> f64 = "plat_cpu_ms"
     fn row_hashes(rgba: [u8], w: u32, from: u32, mut out: [u64]) = "plat_row_hashes"
+    fn row_hashes_split(rgba: [u8], w: u32, from: u32, x0: u32, x1: u32, mut out: [u64], mut masked: [u64]) = "plat_row_hashes_split"
     fn tty_ask(in_fd: i32, out_fd: i32, query: [u8], end: u8, mut out: [u8], timeout_ms: u32) -> i64 = "plat_tty_ask"
 }
 

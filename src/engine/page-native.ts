@@ -8,14 +8,34 @@ export interface PageNativeIds {
   currentClass: string;
   // The message handler of the page script's world.
   handler: string;
+  // A selector for the header that stays at the top of the view.
+  header: string;
 }
 
-export interface Scrolled {
+export interface Layout {
   // The root scroller's offset, in CSS pixels.
   sx: number;
   sy: number;
+  // The bottom of the header pinned to the top of the view (0 when there is none), and the largest offset.
+  pin: number;
+  max: number;
+  // The box of what floats below the header over the rows that scroll; all 0 when nothing does.
+  fx: number;
+  fy: number;
+  fw: number;
+  fh: number;
+  // A popover is open.
+  pop: boolean;
+}
+
+export interface Scrolled extends Layout {
   // No scroller but the root moved, so a frame taken at (sx, sy) shows the scroll.
   scroll: boolean;
+}
+
+export interface Dirt extends Layout {
+  t: "dirt";
+  kind: "scroll" | "hover" | "change";
 }
 
 export type Cursor = "pointer" | "text" | "default";
@@ -60,23 +80,56 @@ export function pageNative(ids: PageNativeIds): PageNative {
   // During focusout the focus has not settled on what comes next.
   document.addEventListener("focusout", () => queueMicrotask(sayTyping), { capture: true, passive: true });
 
+  // ---------------------------------------------------------------------------------------------- layout
+  // What the runtime needs to move the frame itself on a scroll: the bottom of the header pinned to the top (rows that
+  // do not scroll), the largest offset, and whether a popover is open over the page (then it does not).
+  // What floats below the pinned header (the outline button while the header is hidden) is drawn over the rows that
+  // scroll: its box, as fx, fy, fw, fh.
+  function layout(): Layout {
+    const header = document.querySelector(ids.header);
+    const box = header?.getBoundingClientRect();
+    const sticking = box !== undefined && box.top <= 0.5;
+    const pin = sticking && box.height > 0 ? box.bottom : 0;
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    if (sticking && header) {
+      for (const element of header.querySelectorAll("*")) {
+        const r = element.getBoundingClientRect();
+        // An open popover is drawn like the page under it: its rows change, they do not float.
+        if (r.width === 0 || r.height === 0 || r.bottom <= pin || element.closest(":popover-open")) continue;
+        left = Math.min(left, r.left);
+        top = Math.min(top, r.top);
+        right = Math.max(right, r.right);
+        bottom = Math.max(bottom, r.bottom);
+      }
+    }
+    const float = right > left ? { fx: left, fy: top, fw: right - left, fh: bottom - top } : { fx: 0, fy: 0, fw: 0, fh: 0 };
+    const root = document.scrollingElement ?? document.documentElement;
+    return { sx: scrollX, sy: scrollY, pin, ...float, max: root.scrollHeight - innerHeight, pop: document.querySelector(":popover-open") !== null };
+  }
+
   // ---------------------------------------------------------------------------------------------- dirt
-  // Whatever may have changed what the page shows. Many events in one task send one message. `scroll: true` says
-  // that the only change was the root scroller moving to (sx, sy): a frame the runtime already took there shows it.
+  // Whatever may have changed what the page shows. Many events in one task send one message, whose kind is the widest
+  // change among them: "scroll" when the root scroller moving is all (a frame already taken at that offset shows it),
+  // "hover" when what the pointer is over changed too (rows on screen), "change" for anything else.
   let dirtQueued = false;
-  let onlyRootScroll = true;
+  let kind: Dirt["kind"] = "scroll";
+  const HOVER_EVENTS = new Set(["mouseover", "mouseout", "transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationiteration", "animationend", "animationcancel"]);
   function dirty(event?: Event): void {
     const rootScroll = event?.type === "scroll" && (event.target === document || event.target === document.scrollingElement);
-    if (!rootScroll) onlyRootScroll = false;
+    const hover = event !== undefined && HOVER_EVENTS.has(event.type);
+    if (!rootScroll) kind = hover && kind !== "change" ? "hover" : "change";
     if (dirtQueued) return;
     dirtQueued = true;
     queueMicrotask(() => {
       dirtQueued = false;
-      const scroll = onlyRootScroll;
-      onlyRootScroll = true;
+      const said = kind;
+      kind = "scroll";
       // A focused field that a change hides loses the focus without a focusout event.
       sayTyping();
-      post({ t: "dirt", sx: scrollX, sy: scrollY, scroll });
+      post({ t: "dirt", kind: said, ...layout() });
     });
   }
 
@@ -106,7 +159,15 @@ export function pageNative(ids: PageNativeIds): PageNative {
     document.addEventListener(type, dirty, { capture: true, passive: true });
   }
   addEventListener("hashchange", () => dirty(), { passive: true });
-  new MutationObserver(() => dirty()).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // The outline marks the current section as the page scrolls; while it is closed that shows nowhere.
+  const unseen = (record: MutationRecord): boolean => {
+    if (record.type !== "attributes" || record.attributeName !== "class" || !(record.target instanceof Element)) return false;
+    const outline = record.target.closest(`#${CSS.escape(ids.outline)}`);
+    return outline !== null && !outline.matches(":popover-open");
+  };
+  new MutationObserver((records) => {
+    if (!records.every(unseen)) dirty();
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   // WebKit restores an earlier document from its page cache without loading it, so this script does not run again.
   addEventListener("pageshow", (event) => {
@@ -232,7 +293,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
       top = byY !== 0 || stopsChaining(element, "y") ? 0 : top;
     }
     if (left !== 0 || top !== 0) scrollBy({ left, top, behavior: "instant" });
-    return { sx: scrollX, sy: scrollY, scroll: !nested };
+    return { ...layout(), scroll: !nested };
   }
 
   // ---------------------------------------------------------------------------------------------- pointer
