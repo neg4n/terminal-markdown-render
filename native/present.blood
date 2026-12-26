@@ -77,6 +77,9 @@ pub struct Presenter {
     pub uploads: u64
     pub frames: u64
     pub last_ms: f64
+    /// The hash of each row of what the terminal shows, and its width; empty when unknown.
+    pub front: Vec<u64>
+    pub front_w: u32
 }
 
 pub fn Presenter.new() -> Presenter {
@@ -98,7 +101,25 @@ pub fn Presenter.new() -> Presenter {
         uploads: 0
         frames: 0
         last_ms: 0.0
+        front: []
+        front_w: 0
     }
+}
+
+/// The hash of each row of a `w` x `h` RGBA image (shim/frame.c).
+pub fn row_hashes(rgba: [u8], w: u32, h: u32) -> Vec<u64> needs { Plat } {
+    let rows = h.to_u64()
+    let out: Vec<u64> = Vec.filled(rows, 0)
+    Plat.row_hashes(rgba, w, 0, mut out.items.slice_mut(0, rows))
+    out
+}
+
+pub fn same_hashes(a: Vec<u64>, b: Vec<u64>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
 }
 
 /// How long the frame in flight waits for its ack.
@@ -112,6 +133,9 @@ pub fn Presenter.busy(mut p: Presenter, now: f64) -> bool {
         p.ack = 0
         if p.misses < ACK_MAX_MISSES { p.misses += 1 }
         p.lost = !p.resent
+        // The terminal may not have the frame: what it shows is unknown, so no snapshot counts as the same.
+        p.front = []
+        p.front_w = 0
     }
     p.ack != 0
 }
@@ -165,6 +189,8 @@ priv fn push_apc(mut out: std.bytes.Bytes, body: str, wrap: bool) {
 
 /// The image is gone from the screen (resize, leave): the next frame starts from nothing.
 pub fn Presenter.forget(mut p: Presenter) {
+    p.front = []
+    p.front_w = 0
     p.image = 0
     p.ack = 0
     p.lost = false
