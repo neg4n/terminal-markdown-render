@@ -224,6 +224,9 @@ pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
 pub fn App.hold_frames(mut app: App) needs { Web } {
     if !app.screen.held { app.screen.held_since = Web.now_ms() }
     app.screen.held = true
+    // Another document: nothing the terminal holds shows its rows, until a diff frame of it.
+    app.screen.change = true
+    app.screen.aligned = false
 }
 
 /// The engine laid the new document out, tabs and all: show it.

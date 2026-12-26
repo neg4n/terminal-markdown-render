@@ -83,7 +83,16 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
     }
     // The terminal may not have what the last frame sent: start again from one whole image.
     if lost { app.reset_bands() }
-    if !app.screen.dirty && !late && !lost && app.scroll_frame(now) { return }
+    // A scroll goes first as a scroll frame, also when the pointer's hover changed too or the settle is due: those
+    // come in the next frames, the settle once the scrolling stops, and see only the rows that really changed. A page
+    // that changed otherwise is a diff frame at once, so no frame shows its old rows moved.
+    if moved && !lost && !app.screen.change && app.scroll_frame(now) {
+        if late {
+            app.screen.trailing = true
+            app.screen.last_dirt = now
+        }
+        return
+    }
     let kind = if lost { "whole" } else if late { "settle" } else { "diff" }
     app.diff_frame(now, kind, resend)
 }
@@ -264,13 +273,21 @@ priv fn App.diff_frame(mut app: App, now: f64, kind: str, resend: bool) needs { 
         app.perf("frame kind=same snap=${info.ms} diff=${Web.now_ms() - diff0} total=${Web.now_ms() - started} cpu=${Plat.cpu_ms() - cpu0} px=0 out=0 places=0 uploads=0")
         return
     }
+    let yf = sy * k.to_f64()
+    let aligned = k > 0 && yf == yf.floor()
+    let y: i64 = if aligned { yf.to_i64() } else { 0 }
+    // Rows that changed with no change said (an image painted after its strip was taken) are stale in the cache too.
+    if aligned && app.screen.bands.valid && app.screen.bands.y == y {
+        let top = app.screen.bands.top()
+        for run in runs {
+            let end = run.row + run.h
+            if end > top { app.screen.bands.forget_docs(y + std.num.max(run.row, top).to_i64(), y + end.to_i64()) }
+        }
+    }
     if resend || kept.len() + runs.len() > MAX_BANDS {
         kept = []
         runs = [Run { row: 0, h }]
     }
-    let yf = sy * k.to_f64()
-    let aligned = k > 0 && yf == yf.floor()
-    let y: i64 = if aligned { yf.to_i64() } else { 0 }
     let whole = runs.len() == 1 && runs[0].row == 0 && runs[0].h == h
     let total: u32 = 0
     for run in runs { total += run.h }
