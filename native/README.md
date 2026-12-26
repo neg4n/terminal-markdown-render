@@ -64,7 +64,7 @@ node scripts/rex-check.mjs [--clean-env]
 ## Not done yet
 
 - Only scrolling has been measured against the Electron app (DESIGN.md section 6.3). Start-up, hover and typing
-  have no comparison. A key typed into the outline's filter takes 5 to 10 ms, most of it WebKit's layout of the list.
+  have no comparison. A key typed into the outline's filter takes 5 to 8 ms on README.md and 8 to 15 ms on DESIGN.md (one run each), most of it WebKit's layout of the list.
 - Rows are taken ahead of a scroll only where images go by shared memory or temp files. Over ssh and inside tmux a
   scroll waits for its snapshot. A page that was just opened or saved has none for the first 150 ms.
 - An animated GIF moves only when a frame is taken for another reason. Scrolling shows the frame of it that was

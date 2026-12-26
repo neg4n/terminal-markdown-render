@@ -195,10 +195,18 @@ void plat_unwatch_path(uint32_t token) {
 }
 
 static NSMutableArray *signal_sources;
+// Readable once a signal that ends the app came. The main queue cannot say so while a write holds the main thread.
+static int quit_queue = -1;
 
 int32_t plat_watch_signal(int32_t signo, uint32_t token) {
     if (!signal_sources) signal_sources = [NSMutableArray new];
     signal(signo, SIG_IGN);
+    if (signo != SIGWINCH) {
+        if (quit_queue < 0) quit_queue = kqueue();
+        struct kevent watch;
+        EV_SET(&watch, signo, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+        if (quit_queue >= 0) kevent(quit_queue, &watch, 1, NULL, 0, NULL);
+    }
     dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)signo, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(s, ^{
       web_push_event(WEB_EV_SIGNAL, 0, token, (uint32_t)signo, 0, NULL, 0);
@@ -212,6 +220,8 @@ int32_t plat_watch_signal(int32_t signo, uint32_t token) {
 
 static struct termios saved_termios;
 static int saved_fd = -1;
+// The app was told to end while the terminal took nothing: what it has not read is dropped, not waited for.
+static bool write_given_up;
 static char crash_bytes[512];
 static size_t crash_len;
 static int crash_fd = -1;
@@ -238,7 +248,8 @@ int32_t plat_tty_raw(int32_t fd) {
 }
 
 void plat_tty_restore(int32_t fd) {
-    if (saved_fd >= 0) tcsetattr(fd, TCSADRAIN, &saved_termios);
+    if (write_given_up) tcflush(fd, TCOFLUSH);
+    if (saved_fd >= 0) tcsetattr(fd, write_given_up ? TCSANOW : TCSADRAIN, &saved_termios);
 }
 
 int32_t plat_tty_size(int32_t fd, PlatWinsize *out) {
@@ -308,18 +319,33 @@ int64_t plat_write(int32_t fd, const uint8_t *buf, size_t len) {
     }
 }
 
-// Waits until a write to `fd` can go on, at most `ms`; false when it still cannot. macOS's poll() answers POLLNVAL at
-// once for /dev/tty, so a loop around it would spin for as long as the terminal does not read. select() works there.
-static bool writable_within(int32_t fd, int ms) {
-    if (fd >= FD_SETSIZE) {
-        struct pollfd p = {.fd = fd, .events = POLLOUT};
-        return poll(&p, 1, ms) > 0;
+// How long a write still waits for the terminal once a signal asked the app to end.
+#define QUIT_GRACE_MS 500
+
+static int64_t mono_ms(void) { return (int64_t)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000); }
+
+// Waits until a write to `fd` can go on; false when it should be given up. A terminal that takes nothing for a while is
+// slow, not gone: one that is gone fails the write. Only a parent that is gone, or a signal to end, stops the wait.
+// This is select() because macOS's poll() answers POLLNVAL at once for /dev/tty, and a loop around it would spin.
+static bool wait_writable(int32_t fd) {
+    int64_t give_up_at = 0;
+    while (!write_given_up) {
+        if (fd >= FD_SETSIZE || quit_queue >= FD_SETSIZE) return false;
+        fd_set room, quit;
+        FD_ZERO(&room);
+        FD_SET(fd, &room);
+        FD_ZERO(&quit);
+        int64_t ms = 1000;
+        if (give_up_at) ms = MAX(give_up_at - mono_ms(), 0);
+        else if (quit_queue >= 0) FD_SET(quit_queue, &quit);
+        struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = (int)(ms % 1000 * 1000)};
+        int n = select(MAX(fd, quit_queue) + 1, &quit, &room, NULL, &tv);
+        if (n < 0 && errno != EINTR) return false;
+        if (n > 0 && FD_ISSET(fd, &room)) return true;
+        if (n > 0) give_up_at = mono_ms() + QUIT_GRACE_MS;
+        else if (n == 0 && (give_up_at || getppid() == 1)) write_given_up = true;
     }
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(fd, &set);
-    struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = ms % 1000 * 1000};
-    return select(fd + 1, NULL, &set, NULL, &tv) > 0;
+    return false;
 }
 
 int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len) {
@@ -332,9 +358,7 @@ int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len) {
         }
         if (r < 0 && errno == EINTR) continue;
         if (r < 0 && errno == EAGAIN) {
-            // A terminal that takes nothing for a while is slow, not gone: one that is gone fails the write, and a
-            // parent that is gone ends the wait.
-            if (!writable_within(fd, 1000) && getppid() == 1) return -EAGAIN;
+            if (!wait_writable(fd)) return -EAGAIN;
             continue;
         }
         return r < 0 ? -errno : -EIO;

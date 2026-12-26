@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 
 import { describe, expect, test } from 'vitest';
@@ -100,3 +101,30 @@ test('a terminal that reads nothing for a while costs no CPU, and gets the frame
   app.resume();
   await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 2000);
 });
+
+// While a write waits for the terminal the main loop does not run, so the signal has to end the wait itself. The pty
+// reports no exit while nobody reads it: the process table says whether the app is gone.
+for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+  test(`${signal} ends an app whose terminal reads nothing`, async () => {
+    const file = document('notes.md', `# Before\n${'text\n\n'.repeat(400)}`);
+    const app = start(file);
+    await app.settle();
+
+    app.pause();
+    for (let i = 0; i < 12; i++) {
+      app.wheel(300, 300, 'down', 3);
+      await sleep(40);
+    }
+    fs.writeFileSync(file, `# After\n${'other\n\n'.repeat(400)}`);
+    await sleep(700);
+    process.kill(app.pid, signal);
+
+    await expect.poll(() => processState(app.pid), { timeout: 3000 }).toMatch(/^Z?$/);
+    app.resume();
+  });
+}
+
+/** The first letter of the process's state in `ps`, or nothing once it is gone. */
+function processState(pid: number): string {
+  return spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().slice(0, 1);
+}
