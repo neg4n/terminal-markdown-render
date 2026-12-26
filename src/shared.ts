@@ -1,31 +1,18 @@
-import fs from "node:fs";
-
 import { nativeTheme, protocol } from "@zenbu-labs/pixel/electron";
 
-import { likelyNeeds } from "./code-fences";
+import { authority, isPaneAuthority } from "./authority";
+import type { PaneAuthority } from "./authority";
 import { createDiagrams } from "./diagrams";
+import { DIAGRAM_WINDOW, LEXER_WINDOW } from "./electron-windows";
 import type { Diagrams } from "./diagrams";
 import { createHighlighter } from "./highlight";
 import type { Highlighter } from "./highlight";
 import { SCHEME } from "./local-files";
-import { MAX_MARKDOWN_BYTES, servingProblem } from "./notice";
 import type { ColorScheme } from "./scheme";
-import { decodeSource } from "./source";
+import { startWindowsFor } from "./warm";
 
-// The host part of a pane's URLs. Besides routing, it keeps panes apart where Chromium keys state by host, such as
-// the page zoom pixel sets when a terminal moves to another display or the user presses ctrl and +.
-export type PaneAuthority = string & { readonly __brand: "PaneAuthority" };
-
-function isPaneAuthority(value: string): value is PaneAuthority {
-  return /^(local|p[1-9][0-9]*)$/.test(value);
-}
-
-function authority(value: string): PaneAuthority {
-  if (!isPaneAuthority(value)) throw new Error(`not a pane authority: ${value}`);
-  return value;
-}
-
-export const LOCAL = authority("local");
+export { LOCAL } from "./authority";
+export type { PaneAuthority } from "./authority";
 
 export type ServePath = (pathname: string) => Response | Promise<Response>;
 
@@ -39,8 +26,8 @@ export interface Shared {
 }
 
 export function startShared(): Shared {
-  const highlighter = createHighlighter();
-  const diagrams = createDiagrams();
+  const highlighter = createHighlighter(LEXER_WINDOW);
+  const diagrams = createDiagrams(DIAGRAM_WINDOW);
   const routes = new PaneRoutes();
   protocol.handle(SCHEME, routes.handle);
   let panes = 0;
@@ -52,18 +39,10 @@ export function startShared(): Shared {
       nativeTheme.themeSource = scheme;
     }),
     nextAuthority: () => authority(`p${++panes}`),
-    // The hidden windows take most of a second to start.
     warmFor(file) {
       void startWindowsFor(file, highlighter, diagrams).catch(() => {});
     },
   };
-}
-
-async function startWindowsFor(target: string, highlighter: Highlighter, diagrams: Diagrams): Promise<void> {
-  if (await servingProblem(target, MAX_MARKDOWN_BYTES)) return;
-  const needs = likelyNeeds(decodeSource(await fs.promises.readFile(target)));
-  if (needs.highlight) highlighter.start();
-  if (needs.diagram) diagrams.start();
 }
 
 export class PaneRoutes {

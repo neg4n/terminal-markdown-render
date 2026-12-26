@@ -2,16 +2,18 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createRoot, makeTheme } from "@zenbu-labs/pixel";
-import type { Rgba, RootOptions, TerminalColors } from "@zenbu-labs/pixel";
+import type { Rgba, RootOptions, TerminalColors, WebViewHandle } from "@zenbu-labs/pixel";
 import { clipboard, net, shell } from "@zenbu-labs/pixel/electron";
 
 import { tidyPaints } from "./frames";
 import { History } from "./history";
 import { commandFor } from "./keys";
-import { LocalFiles, SCHEME } from "./local-files";
+import { LocalFiles } from "./local-files";
 import { NOT_FOUND, noticePage, readFailure, servingProblem } from "./notice";
 import type { Notice } from "./notice";
 import { PageCalls } from "./page-calls";
+import { PAGE_HEADERS } from "./page-headers";
+import type { PagePort } from "./page-calls";
 import { parsePageLink } from "./page-links";
 import type { PageLink } from "./page-links";
 import type { TtyPath } from "./pane-link";
@@ -49,18 +51,6 @@ export interface Pane {
 const CLICK_MS = 1000;
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const SCROLL_INPUTS = new Set(["mouseWheel", "rawKeyDown", "mouseUp"]);
-
-const CSP = [
-  "default-src 'none'",
-  "script-src 'none'",
-  "style-src 'unsafe-inline'",
-  "font-src data:",
-  `img-src ${SCHEME}: https: http: data:`,
-  `media-src ${SCHEME}: https: http: data:`,
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join("; ");
 
 // Everything one preview owns is released in one place, when pixel reports its root stopped, whoever stopped it.
 export function openPane(spec: PaneSpec, shared: Shared): Pane {
@@ -124,7 +114,7 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
       onOpenWindow: ({ url }) => (keepInPane(url) ? "navigate" : "deny"),
     });
     tidyPaints(view.webContents);
-    page = new PageCalls(view);
+    page = new PageCalls(electronPage(view));
     history = new History(view.webContents.navigationHistory, page);
     scroll = new ScrollSync(page, editors, () => preview.realFile);
     taken.push(() => scroll.close());
@@ -263,6 +253,24 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
   }
 }
 
+function electronPage(view: WebViewHandle): PagePort {
+  return {
+    // webContents.executeJavaScript holds a call until the page and its images have loaded, so calls go to the main
+    // frame, which runs them at once.
+    run: (script) => view.webContents.mainFrame.executeJavaScript(script),
+    reload: () => view.reload(),
+    isLoading: () => view.webContents.isLoading(),
+    onDocumentStarted(listener) {
+      view.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+        if (isMainFrame && !isSameDocument) listener();
+      });
+    },
+    onDocumentParsed(listener) {
+      view.webContents.on("dom-ready", listener);
+    },
+  };
+}
+
 function terminalOptions(terminal: PaneTerminal): Pick<RootOptions, "tty" | "sessionEnv"> {
   switch (terminal.kind) {
     case "inherited":
@@ -277,17 +285,8 @@ function terminalOptions(terminal: PaneTerminal): Pick<RootOptions, "tty" | "ses
   }
 }
 
-// no-store keeps Chromium from answering a traversal from a cache, so every visit is served here, where its generation
-// is minted.
 function htmlResponse(html: string, status: number): Response {
-  return new Response(html, {
-    status,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": CSP,
-      "cache-control": "no-store",
-    },
-  });
+  return new Response(html, { status, headers: PAGE_HEADERS });
 }
 
 function pageColors(terminal: TerminalColors): PageColors {

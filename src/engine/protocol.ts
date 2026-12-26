@@ -8,6 +8,9 @@
 // - sync:  prompt("tmdr-sync", JSON.stringify({ op, args })) returns '{"ok":<result>}' or '{"err":"<message>"}'.
 // - event: the runtime evaluates __tmdr.dispatch([{ event, payload }, ...]) in the engine view, in order.
 // - file bytes: fetch("tmdr://engine/fs?path=<percent-encoded absolute path>") answers with the file's bytes, or 404.
+//
+// A failed file operation's error message starts with its errno name and a colon, as Node's messages do
+// ("ENOENT: no such file or directory, stat '/a/b.md'"); src/engine/native.ts turns that name into the error's `code`.
 
 import type { ColorScheme } from "../scheme";
 
@@ -74,6 +77,7 @@ export type WorkerKind = "lexer" | "mermaid";
 export interface Calls {
   /** First call of the engine. The runtime answers once it has the terminal's colours. */
   ready(): Boot;
+  /** Writes the line and a newline to stderr, as it is. */
   log(line: string): void;
   /** Ends the process with this exit code after resetting the terminal. */
   quit(code: number): void;
@@ -88,7 +92,10 @@ export interface Calls {
   "fs.watchFile"(id: number, path: string, intervalMs: number): void;
   "fs.unwatch"(id: number): void;
 
-  /** Evaluates a script in the page view's isolated world and resolves with its value. */
+  /**
+   * Evaluates a script, a JavaScript expression, in the page view's isolated world and resolves with its value as
+   * JSON; when the value is a promise, with the value it settles to.
+   */
   "page.eval"(script: string): unknown;
   "page.load"(url: string): void;
   "page.reload"(): void;
@@ -102,6 +109,7 @@ export interface Calls {
 
   /** Opens a hidden worker view on a secure origin with the embedded script of this kind; resolves when it is ready. */
   "worker.open"(id: number, kind: WorkerKind): void;
+  /** Evaluates an expression in the worker view and resolves with its value, as page.eval does. */
   "worker.eval"(id: number, script: string): unknown;
   "worker.close"(id: number): void;
 
@@ -130,6 +138,7 @@ export interface SyncCalls {
   /** The canonical path, or an FsError. */
   "fs.realpath"(path: string): string;
   "fs.readdir"(path: string): string[];
+  /** Creates the directory and any missing parent, with this mode; an existing directory is no error. */
   "fs.mkdir"(path: string, mode: number): void;
   "fs.unlink"(path: string): void;
   "history.get"(): { active: number; urls: string[] };
@@ -143,8 +152,11 @@ export interface Events {
   serve: { task: number; url: string };
   /** The page view wants to navigate. Answer with nav.decide. */
   "nav.asked": { nav: number; url: string; kind: NavKind; newWindow: boolean };
+  /** A navigation of the page view to another document started; a same-document one sends nav.inPage only. */
   "nav.started": Record<string, never>;
   "nav.committed": { url: string };
+  /** A navigation of the page view to another document failed or was cancelled before it committed. */
+  "nav.failed": { url: string };
   "nav.inPage": { url: string };
   "page.ready": { url: string };
   "page.loaded": Record<string, never>;
@@ -177,8 +189,8 @@ export const SYNC_CALLS = [
 ] as const satisfies readonly (keyof SyncCalls)[];
 
 export const EVENTS = [
-  "serve", "nav.asked", "nav.started", "nav.committed", "nav.inPage", "page.ready", "page.loaded", "page.restored",
-  "command", "input", "colors", "fs.changed", "sync.connected", "sync.line", "sync.closed", "worker.gone",
+  "serve", "nav.asked", "nav.started", "nav.committed", "nav.failed", "nav.inPage", "page.ready", "page.loaded",
+  "page.restored", "command", "input", "colors", "fs.changed", "sync.connected", "sync.line", "sync.closed", "worker.gone",
 ] as const satisfies readonly (keyof Events)[];
 
 // A name added to Calls, SyncCalls or Events but not to its list above fails the type check here.

@@ -2,3 +2,4 @@ node_modules
 dist
 coverage
 .e2e
+native/gen

@@ -18,3 +18,7 @@ export const MORE_ID = pageId("more");
 
 // On <html> while the history holds more than one document, which is when the header shows its tabs.
 export const TRAIL_CLASS = "trail";
+
+// On the outline entry of the section at the top of the view. Chromium styles that entry with :target-current; WebKit
+// has no such pseudo-class, so the native runtime's page script sets this class instead.
+export const CURRENT_SECTION_CLASS = "target-current";

@@ -14,7 +14,18 @@ export function diagramImage(svg: string): string | null {
   const sizedRootTag = sizedRoot(root[1] ?? "", root[2] ?? "");
   if (sizedRootTag === null) return null;
   const sized = sizedRootTag + svg.slice(root[0].length);
-  return `<img alt="Mermaid diagram" src="data:image/svg+xml;base64,${Buffer.from(sized, "utf8").toString("base64")}">`;
+  return `<img alt="Mermaid diagram" src="data:image/svg+xml;base64,${utf8Base64(sized)}">`;
+}
+
+// btoa over the UTF-8 bytes, in slices small enough for String.fromCharCode's argument list, so this runs in Node and
+// in the engine's WebKit view alike.
+function utf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+  }
+  return btoa(binary);
 }
 
 // Mermaid gives the root `width="100%"` and a max-width style, which as an image has no size of its own.

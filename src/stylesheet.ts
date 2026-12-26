@@ -1,4 +1,4 @@
-import { TRAIL_CLASS } from "./page-ids";
+import { CURRENT_SECTION_CLASS, TRAIL_CLASS } from "./page-ids";
 import type { PageColors } from "./render";
 
 const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
@@ -6,6 +6,9 @@ const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
 const TEXT_WIDTH = 860;
 const SIDE_PADDING = 36;
 const HEADER_GAP = 50;
+// A browser drops a rule whose selector list holds a pseudo-class it does not know, so each way of naming the current
+// outline entry gets rules of its own.
+const CURRENT_ENTRY = [":target-current", `.${CURRENT_SECTION_CLASS}`];
 
 export function stylesheet(colors: PageColors): string {
   const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan, scheme } = colors;
@@ -88,10 +91,13 @@ export function stylesheet(colors: PageColors): string {
   .outline:not(:has(li:nth-child(8))) .outline-filter { display: none; }
   .outline ul { scroll-target-group: auto; list-style: none; margin: 0; padding: 0; } .outline li { position: relative; } .outline li + li { margin-top: 0; }
   .outline a[href] { display: block; padding: 6px 8px; border-radius: 6px; color: ${fg}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .outline a[href]:hover, .outline a[href]:target-current { background: ${field}; text-decoration: none; }
-  .outline a[href]:target-current { font-weight: 600; }
-  .outline li:has(> a:target-current)::before { content: ""; position: absolute; left: -8px; top: calc(50% - 12px); width: 4px; height: 24px; border-radius: 6px; background: ${accent}; }
-  .outline-level-2 a[href] { padding-left: 24px; } .outline-level-3 a[href] { padding-left: 40px; } .outline-level-4 a[href] { padding-left: 56px; }
+  .outline a[href]:hover { background: ${field}; text-decoration: none; }
+${CURRENT_ENTRY.map(
+  (current) =>
+    `  .outline a[href]${current} { background: ${field}; text-decoration: none; font-weight: 600; }
+  .outline li:has(> a${current})::before { content: ""; position: absolute; left: -8px; top: calc(50% - 12px); width: 4px; height: 24px; border-radius: 6px; background: ${accent}; }
+`,
+).join("")}  .outline-level-2 a[href] { padding-left: 24px; } .outline-level-3 a[href] { padding-left: 40px; } .outline-level-4 a[href] { padding-left: 56px; }
   .outline-level-5 a[href] { padding-left: 72px; } .outline-level-6 a[href] { padding-left: 88px; }
   .footnotes { font-size: 0.85em; color: ${muted}; border-top: 1px solid ${hairline}; margin-top: 2em; padding-top: 1em; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

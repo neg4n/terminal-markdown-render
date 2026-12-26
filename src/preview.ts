@@ -157,6 +157,14 @@ export class Preview {
     this.#scroll.restore();
   }
 
+  // WebKit brought a document back from its page cache without asking for it, so it shows the file as it was when the
+  // user left. It is served again, with a fresh generation; WebKit keeps the scroll offset across the reload.
+  restored(): void {
+    if (this.#closed) return;
+    this.leaving();
+    this.#page.reload();
+  }
+
   coloursChanged(): void {
     if (this.#closed) return;
     void this.#reload({ after: "colours" });

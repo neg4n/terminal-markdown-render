@@ -1,13 +1,28 @@
-import type { BrowserWindow } from "@zenbu-labs/pixel/electron";
-
 import { logLine } from "./log";
 import { queueCalls, retryOnce, TimedOut, timeLimit } from "./queue";
+
+// A hidden page that runs scripts: an Electron BrowserWindow in the Electron app, a worker view of the native runtime
+// in the engine.
+export interface WindowPort {
+  // Starts opening a window. ready resolves once its page can run scripts, and rejects when it cannot start.
+  open(): OpenedWindow;
+}
+
+export interface OpenedWindow {
+  readonly ready: Promise<ScriptRunner>;
+  // Idempotent. Closes the window, open or still starting.
+  close(): void;
+}
+
+export interface ScriptRunner {
+  // Resolves with the script's value, a promise's value once it settles.
+  run(script: string): Promise<unknown>;
+}
 
 export interface WindowJob<Input, Output> {
   says: { off: string; timedOut: string };
   doing: { startingUp: string; calling: string };
-  open(): BrowserWindow;
-  load(window: BrowserWindow): Promise<Electron.WebContents>;
+  window: WindowPort;
   startUpMs: number;
   callMs: number;
   script(input: Input): string;
@@ -25,24 +40,16 @@ export interface HiddenWindow<Input, Output> {
   call(input: Input): Promise<Output | null>;
 }
 
-interface Opened {
-  window: BrowserWindow;
-  ready: Promise<Electron.WebContents>;
-}
-
 class StartUpTimedOut extends Error {
   override name = "StartUpTimedOut";
 }
 
 export function hiddenWindow<Input, Output>(job: WindowJob<Input, Output>): HiddenWindow<Input, Output> {
-  let opened: Opened | null = null;
+  let opened: OpenedWindow | null = null;
   let off = false;
-  const open = (): Opened => {
-    const window = job.open();
-    return { window, ready: job.load(window) };
-  };
+  const open = (): OpenedWindow => job.window.open();
   const discard = (): void => {
-    if (opened && !opened.window.isDestroyed()) opened.window.destroy();
+    opened?.close();
     opened = null;
   };
   const once = async (input: Input): Promise<Output> => {
@@ -52,7 +59,7 @@ export function hiddenWindow<Input, Output>(job: WindowJob<Input, Output>): Hidd
       throw error instanceof TimedOut ? new StartUpTimedOut(error.message) : error;
     });
     const script = job.script(input);
-    const call = (): Promise<unknown> => page.executeJavaScript(script);
+    const call = (): Promise<unknown> => page.run(script);
     const answered = await timeLimit(call, job.callMs, discard, job.doing.calling);
     return job.read(answered, input);
   };

@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 import { decodePath, hasMarkdownExtension, resolveLocal } from "./paths";
-import type { PaneAuthority } from "./shared";
+import type { PaneAuthority } from "./authority";
 
 export const SCHEME = "md";
 
