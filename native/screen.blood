@@ -13,6 +13,23 @@ pub const HOLD_MAX_MS: f64 = 3000.0
 /// A sequence cut off for this long is what was typed (a lone ESC).
 pub const INPUT_SETTLE_MS: f64 = 50.0
 
+/// Rows [y0, y1) in CSS pixels; none when y1 <= y0.
+@derive(Copy, Eq)
+pub struct CssRows { pub y0: f64, pub y1: f64 }
+
+pub fn CssRows.empty() -> CssRows { CssRows { y0: 0.0, y1: 0.0 } }
+
+pub fn CssRows.none(r: CssRows) -> bool { r.y1 <= r.y0 }
+
+/// The rows from the first of either to the last of either.
+pub fn CssRows.join(a: CssRows, b: CssRows) -> CssRows {
+    if a.none() { return b }
+    if b.none() { return a }
+    CssRows { y0: std.f64.min(a.y0, b.y0), y1: std.f64.max(a.y1, b.y1) }
+}
+
+pub fn CssRows.shared(a: CssRows, b: CssRows) -> CssRows { CssRows { y0: std.f64.max(a.y0, b.y0), y1: std.f64.min(a.y1, b.y1) } }
+
 pub struct Screen {
     pub active: bool
     pub term: Terminal
@@ -40,6 +57,9 @@ pub struct Screen {
     pub snap_sy: f64
     /// The page changed in a way that may have changed rows off screen too: cached images are stale.
     pub change: bool
+    /// The rows that changed when `dirty` is all that is set: of the document, and of the pane.
+    pub part_doc: CssRows
+    pub part_pane: CssRows
     /// What the page last said about its layout: the bottom of the pinned header and the largest offset, in CSS
     /// pixels, and whether a popover is open.
     pub pin_css: f64
@@ -113,6 +133,8 @@ pub fn Screen.inactive() -> Screen {
         snap_sx: -1.0
         snap_sy: -1.0
         change: false
+        part_doc: CssRows.empty()
+        part_pane: CssRows.empty()
         pin_css: 0.0
         max_sy: 0.0
         popover: false
@@ -225,18 +247,41 @@ priv fn App.page_state(mut app: App, json: str, position: bool) {
 }
 
 /// The page painted (page.js's dirt). `kind` says what changed: "scroll" the root scroller only, which needs no frame
-/// once one shows that offset; "hover" what the pointer is over (the rows on screen); else anything.
+/// once one shows that offset; "rows" the rows y0 to y1 of the view and nothing else; else anything.
 pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
     let kind = json_field_str(json, "kind")
     let scroll = kind == "scroll"
     app.page_state(json, !scroll || app.screen.wheel_pending == 0)
-    if !scroll { app.screen.dirty = true }
-    if kind != "scroll" && kind != "hover" { app.screen.change = true }
+    if kind == "rows" {
+        app.rows_changed(json)
+    } else if !scroll {
+        app.screen.dirty = true
+        app.screen.change = true
+    }
     // A scroll the page reports is one no wheel call made: a key, a link, a selection. It may still be moving.
-    if kind != "hover" { app.screen.ahead.disturb(Web.now_ms(), !scroll) }
+    if kind != "rows" { app.screen.ahead.disturb(Web.now_ms(), !scroll) }
     app.screen.painted = true
     app.screen.trailing = true
     app.screen.last_dirt = Web.now_ms()
+}
+
+/// Rows y0 to y1 of the view changed and nothing else did: a frame of those on screen. Rows of the document are kept as
+/// such, since a scroll may come before that frame; those of an open popover, the pinned header or what floats below it
+/// stay where they are in the pane.
+priv fn App.rows_changed(mut app: App, json: str) {
+    let rows = CssRows { y0: json_field_f64(json, "y0", 0.0), y1: json_field_f64(json, "y1", 0.0) }
+    if rows.none() { return }
+    app.screen.dirty = true
+    let y = json_field_f64(json, "sy", 0.0)
+    let float = CssRows { y0: app.screen.float_css.y, y1: app.screen.float_css.y + app.screen.float_css.h }
+    if app.screen.popover || rows.y0 < app.screen.pin_css || !rows.shared(float).none() { app.screen.part_pane = app.screen.part_pane.join(rows) }
+    if app.screen.popover { return }
+    let doc = CssRows { y0: rows.y0 + y, y1: rows.y1 + y }
+    app.screen.part_doc = app.screen.part_doc.join(doc)
+    // A strip on its way may hold them as they were.
+    let k = app.whole_scale().to_f64()
+    let strip = app.screen.ahead
+    if strip.request != 0 && doc.y0 * k < (strip.doc + strip.rows.to_i64()).to_f64() && strip.doc.to_f64() < doc.y1 * k { app.screen.ahead.gen += 1 }
 }
 
 /// The page view leaves its document (a link, history, a reload, the page cache): no frame until page.present.
@@ -561,9 +606,7 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
     if !root {
         // A nested scroller moved: its rows changed, here and in any cached image of them.
         app.page_state(json, true)
-        app.screen.dirty = true
-        app.screen.change = true
-        app.screen.ahead.disturb(Web.now_ms(), true)
+        app.rows_changed(json)
         app.screen.predict_ok = false
     } else if predicted && actual != expected {
         app.perf("wheel-mispredicted expected=$expected actual=$actual")
