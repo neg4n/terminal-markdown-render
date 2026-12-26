@@ -1,7 +1,7 @@
 /// tmdr: previews a Markdown file in this terminal pane.
 namespace tmdr
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process } {
     let args = std.os.args()
     provide { Web, Plat, Assets } {
         if args.len() > 0 && args[0] == "--smoke" { return smoke() }
@@ -19,7 +19,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
 }
 
 /// `tmdr <file>` and the flags of src/cli.ts.
-pub fn cli(args: Vec<str>) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+pub fn cli(args: Vec<str>) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let cl = parse_command_line(args) catch { f => { return cli_fail("${f.message}\n\n${USAGE.trim_end()}") } }
     if cl.skill {
         print_out(asset_text(.Skill))
@@ -39,8 +39,18 @@ pub fn cli(args: Vec<str>) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys
         if !valid_size(raw) { return cli_fail("invalid --size $raw (fraction between 0.2 and 0.95)") }
     }
     let stdout_tty = Plat.isatty(1) == 1
-    if cl.split is .Some(_) || !stdout_tty { return cli_fail("opening a new pane (--split, or stdout not a terminal) is not implemented yet in the native runtime") }
+    if cl.split is .Some(_) || !stdout_tty {
+        // The new pane runs this binary on the file, and this process ends.
+        let me = std.sys.Process.self_path() catch { e => { return cli_fail("cannot find this program's path: ${e.kind.message()}") } }
+        let size: Option<f64> = if cl.size is .Some(raw) { .Some(size_value(raw)) } else { .None }
+        let direction = if cl.split is .Some(d) { d } else { "right" }
+        open_pane(EnvView.of_process(), [me, file], direction, size) catch { f => { return cli_fail(f.message) } }
+        return 0
+    }
     if cl.size is .Some(_) { return cli_fail("--size needs --split, without it the preview takes over this pane") }
+    // As src/cli.ts's imageProblem, before the terminal is taken; PIXEL_RENDERER and PIXEL_SKIP_GRAPHICS_CHECK skip it.
+    let env = EnvView.of_process()
+    if !env.set("PIXEL_RENDERER") && !env.set("PIXEL_SKIP_GRAPHICS_CHECK") && tmux_passthrough_off(env) { return cli_fail(TMUX_MESSAGE) }
     preview(file)
 }
 

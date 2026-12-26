@@ -107,6 +107,12 @@ pub fn json_string(json: str) -> str {
     c.as_str() ?? ""
 }
 
+pub fn json_field_bool(json: str, key: str) -> bool {
+    let src = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(src)
+    c.bool_or(key, false) ?? false
+}
+
 pub fn json_field_f64(json: str, key: str, fallback: f64) -> f64 {
     let src = std.bytes.of_str(json)
     let c = std.json.Cursor.new(src)

@@ -6,7 +6,6 @@ pub fn App.deadline(app: App, now: f64) -> u32 {
     let wait = app.watches.deadline(now, 1000.0)
     if app.sync.has_output() { wait = std.f64.min(wait, 10.0) }
     wait = std.f64.min(wait, app.screen_deadline(now))
-    if !app.engine_ready && app.ready_answered_at > 0.0 { wait = std.f64.min(wait, ENGINE_SETTLE_MS) }
     wait.to_u32() + 1
 }
 

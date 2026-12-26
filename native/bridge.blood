@@ -5,28 +5,28 @@ namespace tmdr
 
 @derive(Copy, Eq)
 pub enum Op {
-    Ready, Log, Quit, DumpWrite,
+    Ready, Listening, Log, Quit, DumpWrite,
     FsStat, FsLstat, FsWatchDir, FsWatchFile, FsUnwatch,
     PageEval, PageLoad, PageReload, PageGoTo,
     NavDecide,
     ServeHtml, ServeFile, ServeStopped,
     WorkerOpen, WorkerEval, WorkerClose,
     SyncListen, SyncSend, SyncDrop, SyncClose,
-    KeysTable, KeysTyping,
+    KeysTable,
     SchemeSet, TitleSet, ClipboardWrite, OpenExternal, OpenReveal,
     FsExists, FsStatSync, FsRealpath, FsReaddir, FsMkdir, FsUnlink, HistoryGet, ProcAlive,
 }
 
 pub fn all_ops() -> Vec<Op> {
     [
-        Op.Ready, Op.Log, Op.Quit, Op.DumpWrite,
+        Op.Ready, Op.Listening, Op.Log, Op.Quit, Op.DumpWrite,
         Op.FsStat, Op.FsLstat, Op.FsWatchDir, Op.FsWatchFile, Op.FsUnwatch,
         Op.PageEval, Op.PageLoad, Op.PageReload, Op.PageGoTo,
         Op.NavDecide,
         Op.ServeHtml, Op.ServeFile, Op.ServeStopped,
         Op.WorkerOpen, Op.WorkerEval, Op.WorkerClose,
         Op.SyncListen, Op.SyncSend, Op.SyncDrop, Op.SyncClose,
-        Op.KeysTable, Op.KeysTyping,
+        Op.KeysTable,
         Op.SchemeSet, Op.TitleSet, Op.ClipboardWrite, Op.OpenExternal, Op.OpenReveal,
         Op.FsExists, Op.FsStatSync, Op.FsRealpath, Op.FsReaddir, Op.FsMkdir, Op.FsUnlink, Op.HistoryGet, Op.ProcAlive,
     ]
@@ -36,6 +36,7 @@ pub fn all_ops() -> Vec<Op> {
 pub fn Op.name(op: Op) -> str {
     match op {
         .Ready => "ready"
+        .Listening => "listening"
         .Log => "log"
         .Quit => "quit"
         .DumpWrite => "dump.write"
@@ -60,7 +61,6 @@ pub fn Op.name(op: Op) -> str {
         .SyncDrop => "sync.drop"
         .SyncClose => "sync.close"
         .KeysTable => "keys.table"
-        .KeysTyping => "keys.typing"
         .SchemeSet => "scheme.set"
         .TitleSet => "title.set"
         .ClipboardWrite => "clipboard.write"
@@ -114,6 +114,11 @@ priv fn answer_call(mut app: App, call: u64, json: str) -> Reply needs { Web, Pl
             app.ready_call = call
             app.answer_ready()
             .Later
+        }
+        .Listening => {
+            // The events held since start-up go out at the end of this turn, in order.
+            app.engine_ready = true
+            .Ok("null")
         }
         .Log => {
             app.log(m.str_arg(0)?)
@@ -234,10 +239,6 @@ priv fn answer_call(mut app: App, call: u64, json: str) -> Reply needs { Web, Pl
                 UnknownKey { name } => return .Err("keys.table: $name")
                 BadCall { why } => return .Err(why)
             }
-            .Ok("null")
-        }
-        .KeysTyping => {
-            app.keys.set_typing(m.bool_arg(0)?)
             .Ok("null")
         }
         .SchemeSet => {

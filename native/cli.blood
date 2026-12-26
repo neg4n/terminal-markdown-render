@@ -111,11 +111,16 @@ pub fn valid_split(raw: str) -> bool {
     raw == "right" || raw == "left" || raw == "down" || raw == "up"
 }
 
-/// Number(raw) between 0.2 and 0.95.
-pub fn valid_size(raw: str) -> bool {
+/// Number(raw): 0 for blank text, -1 for what Number would read as NaN (always out of range here).
+pub fn size_value(raw: str) -> f64 {
     let bytes = std.bytes.of_str(raw)
     let trimmed = std.bytes.trim_ascii(bytes.view_of())
-    let value = if trimmed.len() == 0 { 0.0 } else { std.num.parse_f64_bytes(trimmed) ?? -1.0 }
+    if trimmed.len() == 0 { 0.0 } else { std.num.parse_f64_bytes(trimmed) ?? -1.0 }
+}
+
+/// Number(raw) between 0.2 and 0.95.
+pub fn valid_size(raw: str) -> bool {
+    let value = size_value(raw)
     value >= 0.2 && value <= 0.95
 }
 
