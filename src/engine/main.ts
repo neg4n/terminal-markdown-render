@@ -62,12 +62,11 @@ async function dump(port: Native, boot: Boot): Promise<void> {
   await port.call("quit", dumped.kind === "page" ? 0 : 1);
 }
 
-// Registers every listener before it returns, in the same task as the ready answer: the runtime holds the page's first
-// request until then and sends it right after.
+// Registers every listener, then says so with the listening call: the runtime holds every event, the page's first
+// request among them, until that call arrives.
 function openPreview(port: Native, boot: Boot): void {
   let colors: TerminalColors = boot.colors;
   let lastInput = 0;
-  let typingAsked = 0;
   // The URL the page view shows, so a link to a fragment of it is told from one to another document.
   let shownUrl: string | null = null;
 
@@ -122,14 +121,12 @@ function openPreview(port: Native, boot: Boot): void {
     shownUrl = url;
     page.closeOutline();
     history.paint();
-    askTyping();
     scroll.userScrolled();
     preview.wentTo(url);
   });
   port.on("page.ready", ({ url }) => {
     shownUrl = url;
     history.paint();
-    askTyping();
     preview.parsed(url);
   });
   port.on("page.loaded", () => preview.loaded());
@@ -144,15 +141,14 @@ function openPreview(port: Native, boot: Boot): void {
     preview.coloursChanged();
   });
   port.on("input", ({ kind }) => {
-    if (kind === "mouseUp" || kind === "rawKeyDown") {
-      lastInput = Date.now();
-      askTyping();
-    }
+    // Whether a text field has the focus goes from the page view to the runtime directly (page-native.ts).
+    if (kind === "mouseUp" || kind === "rawKeyDown") lastInput = Date.now();
     scroll.userScrolled();
   });
 
   tell("keys.table", chordTable(BINDINGS, commandFor));
   reportScheme();
+  tell("listening");
 
   // Whether the pane may show url. A link the user just clicked goes to the browser or the file manager instead;
   // a page that navigates on its own, such as a meta refresh, opens nothing.
@@ -192,15 +188,6 @@ function openPreview(port: Native, boot: Boot): void {
       case "malformed":
         return;
     }
-  }
-
-  // The page answers whether a text field has focus. A later question overrides an earlier answer, and a hung page
-  // answers false, so q always quits from it.
-  function askTyping(): void {
-    const asked = ++typingAsked;
-    void page.typing().then((answer) => {
-      if (asked === typingAsked) tell("keys.typing", answer);
-    });
   }
 
   function clickedJustNow(): boolean {

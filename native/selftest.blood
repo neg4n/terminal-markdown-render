@@ -116,6 +116,18 @@ const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" 
   const boot = await call("ready");
   await check("ready", () => { expect(boot.mode === "preview" && typeof boot.file === "string" && boot.pid > 0 && typeof boot.home === "string" && typeof boot.tmpdir === "string" && (boot.stateHome === null || typeof boot.stateHome === "string") && boot.colors.palette.length === 16 && /^#[0-9a-f]{6}$/.test(boot.colors.background), JSON.stringify(boot)); return { mode: boot.mode, pid: boot.pid }; });
   await check("log", () => call("log", "a line from the engine"));
+  await check("events wait for listening", async () => {
+    await call("page.load", "md://local" + boot.file.split("/").map(encodeURIComponent).join("/"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(T.events.length === 0, "sent before listening: " + JSON.stringify(T.events.map((e) => e.event)));
+    await call("listening");
+    const s = await event("serve");
+    await call("serve.html", s.task, 200, HEADERS, PAGE("a"));
+    await event("page.loaded");
+    const seen = T.events.map((e) => e.event);
+    for (const e of T.events) e.used = true;
+    return seen;
+  });
   const dir = boot.tmpdir + "/tmdr-selftest-" + boot.pid;
   await check("fs.mkdir", () => { expect(sync("fs.mkdir", dir + "/sub", 0o700) === null, "mkdir"); });
   await check("fs.exists", () => { expect(sync("fs.exists", dir) === true && sync("fs.exists", dir + "/nope") === false, "exists"); });
@@ -228,12 +240,10 @@ const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" 
     return { gpu };
   });
   await check("worker.open of an unknown kind", async () => { let m; try { await call("worker.open", 8, "nope"); } catch (e) { m = String(e.message || e); } expect(m, "resolved"); });
-  await check("keys.table, keys.typing", async () => {
+  await check("keys.table", async () => {
     await call("keys.table", [{ key: "q", ctrl: false, alt: false, shift: false, whileTyping: false, command: "quit" }, { key: "left", ctrl: false, alt: true, shift: false, whileTyping: true, command: "older" }, { key: "]", ctrl: true, alt: false, shift: false, whileTyping: true, command: "newer" }]);
     let m; try { await call("keys.table", [{ key: "hyper", ctrl: false, alt: false, shift: false, whileTyping: false, command: "quit" }]); } catch (e) { m = String(e.message || e); }
     expect(m && m.includes("hyper"), "an unknown key name was accepted");
-    await call("keys.typing", true);
-    await call("keys.typing", false);
   });
   await check("title.set, clipboard.write, open.external, open.reveal, dump.write", async () => {
     await call("title.set", "README.md");

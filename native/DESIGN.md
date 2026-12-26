@@ -589,7 +589,7 @@ I chose a script call over `scrollWheel:` because the call returns the new offse
 
 ### 7.4 Input
 
-- **Key.** The engine sends each chord with pixel's key name (`"q"`, `"left"`, `"["`); `keys.blood` turns the names into key codes once, and an unknown name fails the `keys.table` call, so a new binding cannot be dropped silently. Then `KeyTable.verdict(code, mods, kind)`. `Quit` → `app.exit = 0` in Blood, so `q` works while the engine is busy. `ToEngine{command}` → `Tell.Command`. `ToPage` → `Web.key` (an `NSEvent` keyDown/keyUp; option+left in a text field becomes a word move in AppKit's text system) and `Tell.Input{rawKeyDown}`, after which the engine asks `page.typing()` and sends `keys.typing`, as `askTyping` does today (a page that does not answer in 500 ms counts as not typing).
+- **Key.** The engine sends each chord with pixel's key name (`"q"`, `"left"`, `"["`); `keys.blood` turns the names into key codes once, and an unknown name fails the `keys.table` call, so a new binding cannot be dropped silently. Then `KeyTable.verdict(code, mods, kind)`. `Quit` → `app.exit = 0` in Blood, so `q` works while the engine is busy. `ToEngine{command}` → `Tell.Command`. `ToPage` → `Web.key` (an `NSEvent` keyDown/keyUp; option+left in a text field becomes a word move in AppKit's text system) and `Tell.Input{rawKeyDown}`. The typing flag comes from the page itself: `page.js` posts `{t:"typing"}` on focusin, focusout and before each dirt message, and Blood sets `KeyTable.typing` from it. (The first version had the engine ask `page.typing()` after each input and send `keys.typing`, as `askTyping` does in Electron; the answer raced WebKit's queue of input events, so a queued click could focus the filter after the answer, and a field hidden by escape kept the focus until after it.)
 - **Pointer.** Position ÷ scale → CSS pixels. Down, up and drag → `Web.pointer` with the click count Blood computed. Move → at most one in flight: `Web.pointer(move)` (the shim uses `_simulateMouseMove:`) and `Web.eval("pageNative.pointer(x, y)")`; the answer sets OSC 22. Hover repaints arrive as dirt from `mouseover`.
 - **Paste.** `Input.Paste{text}` → `Web.insert_text`. The clipboard is not touched.
 - **cmd+c** (when the terminal passes it) → `pageNative.selection()` → `plat_clipboard_write`.
@@ -609,7 +609,7 @@ Budget: 5 ms settle + ~1 ms of calls + 6–8 ms render + 2–5 ms patch and layo
 
 1. `Web.pointer(down, up)` → WebKit activates the link → `decidePolicyForNavigationAction` → `NavAsked{nav, url, kind: Link}` → `Tell.NavAsked`. The `Tell.Input{mouseUp}` of the same click is earlier in the same batch, so `clickedJustNow()` is true.
 2. Engine: `keepInPane(url)` unchanged. `md://copy/N` → `page.copiedText` → `clipboard.write`. `md://history/N` → `history.travel`. A local Markdown file → allow, `preview.leaving()`. Another local file → `open.reveal`. http, https, mailto → `open.external`. Then `nav.decide(nav, allow)` → `Web.decide`.
-3. Allowed: `Request` → `serve` → page → `ready`. A fragment link: no request; `NavInPage{url}` → `closeOutline`, `history.paint`, `askTyping`, `scroll.userScrolled`.
+3. Allowed: `Request` → `serve` → page → `ready`. A fragment link: no request; `NavInPage{url}` → `closeOutline`, `history.paint`, `scroll.userScrolled`.
 
 Navigations Blood started itself (`page.load`, `page.reload`, `page.goTo`) are allowed in the shim without a question. `target=_blank` arrives as `NavAsked{new_window: true}`; allow means load it in the same view.
 

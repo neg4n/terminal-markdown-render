@@ -274,12 +274,14 @@ priv fn App.device_attrs(mut app: App) needs { Web, Plat, std.sys.Env } {
             if m == "direct" { app.screen.term.medium = .Direct }
         }
         if app.screen.term.probe == .Unsupported {
-            app.screen.message = if app.screen.term.tmux { TMUX_MESSAGE.clone() } else { NO_GRAPHICS_MESSAGE.clone() }
+            // A tmux that blocks images was refused before the terminal was taken (cli); here the terminal outside
+            // did not answer the query, as src/cli.ts reports it.
+            app.screen.message = NO_GRAPHICS_MESSAGE.clone()
             if app.exit is .None { app.exit = .Some(1) }
             return
         }
         if app.screen.term.tmux {
-            app.screen.message = "tmux is not supported by the native runtime yet"
+            app.screen.message = TMUX_NOT_YET_MESSAGE.clone()
             if app.exit is .None { app.exit = .Some(1) }
             return
         }

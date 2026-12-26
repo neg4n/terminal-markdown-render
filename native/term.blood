@@ -10,6 +10,9 @@ pub const TERMINAL_RESET: str = "\u{1b}\\\u{1b}[?2026l\u{1b}_Ga=d,d=A,q=2\u{1b}\
 pub const TERMINAL_ENTER: str = "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?1003h\u{1b}[?1006h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[?2048h\u{1b}[>1u"
 
 pub const NO_GRAPHICS_MESSAGE: str = "this terminal cannot show images, because it has no Kitty graphics protocol.\nRun it in Ghostty, kitty, WezTerm or Rex."
+/// Images inside tmux need Kitty's Unicode placeholders (tmux knows nothing of images, so it neither moves nor
+/// clips them with the pane), and the presenter does not write them yet.
+pub const TMUX_NOT_YET_MESSAGE: str = "the native runtime cannot draw inside tmux yet: it needs Kitty's Unicode placeholders, which it does not write. Run it outside tmux."
 pub const TMUX_MESSAGE: str = "tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  set -g allow-passthrough on"
 
 pub const PROBE_ID: u32 = 4207
@@ -106,17 +109,25 @@ pub fn Terminal.enter(mut t: Terminal, now: f64) -> i32 needs { Plat, std.sys.En
     out.push("\u{1b}[?2031$$p\u{1b}[?1016$$p\u{1b}[?u")
     out.push(color_queries())
     out.push("\u{1b}[16t")
-    out.push("\u{1b}_Gi=$PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\")
+    // Inside tmux the Kitty queries go to the terminal outside it, which answers through tmux.
+    let graphics = "\u{1b}_Gi=$PROBE_ID,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\"
     if shm_rc == 0 {
-        out.push("\u{1b}_Gi=$SHM_PROBE_ID,a=q,t=s,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_shm).view_of())}\u{1b}\\")
+        graphics.push("\u{1b}_Gi=$SHM_PROBE_ID,a=q,t=s,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_shm).view_of())}\u{1b}\\")
     }
     if !t.probe_file.is_empty() {
-        out.push("\u{1b}_Gi=$FILE_PROBE_ID,a=q,t=t,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_file).view_of())}\u{1b}\\")
+        graphics.push("\u{1b}_Gi=$FILE_PROBE_ID,a=q,t=t,f=24,s=1,v=1;${b64(std.bytes.of_str(t.probe_file).view_of())}\u{1b}\\")
     }
+    out.push(if t.tmux { tmux_passthrough(graphics) } else { graphics })
     out.push("\u{1b}[>0q\u{1b}[c")
     t.colors_round = true
     let _ = t.write(out)
     0
+}
+
+/// A sequence for the terminal outside tmux: tmux passes a DCS `tmux;` with every ESC doubled through as it is,
+/// when allow-passthrough is on. pixel's graphics probe wraps its query the same way.
+pub fn tmux_passthrough(seq: str) -> str {
+    "\u{1b}Ptmux;${std.text.replace(seq, "\u{1b}", "\u{1b}\u{1b}")}\u{1b}\\"
 }
 
 pub fn b64(bytes: [u8]) -> str {
@@ -203,4 +214,8 @@ test "the reset bytes are pixel's" {
     assert TERMINAL_RESET.starts_with("\u{1b}\\\u{1b}[?2026l")
     assert TERMINAL_RESET.ends_with("\u{1b}[?25h\u{1b}[?1049l")
     assert color_queries().len() > 100
+}
+
+test "tmux passthrough doubles every ESC" {
+    assert tmux_passthrough("\u{1b}_Ga=q\u{1b}\\") == "\u{1b}Ptmux;\u{1b}\u{1b}_Ga=q\u{1b}\u{1b}\\\u{1b}\\"
 }

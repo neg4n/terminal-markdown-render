@@ -1,0 +1,270 @@
+/// Opening the preview in a new pane: `--split`, or a stdout that is not a terminal. As src/cli.ts does with pixel's
+/// terminal module: recognise the terminal from the environment, find the pane this command runs in, and split it
+/// with a command that re-runs this binary on the file. Rex, tmux and WezTerm are done; the other terminals pixel
+/// knows are recognised and refused with a message that says so.
+namespace tmdr
+
+/// The terminals pixel's detect() recognises, in the order it tries them.
+@derive(Copy, Eq)
+pub enum PaneHost { Herdr, Tmux, Tty7, Rex, Wezterm, Kitty, Cmux, Supacode, Thurm, Iterm2, Ghostty, Vscode }
+
+/// The name pixel gives the terminal, as messages show it.
+pub fn PaneHost.name(h: PaneHost) -> str {
+    match h {
+        .Herdr => "herdr"
+        .Tmux => "tmux"
+        .Tty7 => "tty7"
+        .Rex => "rex"
+        .Wezterm => "wezterm"
+        .Kitty => "kitty"
+        .Cmux => "cmux"
+        .Supacode => "supacode"
+        .Thurm => "thurm"
+        .Iterm2 => "iterm2"
+        .Ghostty => "ghostty"
+        .Vscode => "vscode"
+    }
+}
+
+/// What a lookup in the environment answers; `set` is JavaScript's truthiness of `env.NAME`.
+pub struct EnvView { pub vars: Map<str, str> }
+
+pub fn EnvView.of_process() -> EnvView needs { std.sys.Env } {
+    let vars: Map<str, str> = Map.new()
+    for (k, v) in std.sys.Env.vars() { vars.insert(k.clone(), v.clone()) }
+    EnvView { vars }
+}
+
+pub fn EnvView.get(e: EnvView, name: str) -> str {
+    if e.vars.get_view(name) is .Some(v) { return v.to_owned() }
+    ""
+}
+
+pub fn EnvView.set(e: EnvView, name: str) -> bool { !e.get(name).is_empty() }
+
+/// pixel's detect(): the first terminal whose test the environment passes.
+pub fn detect_terminal(env: EnvView) -> Option<PaneHost> {
+    let program = env.get("TERM_PROGRAM")
+    let term = env.get("TERM")
+    if env.set("HERDR_PANE_ID") { return .Some(.Herdr) }
+    if env.set("TMUX") { return .Some(.Tmux) }
+    if env.set("TTY7_PANE") || program == "tty7" { return .Some(.Tty7) }
+    if env.set("REX_BLOCK") || program == "rex" { return .Some(.Rex) }
+    if program == "WezTerm" || env.set("WEZTERM_PANE") { return .Some(.Wezterm) }
+    if std.text.contains(term, "kitty") || env.set("KITTY_WINDOW_ID") || env.set("KITTY_PID") { return .Some(.Kitty) }
+    if env.set("CMUX_SURFACE_ID") { return .Some(.Cmux) }
+    if env.set("SUPACODE_SURFACE_ID") || program == "supacode" { return .Some(.Supacode) }
+    if env.set("THURM_PANE_ID") && !env.set("GHOSTTY_RESOURCES_DIR") { return .Some(.Thurm) }
+    if env.set("ITERM_SESSION_ID") && (program.is_empty() || program == "iTerm.app") { return .Some(.Iterm2) }
+    if std.text.contains(term, "ghostty") || program == "ghostty" || env.set("GHOSTTY_RESOURCES_DIR") { return .Some(.Ghostty) }
+    if program == "vscode" || env.set("VSCODE_INJECTION") { return .Some(.Vscode) }
+    .None
+}
+
+/// Why no pane opened: the message cli.ts would print.
+pub struct CannotSplit { pub message: str }
+
+/// Runs a terminal's command line and answers its stdout. Failures read as Node's execFile errors do, since cli.ts
+/// prints those messages as they are.
+priv fn run_tool(bin: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CannotSplit } {
+    let cmd = std.sys.command(bin)
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    std.sys.timeout(mut cmd, 8000000000)
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => {
+            let code = match e.kind {
+                .NotFound => "ENOENT"
+                .Denied => "EACCES"
+                _ => "EIO"
+            }
+            fail CannotSplit { message: "spawn $bin $code" }
+        }
+    }
+    if out.status is .Code { code } {
+        if code == 0 && !out.timed_out { return out.stdout }
+    }
+    let line = bin.clone()
+    for a in args { line.push(" $a") }
+    fail CannotSplit { message: "Command failed: $line\n${out.stderr}" }
+}
+
+/// pixel's shellQuote: words of safe characters as they are, the rest in single quotes.
+pub fn shell_quote(argv: Vec<str>) -> str {
+    let out = ""
+    for i in 0..argv.len() {
+        if i > 0 { out.push(" ") }
+        let a = argv[i]
+        let plain = !a.is_empty()
+        for j in 0..a.len() {
+            let c = a.byte(j)
+            let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '/' || c == ':' || c == '=' || c == '+' || c == '@' || c == '%' || c == ','
+            if !ok { plain = false }
+        }
+        if plain {
+            out.push(a)
+        } else {
+            out.push("'")
+            out.push(std.text.replace(a, "'", "'\\''"))
+            out.push("'")
+        }
+    }
+    out
+}
+
+/// The string values of every `"key": "..."` in a JSON text, at any depth.
+pub fn json_strings_of(json: str, key: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let needle = "\"$key\""
+    let at: u64 = 0
+    loop {
+        let hit: Option<u64> = try std.text.find_from(json, needle, at)
+        let .Some(i) = hit else { break }
+        let j = i + needle.len()
+        while j < json.len() && (json.byte(j) == ' ' || json.byte(j) == '\n' || json.byte(j) == '\t' || json.byte(j) == '\r') { j += 1 }
+        if j < json.len() && json.byte(j) == ':' {
+            j += 1
+            while j < json.len() && (json.byte(j) == ' ' || json.byte(j) == '\n' || json.byte(j) == '\t' || json.byte(j) == '\r') { j += 1 }
+            if j < json.len() && json.byte(j) == '"' {
+                let c = std.json.Cursor.new(std.bytes.of_str(json[j..]))
+                let value: Option<str> = try c.as_str()
+                if value is .Some(v) { found.push(v) }
+            }
+        }
+        at = j
+    }
+    found
+}
+
+/// Opens a pane beside this one that runs `command`. `size` is the new pane's share, from --size.
+pub fn open_pane(env: EnvView, command: Vec<str>, direction: str, size: Option<f64>) needs { std.sys.Process } fails { CannotSplit } {
+    let .Some(host) = detect_terminal(env) else { fail CannotSplit { message: "unrecognized terminal" } }
+    match host {
+        .Rex => split_rex(env, command, direction, size)?
+        .Tmux => split_tmux(env, command, direction, size)?
+        .Wezterm => split_wezterm(env, command, direction)?
+        .Vscode => fail CannotSplit { message: "could not open pane (unsupported terminal)" }
+        _ => fail CannotSplit { message: "opening a pane in ${host.name()} is not implemented yet in the native runtime" }
+    }
+}
+
+priv fn not_this_pane(host: PaneHost) -> CannotSplit {
+    CannotSplit { message: "could not work out which ${host.name()} pane this is" }
+}
+
+priv fn split_rex(env: EnvView, command: Vec<str>, direction: str, size: Option<f64>) needs { std.sys.Process } fails { CannotSplit } {
+    let bin = if env.set("REX_BIN_DIR") { std.path.join(env.get("REX_BIN_DIR"), "rex") } else { "rex" }
+    let block = env.get("REX_BLOCK")
+    // pixel resizes the new pane only with REX_SESSION, which Rex shells do not set: cli.ts finds it from the block,
+    // and only when --size asks for a resize.
+    let session = env.get("REX_SESSION")
+    if size is .Some(_) && session.is_empty() && !block.is_empty() {
+        let inspected: Option<str> = try run_tool("rex", ["block", "inspect", block.clone(), "--json"])
+        if inspected is .Some(text) {
+            for s in json_strings_of(text, "session_id") {
+                if s.starts_with("session:") && session.is_empty() { session = s.clone() }
+            }
+        }
+    }
+    if block.is_empty() { fail not_this_pane(.Rex) }
+    let listed = run_tool(bin, ["block", "ls", "--json"])?
+    if !json_strings_of(listed, "block_id").contains(block) { fail not_this_pane(.Rex) }
+    let rex_direction = if direction == "down" { "below" } else if direction == "up" { "above" } else { direction.clone() }
+    let args: Vec<str> = ["split", "--block", block.clone(), "--split", rex_direction.clone(), "--"]
+    for c in command { args.push(c.clone()) }
+    let created = std.text.trim(run_tool(bin, args)?)
+    let .Some(share) = size else { return }
+    if created.is_empty() || session.is_empty() { return }
+    let new_first = direction == "left" || direction == "up"
+    let axis = if direction == "left" || direction == "right" { "horizontal" } else { "vertical" }
+    let before = if new_first { created.clone() } else { block.clone() }
+    let after = if new_first { block.clone() } else { created.clone() }
+    let ratio = if new_first { share } else { 1.0 - share }
+    let request = "{\"session_id\":${jstr(session)},\"direction\":\"$axis\",\"before_block_id\":${jstr(before)},\"after_block_id\":${jstr(after)},\"ratio\":${jnum(ratio)}}"
+    let _ = run_tool(bin, ["api", "call", "session.resize_pane", request])?
+}
+
+priv fn split_tmux(env: EnvView, command: Vec<str>, direction: str, size: Option<f64>) needs { std.sys.Process } fails { CannotSplit } {
+    let own = env.get("TMUX_PANE")
+    if own.is_empty() { fail not_this_pane(.Tmux) }
+    let listed = run_tool("tmux", ["list-panes", "-a", "-F", "#{session_name}\t#{window_id}\t#{pane_id}\t#{pane_title}"])?
+    let found = false
+    for line in std.text.lines(listed) {
+        let fields = std.text.split(line, "\t")
+        if fields.len() >= 3 && fields[2] == own { found = true }
+    }
+    if !found { fail not_this_pane(.Tmux) }
+    let args: Vec<str> = ["split-window", if direction == "right" || direction == "left" { "-h" } else { "-v" }]
+    if direction == "left" || direction == "up" { args.push("-b") }
+    if size is .Some(share) {
+        args.push("-l")
+        args.push("${std.f64.round(share * 100.0).to_i64()}%")
+    }
+    args.push("-t")
+    args.push(own.clone())
+    args.push(shell_quote(command))
+    let _ = run_tool("tmux", args)?
+}
+
+priv fn split_wezterm(env: EnvView, command: Vec<str>, direction: str) needs { std.sys.Process } fails { CannotSplit } {
+    let own = env.get("WEZTERM_PANE")
+    if own.is_empty() { fail not_this_pane(.Wezterm) }
+    let listed = run_tool("wezterm", ["cli", "list", "--format", "json"])?
+    let src = std.bytes.of_str(listed)
+    let found = try {
+        let c = std.json.Cursor.new(src)
+        let items = c
+        let hit = false
+        while items.next_elem()? is .Some(pane) {
+            if "${pane.u64_or("pane_id", 18446744073709551615)?}" == own { hit = true }
+        }
+        hit
+    } catch { std.json.Bad { .. } => false }
+    if !found { fail not_this_pane(.Wezterm) }
+    let flag = if direction == "right" { "--right" } else if direction == "left" { "--left" } else if direction == "down" { "--bottom" } else { "--top" }
+    let args: Vec<str> = ["cli", "split-pane", flag, "--"]
+    for c in command { args.push(c.clone()) }
+    let _ = run_tool("wezterm", args)?
+}
+
+/// tmux's allow-passthrough for this pane is off: no image reaches the terminal. pixel's passthroughAllowed reads
+/// the same option and counts any failure to read it as allowed.
+pub fn tmux_passthrough_off(env: EnvView) -> bool needs { std.sys.Process } {
+    if !env.set("TMUX") { return false }
+    let args: Vec<str> = ["show-options", "-Apv"]
+    if env.set("TMUX_PANE") {
+        args.push("-t")
+        args.push(env.get("TMUX_PANE"))
+    }
+    args.push("allow-passthrough")
+    let setting: Option<str> = try run_tool("tmux", args)
+    if setting is .Some(s) { return std.text.trim(s) == "off" }
+    false
+}
+
+priv fn env_of(pairs: Vec<(str, str)>) -> EnvView {
+    let vars: Map<str, str> = Map.new()
+    for (k, v) in pairs { vars.insert(k.clone(), v.clone()) }
+    EnvView { vars }
+}
+
+test "terminals are recognised in pixel's order" {
+    assert detect_terminal(env_of([])) is .None
+    assert detect_terminal(env_of([("REX_BLOCK", "block:1")])) == Option<PaneHost>.Some(.Rex)
+    assert detect_terminal(env_of([("REX_BLOCK", "block:1"), ("TMUX", "/tmp/t,1,0")])) == Option<PaneHost>.Some(.Tmux)
+    assert detect_terminal(env_of([("REX_BLOCK", ""), ("TERM_PROGRAM", "vscode")])) == Option<PaneHost>.Some(.Vscode)
+    assert detect_terminal(env_of([("TERM", "xterm-kitty")])) == Option<PaneHost>.Some(.Kitty)
+    assert detect_terminal(env_of([("ITERM_SESSION_ID", "w0"), ("TERM_PROGRAM", "Apple_Terminal")])) is .None
+    assert detect_terminal(env_of([("THURM_PANE_ID", "1"), ("GHOSTTY_RESOURCES_DIR", "/x")])) == Option<PaneHost>.Some(.Ghostty)
+}
+
+test "shell quoting as pixel does it" {
+    assert shell_quote(["/usr/bin/tmdr", "/a/b c.md", "it's", ""]) == "/usr/bin/tmdr '/a/b c.md' 'it'\\''s' ''"
+}
+
+test "string values of a key" {
+    let text = "{\n  \"blocks\": [\n    {\n      \"block_id\": \"block:a\",\n      \"x\": 1\n    },\n    {\"block_id\":\"block:b\"}\n  ]\n}"
+    assert json_strings_of(text, "block_id") == ["block:a", "block:b"]
+    assert json_strings_of(text, "nope").is_empty()
+}

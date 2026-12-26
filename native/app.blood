@@ -27,7 +27,6 @@ pub enum WorkerState { Loading, Installing, Ready }
 pub struct Worker { pub view: u32, pub kind: str, pub state: WorkerState, pub call: u64 }
 
 pub const TTY_TOKEN: u32 = 1
-pub const ENGINE_SETTLE_MS: f64 = 200.0
 
 pub struct App {
     pub mode: Mode
@@ -38,11 +37,9 @@ pub struct App {
     pub workers: Map<u32, Worker>
     /// The engine's ready call, until it can be answered.
     pub ready_call: u64
-    /// The engine has its Boot and has run the task that answer resumed, so its listeners exist: events can go to it.
+    /// The engine made its listening call: every listener exists, so events can go to it. Until then they wait in
+    /// `tells`.
     pub engine_ready: bool
-    /// When ready was answered (0: not yet). WebKit may run a later evaluateJavaScript before the task that the
-    /// script message's reply resumes, so events wait for the engine's next call, or ENGINE_SETTLE_MS.
-    pub ready_answered_at: f64
     pub colors_known: bool
     pub colors: Colors
     pub tells: Vec<Tell>
@@ -74,7 +71,6 @@ pub fn App.new(mode: Mode, file: str) -> App {
         workers: Map.new()
         ready_call: 0
         engine_ready: false
-        ready_answered_at: 0.0
         colors_known: mode != .Preview
         colors: Colors.light()
         tells: []
@@ -178,7 +174,6 @@ pub fn App.answer_ready(mut app: App) needs { Web, Plat, std.sys.Env } {
     let boot = "{\"mode\":\"$mode\",\"file\":${jstr(app.file)},\"pid\":${Plat.pid()},\"stateHome\":$state_json,\"home\":${jstr(home)},\"tmpdir\":${jstr(tmp)},\"colors\":${app.colors.json()}}"
     Web.reply(app.ready_call, 1, std.bytes.of_str(boot))
     app.ready_call = 0
-    app.ready_answered_at = Web.now_ms()
 }
 
 pub fn App.history_json(app: App) -> str needs { Web } {
@@ -296,7 +291,6 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
     match move ev {
         .Call { view, call, json, .. } => {
             if view == app.engine {
-                if app.ready_answered_at > 0.0 { app.engine_ready = true }
                 answer(mut app, call, json)
             } else {
                 Web.reply(call, 0, std.bytes.of_str("tmdr: calls come from the engine view only"))
@@ -309,6 +303,9 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
                 app.tells.push(Tell.PageReady { url: json_field_str(json, "url") })
             } else if t == "dirt" {
                 app.page_dirt(json)
+            } else if t == "typing" {
+                // The page says where focus is before the dirt of the same change, in order with the keys.
+                app.keys.set_typing(json_field_bool(json, "typing"))
             } else if t == "restored" {
                 app.page_restored()
                 app.tells.push(Tell.PageRestored { url: json_field_str(json, "url") })
@@ -390,7 +387,6 @@ pub fn App.tell_changed(mut app: App, id: u32) {
 pub fn App.restart_engine(mut app: App) needs { Web, Plat } {
     Web.close(app.engine)
     app.engine_ready = false
-    app.ready_answered_at = 0.0
     app.ready_call = 0
     app.tells = []
     let ids: Vec<u64> = []
@@ -414,9 +410,8 @@ pub fn App.signalled(mut app: App, signo: i32) needs { Plat, Web } {
     if app.exit is .None { app.exit = .Some(code) }
 }
 
-/// Every event of this turn in one dispatch, once the engine has its Boot.
+/// Every event of this turn in one dispatch, once the engine is listening.
 pub fn App.flush_engine(mut app: App) needs { Web, std.sys.Stdio } {
-    if !app.engine_ready && app.ready_answered_at > 0.0 && Web.now_ms() - app.ready_answered_at >= ENGINE_SETTLE_MS { app.engine_ready = true }
     if !app.engine_ready || app.tells.is_empty() { return }
     let out = std.bytes.Bytes.new()
     encode_tells(app.tells, mut out)

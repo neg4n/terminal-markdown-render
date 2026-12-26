@@ -1,4 +1,5 @@
-/// The chord table the engine sent (`keys.table`) and the `typing` flag (`keys.typing`). A lookup, no policy: the
+/// The chord table the engine sent (`keys.table`) and the `typing` flag the page view reports (`{t:"typing"}` from
+/// page-native.ts). A lookup, no policy: the
 /// engine computed every chord by calling the real commandFor.
 namespace tmdr
 

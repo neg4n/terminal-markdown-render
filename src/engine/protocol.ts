@@ -6,7 +6,8 @@
 // - call:  window.webkit.messageHandlers.call.postMessage({ op, args }) resolves with the result or rejects with an
 //          error string.
 // - sync:  prompt("tmdr-sync", JSON.stringify({ op, args })) returns '{"ok":<result>}' or '{"err":"<message>"}'.
-// - event: the runtime evaluates __tmdr.dispatch([{ event, payload }, ...]) in the engine view, in order.
+// - event: the runtime evaluates __tmdr.dispatch([{ event, payload }, ...]) in the engine view, in order, from the
+//          engine's listening call on; events before it wait in the runtime.
 // - file bytes: fetch("tmdr://engine/fs?path=<percent-encoded absolute path>") answers with the file's bytes, or 404.
 //
 // A failed file operation's error message starts with its errno name and a colon, as Node's messages do
@@ -77,6 +78,11 @@ export type WorkerKind = "lexer" | "mermaid";
 export interface Calls {
   /** First call of the engine. The runtime answers once it has the terminal's colours. */
   ready(): Boot;
+  /**
+   * The engine has registered every listener it needs: the runtime holds all events until this call, then sends
+   * them in order. Called once, after ready.
+   */
+  listening(): void;
   /** Writes the line and a newline to stderr, as it is. */
   log(line: string): void;
   /** Ends the process with this exit code after resetting the terminal. */
@@ -122,8 +128,6 @@ export interface Calls {
 
   /** Bindings the runtime acts on by itself, so q works while the engine is busy. */
   "keys.table"(chords: Chord[]): void;
-  /** Whether a text field in the page has focus. */
-  "keys.typing"(typing: boolean): void;
 
   "scheme.set"(scheme: ColorScheme): void;
   "title.set"(title: string): void;
@@ -173,14 +177,14 @@ export interface Events {
 }
 
 export const CALLS = [
-  "ready", "log", "quit", "dump.write",
+  "ready", "listening", "log", "quit", "dump.write",
   "fs.stat", "fs.lstat", "fs.watchDir", "fs.watchFile", "fs.unwatch",
   "page.eval", "page.load", "page.reload", "page.goTo",
   "nav.decide",
   "serve.html", "serve.file", "serve.stopped",
   "worker.open", "worker.eval", "worker.close",
   "sync.listen", "sync.send", "sync.drop", "sync.close",
-  "keys.table", "keys.typing",
+  "keys.table",
   "scheme.set", "title.set", "clipboard.write", "open.external", "open.reveal",
 ] as const satisfies readonly (keyof Calls)[];
 

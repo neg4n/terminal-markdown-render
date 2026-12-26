@@ -46,9 +46,9 @@ test("q typed into the outline's filter is text, not quit", async () => {
   expect(app.terminal.exitCode(), 'still running').toBeUndefined();
 });
 
-// A bug in the binary: it asks the page whether a field has the focus before WebKit has taken the focus from the
-// field that escape hides, and does not ask again, so the first q afterwards goes to the page. A second q quits.
-test.fails('q quits after escape has closed the filter', async () => {
+// Once the binary asked the page whether a field had the focus before WebKit had taken the focus from the field that
+// escape hides, and did not ask again, so the first q afterwards went to the page.
+test('q quits after escape has closed the filter', async () => {
   const app = await typeIntoFilter();
 
   app.press('escape');
@@ -58,10 +58,10 @@ test.fails('q quits after escape has closed the filter', async () => {
   expect(await within(app.exited, 1500, 'an exit after q')).toBe(0);
 });
 
-// A bug in the binary: it asks about the focus when the button is released, and the question can overtake the click
-// that opens the outline, so q quits from the focused field. It happens when input is queued, as on a busy machine;
-// the clicks on the empty margin keep the queue long.
-test.fails('q typed into the filter right after the outline opens is text, not quit', async () => {
+// Once the binary asked about the focus when the button was released, and the question could overtake the click that
+// opens the outline, so q quit from the focused field. It happened when input was queued, as on a busy machine; the
+// clicks on the empty margin keep the queue long.
+test('q typed into the filter right after the outline opens is text, not quit', async () => {
   const app = start(document('guide.md', HEADINGS), { terminal: 'light' });
   const { x, y } = outlineButton(await app.settle());
 

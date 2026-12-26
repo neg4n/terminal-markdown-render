@@ -42,6 +42,22 @@ export function pageNative(ids: PageNativeIds): PageNative {
     }
   }
 
+  // ---------------------------------------------------------------------------------------------- typing
+  // Whether a text field has the focus decides where q goes. The page says so whenever focus may have moved, and before
+  // the dirt of the same change, so the runtime knows it by the time the frame that shows the field reaches the
+  // terminal. Asking instead would race WebKit's queue of input events: an answer can come before a queued click has
+  // focused the field, or before a hidden field has lost the focus. pageApi's typing() keeps the same test.
+  let typingSaid: boolean | null = null;
+  function sayTyping(): void {
+    const typing = document.activeElement?.matches('input[type="text"], textarea') ?? false;
+    if (typing === typingSaid) return;
+    typingSaid = typing;
+    post({ t: "typing", typing });
+  }
+  document.addEventListener("focusin", sayTyping, { capture: true, passive: true });
+  // During focusout the focus has not settled on what comes next.
+  document.addEventListener("focusout", () => queueMicrotask(sayTyping), { capture: true, passive: true });
+
   // ---------------------------------------------------------------------------------------------- dirt
   // Whatever may have changed what the page shows. Many events in one task send one message.
   let dirtQueued = false;
@@ -50,6 +66,8 @@ export function pageNative(ids: PageNativeIds): PageNative {
     dirtQueued = true;
     queueMicrotask(() => {
       dirtQueued = false;
+      // A focused field that a change hides loses the focus without a focusout event.
+      sayTyping();
       post({ t: "dirt", sx: scrollX, sy: scrollY });
     });
   }
@@ -84,7 +102,10 @@ export function pageNative(ids: PageNativeIds): PageNative {
 
   // WebKit restores an earlier document from its page cache without loading it, so this script does not run again.
   addEventListener("pageshow", (event) => {
-    if (event.persisted) post({ t: "restored", url: location.href });
+    if (!event.persisted) return;
+    typingSaid = null;
+    sayTyping();
+    post({ t: "restored", url: location.href });
   });
 
   // ---------------------------------------------------------------------------------------------- the current section
@@ -247,6 +268,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     return getSelection()?.toString() ?? "";
   }
 
+  sayTyping();
   post({ t: "ready", url: location.href });
   return { wheel, pointer, selection };
 }
