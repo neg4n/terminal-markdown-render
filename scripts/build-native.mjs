@@ -7,6 +7,7 @@
 //   lexer.js       gpu-lexer as an IIFE that sets the global lex(code)
 //   mermaid.min.js Mermaid, as the Electron app vendors it
 //   SKILL.md       the agent guidelines tmdr --skill prints
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -102,9 +103,24 @@ function copyFiles() {
   fs.writeFileSync(path.join(out, "engine.html"), `<!doctype html><meta charset="utf-8"><title>tmdr engine</title>\n`);
 }
 
+// native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
+// object cache would keep an assets.o with the previous files. assets.c includes this header, whose text changes
+// whenever an embedded file does.
+function writeStamp() {
+  const embedded = [...EMBEDDED.map((file) => path.join(out, file)), engine("protocol.ts")];
+  const lines = embedded.map((file) => {
+    const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    return `// ${hash}  ${path.relative(path.join(root, "native"), file)}`;
+  });
+  fs.writeFileSync(path.join(out, "assets-stamp.h"), `// Written by scripts/build-native.mjs: the embedded files' hashes.\n${lines.join("\n")}\n`);
+}
+
+const EMBEDDED = ["engine.js", "page.js", "lexer.js", "mermaid.min.js", "engine.html", "SKILL.md"];
+
 fs.mkdirSync(out, { recursive: true });
 await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
 copyFiles();
+writeStamp();
 for (const file of fs.readdirSync(out).sort()) {
   console.log(`native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);
 }
