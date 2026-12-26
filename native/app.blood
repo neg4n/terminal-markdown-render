@@ -302,6 +302,7 @@ pub fn App.handle(mut app: App, move ev: WebEvent) needs { Web, Plat, Assets, st
             if t == "ready" {
                 app.tells.push(Tell.PageReady { url: json_field_str(json, "url") })
             } else if t == "dirt" {
+                app.perf("dirt $json")
                 app.page_dirt(json)
             } else if t == "typing" {
                 // The page says where focus is before the dirt of the same change, in order with the keys.

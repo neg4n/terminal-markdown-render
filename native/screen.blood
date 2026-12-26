@@ -46,6 +46,8 @@ pub struct Screen {
     pub message: str
     /// Uploads the terminal answered with an error (q=1 leaves only errors).
     pub upload_errors: u64
+    /// TMDR_PERF_LOG: one line per frame and per wheel read, or -1.
+    pub perf: i32
 }
 
 pub fn Screen.inactive() -> Screen {
@@ -79,6 +81,7 @@ pub fn Screen.inactive() -> Screen {
         parent_checked: 0.0
         message: ""
         upload_errors: 0
+        perf: -1
     }
 }
 
@@ -102,10 +105,18 @@ pub fn App.start_screen(mut app: App) -> i32 needs { Web, Plat, std.sys.Env } {
     app.screen.scale = display_scale()
     app.screen.parent = Plat.ppid()
     app.screen.parent_checked = now
+    if std.sys.Env.var_non_empty("TMDR_PERF_LOG") is .Some(path) { app.screen.perf = Plat.log_open(std.bytes.of_str(path)) }
     let _ = Web.watch_fd(app.screen.term.fd, TTY_TOKEN)
     for signo in [SIGTERM, SIGHUP, SIGINT, SIGWINCH] { let _ = Plat.watch_signal(signo, signo.to_u32()) }
     app.apply_size()
     0
+}
+
+/// Appends `<ms> <line>` to the TMDR_PERF_LOG file, if there is one. The clock is mach_absolute_time in ms, the same
+/// clock as Python's time.monotonic, so scripts/perf can line it up with what the pty saw.
+pub fn App.perf(app: App, line: str) needs { Web, Plat } {
+    if app.screen.perf < 0 { return }
+    let _ = Plat.write_all(app.screen.perf, std.bytes.of_str("${Web.now_ms()} $line\n"))
 }
 
 /// Sizes the page view to the pane: CSS size = pane pixels / scale. Only a change resizes.
@@ -252,6 +263,7 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
         .Key { code, mods, kind, text } => app.on_key(code, mods, kind, text)
         .Mouse { kind, button, x, y, mods, .. } => app.on_mouse(kind, button, x, y, mods)
         .Wheel { x, y, dx, dy, .. } => {
+            app.perf("wheel dx=$dx dy=$dy")
             let (cx, cy) = app.css_point(x, y)
             app.screen.wheel_x = cx
             app.screen.wheel_y = cy
@@ -394,7 +406,8 @@ priv fn App.send_wheel(mut app: App) needs { Web } {
 }
 
 /// pageNative.wheel answered.
-pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web } {
+pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
+    app.perf("wheel-answer $json")
     app.screen.wheel_busy = false
     if ok { app.page_dirt(json) }
     app.send_wheel()
@@ -458,6 +471,7 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
     let need = px_w.to_u64() * rows * 4
     if app.screen.presenter.rgba.len() < need { app.screen.presenter.rgba.resize(need, 0) }
     let started = Web.now_ms()
+    let cpu0 = Plat.cpu_ms()
     let info = snapshot_into(app.page, Rect { x: 0, y: 0, w: 0, h: 0 }, px_w, mut app.screen.presenter.rgba) catch {
         f => {
             if app.debug { print_err("tmdr: snapshot failed ${f.code}") }
@@ -470,6 +484,8 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
         if app.exit is .None { app.exit = .Some(0) }
     }
     app.screen.presenter.last_ms = Web.now_ms() - started
+    let kind = if resend { "resend" } else if late { "trailing" } else { "full" }
+    app.perf("frame kind=$kind snap=${info.ms} diff=0 total=${app.screen.presenter.last_ms} cpu=${Plat.cpu_ms() - cpu0} px=${info.width.to_u64() * info.height.to_u64() * 4} out=${out.len()} places=0 uploads=1")
     if app.debug && std.sys.Env.var_non_empty("TMDR_DEBUG_FRAMES") is .Some(_) {
         let path = std.bytes.Bytes.new()
         path.resize(1024, 0)
@@ -483,6 +499,10 @@ priv fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sy
 /// Gives the terminal back: the reset bytes and the tty's settings, then the message, if any.
 pub fn App.leave_screen(mut app: App) needs { Plat, std.sys.Stdio } {
     if !app.screen.active { return }
+    if app.screen.perf >= 0 {
+        Plat.close(app.screen.perf)
+        app.screen.perf = -1
+    }
     app.screen.presenter.release()
     app.screen.term.leave()
     app.screen.active = false

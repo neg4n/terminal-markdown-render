@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # drive.py NAME LOGDIR -- CMD...: runs CMD under ptyrec.py in a background Rex window sized like the user's pane,
-# waits for the first image and a quiet second, sends wheel ticks, then quits with q and closes the window.
+# with TMDR_PERF_LOG=LOGDIR/NAME.perf (the native binary's own per-frame log), waits for the first image and a quiet
+# second, sends wheel ticks, then quits with q and closes the window.
 import json, os, subprocess, sys, time
 
 name, logdir = sys.argv[1], sys.argv[2]
@@ -11,8 +12,11 @@ drv = open(os.path.join(logdir, f"{name}.drive"), "w", buffering=1)
 cwd = os.environ.get("RUN_CWD", os.getcwd())
 TICKS, GAP = int(os.environ.get("TICKS", "40")), float(os.environ.get("GAP", "0.033"))
 
+# EXTRA_ENV="A=1 B=2" passes more settings to the command (TMDR_VERIFY_BANDS=1, ...).
+extra_env = "".join(f"{kv} " for kv in os.environ.get("EXTRA_ENV", "").split() if "=" in kv)
 def q(s): return "'" + s.replace("'", "'\\''") + "'"
-shell = f"cd {q(cwd)} && exec python3 -I {q(os.path.join(here, 'ptyrec.py'))} {q(log)} -- " + " ".join(q(c) for c in cmd)
+perf = os.path.join(os.path.abspath(logdir), f"{name}.perf")
+shell = f"cd {q(cwd)} && TMDR_PERF_LOG={q(perf)} {extra_env}exec python3 -I {q(os.path.join(here, 'ptyrec.py'))} {q(log)} -- " + " ".join(q(c) for c in cmd)
 out = subprocess.run(["rex", "window", "new", f"perf-{name}", "--focus=false", "--keep-open", "--shell", "none", "--json",
                       "--", "/bin/sh", "-c", shell], capture_output=True, text=True, check=True).stdout
 block = json.loads(out)["block_ids"][0]
