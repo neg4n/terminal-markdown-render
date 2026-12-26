@@ -1,6 +1,6 @@
 {
   "name": "tmdr",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Keeps the name tmdr for terminal-markdown-render. Install terminal-markdown-render itself: it adds the tmdr command.",
   "keywords": [
     "terminal-markdown-render",
@@ -23,7 +23,7 @@
     "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {
-    "terminal-markdown-render": "workspace:>=1.2.0"
+    "terminal-markdown-render": "workspace:>=1.2.1"
   },
   "repository": {
     "type": "git",

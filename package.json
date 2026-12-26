@@ -1,6 +1,6 @@
 {
   "name": "terminal-markdown-render",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Live GitHub-style Markdown preview in your terminal, next to your editor. Mermaid, math, syntax highlighting and Neovim scroll sync. Works in Ghostty, kitty, WezTerm and Rex.",
   "keywords": [
     "markdown",
