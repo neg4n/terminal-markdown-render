@@ -1,0 +1,435 @@
+/// Splits in the terminals that are driven through osascript: iTerm2 (AppleScript) and Ghostty 1.3 and newer
+/// (JavaScript for Automation). The scripts are pixel's own, copied out of its modules at build time
+/// (scripts/build-native.mjs), so the text osascript reads is the same; this file does what pixel's iterm2.js and
+/// ghostty.js do around them.
+namespace tmdr
+
+/// pixel's appleScript(): `osascript [flags] - <args>` with the script on stdin, its answer trimmed, and its failures
+/// worded for the app.
+priv fn osascript(app: str, flags: Vec<str>, script: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CannotSplit } {
+    let full = flags.clone()
+    full.push("-")
+    for a in args { full.push(a.clone()) }
+    let r = exec_tool("osascript", full, .Some(script.clone()))
+    if r.ok { return std.text.trim(r.stdout) }
+    if r.timed_out {
+        fail CannotSplit { message: "controlling $app timed out — this environment may lack macOS automation permission for $app" }
+    }
+    let err = std.text.trim(r.stderr)
+    if !err.is_empty() { fail CannotSplit { message: "controlling $app failed: $err" } }
+    fail CannotSplit { message: r.message }
+}
+
+// ---------------------------------------------------------------------------------------------------- iTerm2
+
+priv fn split_iterm2(ask: PaneAsk) needs { Assets, std.sys.Process } fails { CannotSplit } {
+    let exported_parts = std.text.split(ask.env.get("ITERM_SESSION_ID"), ":")
+    let exported = if exported_parts.len() > 1 { exported_parts[1].clone() } else { "" }
+    // getCurrentPane: the session on this tty, else the one the shell was started in (which may be gone).
+    let listed = osascript("iTerm2", [], asset_text(.ItermList), [])?
+    let by_tty: Option<str> = .None
+    let by_id: Option<str> = .None
+    for line in std.text.split(listed, "\n") {
+        if std.text.trim(line).is_empty() { continue }
+        let fields = std.text.split(line, "\t")
+        let id = if fields.len() > 2 { fields[2].clone() } else { "" }
+        if fields.len() <= 2 { continue }
+        if ask.tty is .Some(t) {
+            if by_tty is .None && fields.len() > 3 && fields[3] == t { by_tty = .Some(id.clone()) }
+        }
+        if by_id is .None && id == exported { by_id = .Some(id.clone()) }
+    }
+    let mine = if by_tty is .Some(_) { by_tty } else { by_id }
+    let .Some(session) = mine else { fail not_this_pane(.Iterm2) }
+    if ask.direction == "left" || ask.direction == "up" { fail CannotSplit { message: "iTerm2 only splits right and down" } }
+    let place = if ask.direction == "right" { "beside" } else { "below" }
+    let answer = osascript("iTerm2", [], asset_text(.ItermSplit), [session, shell_quote(ask.command), place])?
+    if answer != "ok" { fail CannotSplit { message: "this pane went away before we could split it" } }
+}
+
+// ---------------------------------------------------------------------------------------------------- Ghostty
+
+/// String.prototype.localeCompare(other, undefined, { numeric: true }) for version strings: runs of digits compare
+/// as numbers, other characters with punctuation before digits before letters, letters without case.
+pub fn compare_versions(a: str, b: str) -> i32 {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let ca = a.byte(i)
+        let cb = b.byte(j)
+        let da = ca >= '0' && ca <= '9'
+        let db = cb >= '0' && cb <= '9'
+        if da && db {
+            let ea = i
+            while ea < a.len() && a.byte(ea) >= '0' && a.byte(ea) <= '9' { ea += 1 }
+            let eb = j
+            while eb < b.len() && b.byte(eb) >= '0' && b.byte(eb) <= '9' { eb += 1 }
+            let sa = i
+            while sa + 1 < ea && a.byte(sa) == '0' { sa += 1 }
+            let sb = j
+            while sb + 1 < eb && b.byte(sb) == '0' { sb += 1 }
+            if ea - sa != eb - sb { return if ea - sa < eb - sb { -1 } else { 1 } }
+            for k in 0..ea - sa {
+                if a.byte(sa + k) != b.byte(sb + k) { return if a.byte(sa + k) < b.byte(sb + k) { -1 } else { 1 } }
+            }
+            i = ea
+            j = eb
+            continue
+        }
+        let ra = char_rank(ca)
+        let rb = char_rank(cb)
+        if ra != rb { return if ra < rb { -1 } else { 1 } }
+        i += 1
+        j += 1
+    }
+    if i < a.len() { return 1 }
+    if j < b.len() { return -1 }
+    0
+}
+
+/// A character's place in the root collation: punctuation, then digits, then letters (case folded).
+priv fn char_rank(c: u8) -> u32 {
+    if c >= 'A' && c <= 'Z' { return 1000 + (c + 32).to_u32() }
+    if c >= 'a' && c <= 'z' { return 1000 + c.to_u32() }
+    if c >= '0' && c <= '9' { return 500 + c.to_u32() }
+    c.to_u32()
+}
+
+/// pixel's ghostty module can script Ghostty only from 1.3.0, which it reads from TERM_PROGRAM_VERSION.
+pub fn ghostty_scriptable(env: EnvView) -> bool {
+    if !env.has("TERM_PROGRAM_VERSION") { return true }
+    compare_versions(env.get("TERM_PROGRAM_VERSION"), "1.3.0") >= 0
+}
+
+/// pixel's DIRECTION_CODES: the Apple event enum for each split direction.
+priv fn ghostty_direction(direction: str) -> str {
+    if direction == "right" { "GSrt" } else if direction == "left" { "GSlf" } else if direction == "down" { "GSdn" } else { "GSup" }
+}
+
+/// pixel's GHOSTTY_BINARY: `.app/Contents/MacOS/ghostty` followed by a space or the end.
+pub fn is_ghostty_command(command: str) -> bool {
+    let needle = ".app/Contents/MacOS/ghostty"
+    let at: u64 = 0
+    loop {
+        let hit: Option<u64> = try std.text.find_from(command, needle, at)
+        let .Some(i) = hit else { return false }
+        let end = i + needle.len()
+        if end == command.len() { return true }
+        let c = command.byte(end)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0b || c == 0x0c { return true }
+        at = i + 1
+    }
+}
+
+/// Splits a line into its leading whitespace-separated words and the rest, as `^(\d+)\s+(\d+)\s+(.*)$` and
+/// `^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$` read a ps line: `numbers` words that must be digits, then `words` more, then the
+/// rest. None when the line does not match.
+priv fn ps_fields(line: str, numbers: u64, words: u64) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let n = line.len()
+    for k in 0..numbers + words {
+        let start = i
+        while i < n && !is_space(line.byte(i)) {
+            if k < numbers && (line.byte(i) < '0' || line.byte(i) > '9') { return .None }
+            i += 1
+        }
+        if i == start { return .None }
+        out.push(line[start..i].clone())
+        let gap = i
+        while i < n && is_space(line.byte(i)) { i += 1 }
+        if i == gap { return .None }
+    }
+    out.push(line[i..].clone())
+    .Some(out)
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0b || c == 0x0c }
+
+/// pixel's ghosttyAncestor: walks up from this process with ps until a Ghostty binary.
+priv fn ghostty_ancestor() -> Option<i64> needs { Plat, std.sys.Process } {
+    let pid: i64 = Plat.pid().to_i64()
+    let hops: u32 = 0
+    while pid > 1 && hops < 64 {
+        let r = exec_tool("ps", ["-o", "pid=,ppid=,command=", "-p", "$pid"], .None)
+        let line = if r.ok { std.text.trim(r.stdout) } else { "" }
+        let .Some(parts) = ps_fields(line, 2, 0) else { return .None }
+        if is_ghostty_command(parts[2]) { return .Some(pid) }
+        pid = std.num.parse_i64(parts[1]) ?? 0
+        hops += 1
+    }
+    .None
+}
+
+priv struct PsRow { pid: i64, parent: i64, tty: str, command: str }
+
+/// pixel's ghosttyAbove over a ps listing.
+priv fn ghostty_above(start: i64, rows: Vec<PsRow>) -> Option<i64> {
+    let pid = start
+    for _hop in 0..64 {
+        let found: Option<u64> = .None
+        for k in 0..rows.len() { if found is .None && rows[k].pid == pid { found = .Some(k) } }
+        let .Some(k) = found else { return .None }
+        if is_ghostty_command(rows[k].command) { return .Some(pid) }
+        pid = rows[k].parent
+    }
+    .None
+}
+
+/// pixel's findOwner: the Ghostty process to send Apple events to.
+priv fn ghostty_owner(tty: Option<str>) -> i64 needs { Plat, std.sys.Process } fails { CannotSplit } {
+    if ghostty_ancestor() is .Some(p) { return p }
+    let rows: Vec<PsRow> = []
+    for line in std.text.split(run_tool("ps", ["-axo", "pid=,ppid=,tty=,command="])?, "\n") {
+        let .Some(parts) = ps_fields(std.text.trim(line), 2, 1) else { continue }
+        let pid = std.num.parse_i64(parts[0]) ?? 0
+        // A Map keyed by pid: a later row with the same pid replaces the earlier one in place.
+        let row = PsRow { pid, parent: std.num.parse_i64(parts[1]) ?? 0, tty: parts[2].clone(), command: parts[3].clone() }
+        let replaced = false
+        for k in 0..rows.len() {
+            if rows[k].pid == pid {
+                rows[k] = row.clone()
+                replaced = true
+            }
+        }
+        if !replaced { rows.push(row) }
+    }
+    if ghostty_above(Plat.pid().to_i64(), rows) is .Some(p) { return p }
+    if tty is .Some(t) {
+        for r in rows {
+            if "/dev/${r.tty}" == t {
+                if ghostty_above(r.pid, rows) is .Some(p) { return p }
+            }
+        }
+    }
+    let running: Vec<str> = []
+    for r in rows { if is_ghostty_command(r.command) { running.push("${r.pid}") } }
+    if running.len() == 1 { return std.num.parse_i64(running[0]) ?? 0 }
+    if running.is_empty() { fail CannotSplit { message: "Ghostty is not running, so there is no window to script" } }
+    fail CannotSplit {
+        message: "${running.len()} Ghostty processes are running (pids ${std.text.join(running, ", ")}) and this shell is not inside any of them, so we cannot tell which one to script"
+    }
+}
+
+/// One pane of the Ghostty script's `list`.
+priv struct GhosttyPane { id: str, tab: str, tty: Option<str>, dir: str }
+
+/// The Ghostty process found once and the script, as pixel's ghosttyCommand keeps them.
+priv struct GhosttyCtl { owner: Option<i64> }
+
+priv fn GhosttyCtl.command(mut g: GhosttyCtl, command: str, args: Vec<str>, tty: Option<str>) -> str needs { Plat, Assets, std.sys.Process } fails { CannotSplit } {
+    if g.owner is .None { g.owner = .Some(ghostty_owner(tty)?) }
+    let full: Vec<str> = ["${g.owner ?? 0}", command.clone()]
+    for a in args { full.push(a.clone()) }
+    osascript("Ghostty", ["-l", "JavaScript"], asset_text(.GhosttyScript), full)?
+}
+
+/// pixel's listPanes(tty): the script's list, with ttys from ps for panes that report only a process.
+priv fn GhosttyCtl.list(mut g: GhosttyCtl, tty: Option<str>) -> Vec<GhosttyPane> needs { Plat, Assets, std.sys.Process } fails { CannotSplit } {
+    let listed: Vec<GhosttyPane> = []
+    let pids: Vec<(u64, str)> = []
+    for line in std.text.split(g.command("list", [], tty)?, "\n") {
+        if std.text.trim(line).is_empty() { continue }
+        let f = std.text.split(line, "\t")
+        let dir_parts: Vec<str> = []
+        for k in 5..std.num.max(f.len(), 5) { dir_parts.push(f[k].clone()) }
+        let pane_tty = field_at(f, 4)
+        if !field_at(f, 3).is_empty() && pane_tty.is_empty() { pids.push((listed.len(), field_at(f, 3))) }
+        listed.push(GhosttyPane {
+            id: field_at(f, 2)
+            tab: "${field_at(f, 0)}:${field_at(f, 1)}"
+            tty: if pane_tty.is_empty() { .None } else { .Some(pane_tty) }
+            dir: std.text.join(dir_parts, "\t")
+        })
+    }
+    if !pids.is_empty() {
+        let ids: Vec<str> = []
+        for (_, p) in pids { ids.push(p.clone()) }
+        let r = exec_tool("ps", ["-o", "pid=,tty=", "-p", std.text.join(ids, ",")], .None)
+        let listing = if r.ok { r.stdout } else { "" }
+        let by_pid: Map<str, str> = Map.new()
+        for line in std.text.split(listing, "\n") {
+            let words = std.text.split_whitespace(std.text.trim(line))
+            if words.len() > 1 && words[1] != "??" { by_pid.insert(words[0].clone(), "/dev/${words[1]}") }
+        }
+        for (k, p) in pids {
+            listed[k].tty = if by_pid.get_view(p) is .Some(t) { .Some(t.to_owned()) } else { .None }
+        }
+    }
+    listed
+}
+
+/// `fields[i]`, or "" past the end (where JavaScript's destructuring gives undefined, which pixel treats as empty).
+priv fn field_at(fields: Vec<str>, i: u64) -> str { if i < fields.len() { fields[i].clone() } else { "" } }
+
+/// os.tmpdir().
+priv fn temp_dir(env: EnvView) -> str {
+    let dir = if env.set("TMPDIR") { env.get("TMPDIR") } else if env.set("TMP") { env.get("TMP") } else if env.set("TEMP") { env.get("TEMP") } else { "/tmp" }
+    if dir.len() > 1 && dir.ends_with("/") { dir[0..dir.len() - 1].clone() } else { dir }
+}
+
+/// encodeURIComponent.
+pub fn uri_component(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')'
+        if plain {
+            out.push(s[i..i + 1])
+        } else {
+            out.push("%")
+            out.push(hex[(c >> 4).to_u64()..(c >> 4).to_u64() + 1])
+            out.push(hex[(c & 15).to_u64()..(c & 15).to_u64() + 1])
+        }
+    }
+    out
+}
+
+/// pixel's setPaneWorkingDirectory: OSC 7 with this host and the directory, written to the pane's tty.
+priv fn set_pane_directory(tty: str, directory: str) -> bool needs { Plat } {
+    let parts: Vec<str> = []
+    for p in std.text.split(directory, "/") { parts.push(uri_component(p)) }
+    let name = std.bytes.Bytes.new()
+    name.resize(256, 0)
+    let n = Plat.hostname(mut name.slice_mut(0, 256))
+    let host = if n > 0 { std.text.from_utf8_lossy(name.view_range(0, n.to_u64())) } else { "" }
+    Plat.write_path(std.bytes.of_str(tty), std.bytes.of_str("\u{1b}]7;file://$host${std.text.join(parts, "/")}\u{7}")) == 0
+}
+
+/// pixel's markerDirectory: a fresh directory whose path names this pane.
+priv fn marker_directory(env: EnvView) -> str needs { Plat } {
+    let prefix = "${temp_dir(env)}/pixel-pane-${Plat.pid()}-"
+    let out = std.bytes.Bytes.new()
+    out.resize(1024, 0)
+    let n = Plat.mkdtemp(std.bytes.of_str(prefix), mut out.slice_mut(0, 1024))
+    if n > 0 { return std.text.from_utf8_lossy(out.view_range(0, n.to_u64())) }
+    "$prefix${Plat.pid() * 7919 % 1000000000}"
+}
+
+/// pixel's getCurrentPane for Ghostty: the pane that reports this tty; else mark the tty with a directory through
+/// OSC 7 and look for the pane that reports that directory.
+priv fn ghostty_current(mut g: GhosttyCtl, env: EnvView, tty: str, cwd: str) -> (GhosttyPane, Vec<GhosttyPane>) needs { Plat, Assets, std.sys.Process } fails { CannotSplit } {
+    let before = g.list(.Some(tty.clone()))?
+    for p in before {
+        if p.tty is .Some(t) {
+            if t == tty { return (p.clone(), before) }
+        }
+    }
+    // mapTtys([tty], before, () => cwd)
+    let marker = marker_directory(env)
+    let marked = set_pane_directory(tty, marker)
+    if !marked { let _ = Plat.rmdir(std.bytes.of_str(marker)) }
+    let mapped: Option<str> = .None
+    if marked {
+        for attempt in 0..2 {
+            if mapped is .None {
+                if attempt > 0 { Plat.sleep_ms(120) }
+                for line in std.text.split(g.command("list", [], .None)?, "\n") {
+                    if std.text.trim(line).is_empty() { continue }
+                    let f = std.text.split(line, "\t")
+                    if f.len() < 3 { continue }
+                    let dir_parts: Vec<str> = []
+                    for k in 5..std.num.max(f.len(), 5) { dir_parts.push(f[k].clone()) }
+                    let alive = false
+                    for p in before { if p.id == f[2] { alive = true } }
+                    if std.text.join(dir_parts, "\t") == marker && alive { mapped = .Some(f[2].clone()) }
+                }
+            }
+        }
+        let restore = if mapped is .Some(id) {
+            let dir = env.or("HOME", "/")
+            let back = dir
+            for p in before { if p.id == id { back = p.dir.clone() } }
+            back
+        } else {
+            cwd.clone()
+        }
+        let _ = set_pane_directory(tty, restore)
+        let _ = Plat.rmdir(std.bytes.of_str(marker))
+    }
+    if mapped is .Some(id) {
+        for p in before { if p.id == id { return (p.clone(), before) } }
+    }
+    fail CannotSplit {
+        message: "could not find this pane in Ghostty — we marked $tty and no Ghostty pane reported it back, so $tty is not a Ghostty pane (a shell inside tmux or a remote session looks like this)"
+    }
+}
+
+/// pixel's panePixels: the pane's size in pixels from `CSI 14 t`, when stdin and stdout are a terminal.
+priv fn pane_pixels() -> Option<(f64, f64)> needs { Plat } {
+    if Plat.isatty(0) != 1 || Plat.isatty(1) != 1 { return .None }
+    let buf = std.bytes.Bytes.new()
+    buf.resize(1024, 0)
+    let n = Plat.tty_ask(0, 1, std.bytes.of_str("\u{1b}[14t"), 't', mut buf.slice_mut(0, 1024), 500)
+    if n <= 0 { return .None }
+    let reply = std.text.from_utf8_lossy(buf.view_range(0, n.to_u64()))
+    let at: Option<u64> = try reply.find("\u{1b}[4;")
+    let .Some(i) = at else { return .None }
+    let rest = reply[i + 4..].clone()
+    let end: Option<u64> = try rest.find("t")
+    let .Some(e) = end else { return .None }
+    let nums = std.text.split(rest[0..e].clone(), ";")
+    if nums.len() != 2 { return .None }
+    let h: Option<u64> = try std.num.parse_u64(nums[0])
+    let w: Option<u64> = try std.num.parse_u64(nums[1])
+    if h is .Some(hv) && w is .Some(wv) { return .Some((wv.to_f64(), hv.to_f64())) }
+    .None
+}
+
+/// pixel's sizeSplit: Ghostty opens splits at half, so the new pane is grown or shrunk by the difference, in points.
+priv fn ghostty_size(mut g: GhosttyCtl, pane: str, direction: str, size: f64) needs { Plat, Assets, std.sys.Process } fails { CannotSplit } {
+    let .Some((width, height)) = pane_pixels() else { return }
+    let whole = if sideways(direction) { width } else { height }
+    let r = exec_tool("osascript", ["-l", "JavaScript", "-e", "ObjC.import('AppKit'); $$.NSScreen.mainScreen.backingScaleFactor"], .None)
+    let read = if r.ok { std.text.trim(r.stdout) } else { "" }
+    let found: f64 = if read.is_empty() { 0.0 } else { std.num.parse_f64(read) ?? 0.0 }
+    let scale = if found.is_finite() && found > 0.0 { found } else { 2.0 }
+    let points = (size - 0.5) * whole / scale
+    let amount = std.f64.round(std.f64.abs(points))
+    if amount < 3.0 { return }
+    let away = if direction == "right" { "left" } else if direction == "left" { "right" } else if direction == "down" { "up" } else { "down" }
+    let grow = if points >= 0.0 { away } else { direction.clone() }
+    let _ = g.command("action", [pane.clone(), "resize_split:$grow,${js_number(amount)}"], .None)?
+}
+
+priv fn split_ghostty(ask: PaneAsk) needs { Plat, Assets, std.sys.Process } fails { CannotSplit } {
+    let .Some(tty) = ask.tty else { fail not_this_pane(.Ghostty) }
+    let g = GhosttyCtl { owner: .None }
+    let cwd = fs_realpath(".") ?? "/"
+    let (from, _before) = ghostty_current(mut g, ask.env, tty, cwd)?
+    // Ghostty execs the command from login, and Electron logs a code-signing error when its parent is login; pixel
+    // keeps a shell in between, and so does this.
+    let start_dir = from.dir.clone()
+    let wrapped = shell_quote(["/bin/sh", "-c", "${shell_quote(ask.command)}; exit $$?"])
+    let opened = g.command("split", [from.id.clone(), ghostty_direction(ask.direction), start_dir, wrapped], .None)?
+    if opened.is_empty() || opened == "not-found" { fail CannotSplit { message: "this pane went away before we could split it" } }
+    if ask.size is .Some(share) { ghostty_size(mut g, opened, ask.direction, share)? }
+}
+
+test "version strings compare as localeCompare with numeric does" {
+    assert compare_versions("1.2.3", "1.3.0") < 0
+    assert compare_versions("1.10.0", "1.3.0") > 0
+    assert compare_versions("1.3.0", "1.3.0") == 0
+    assert compare_versions("1.3.0-dev", "1.3.0") > 0
+    assert compare_versions("1.3", "1.3.0") < 0
+    assert compare_versions("", "1.3.0") < 0
+}
+
+test "the Ghostty binary in a ps command" {
+    assert is_ghostty_command("/Applications/Ghostty.app/Contents/MacOS/ghostty")
+    assert is_ghostty_command("/Applications/Ghostty.app/Contents/MacOS/ghostty --x")
+    assert !is_ghostty_command("/Applications/Ghostty.app/Contents/MacOS/ghostty-helper")
+}
+
+test "ps lines" {
+    let f = ps_fields("12 1 /bin/zsh -l", 2, 0) ?? []
+    assert f == ["12", "1", "/bin/zsh -l"]
+    assert ps_fields("12 x /bin/zsh", 2, 0) is .None
+    let g = ps_fields("12 1 ttys003 /bin/zsh", 2, 1) ?? []
+    assert g == ["12", "1", "ttys003", "/bin/zsh"]
+}
+
+test "encodeURIComponent" {
+    assert uri_component("a b/c~(x)'") == "a%20b%2Fc~(x)'"
+}

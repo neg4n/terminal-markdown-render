@@ -7,6 +7,9 @@
 //   lexer.js       gpu-lexer as an IIFE that sets the global lex(code)
 //   mermaid.min.js Mermaid, as the Electron app vendors it
 //   SKILL.md       the agent guidelines tmdr --skill prints
+//   ghostty.js, iterm2-list.applescript, iterm2-split.applescript
+//                  the scripts pixel's Ghostty and iTerm2 modules hand to osascript, taken from the installed pixel so
+//                  that a split sends the same text
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -103,6 +106,21 @@ function copyFiles() {
   fs.writeFileSync(path.join(out, "engine.html"), `<!doctype html><meta charset="utf-8"><title>tmdr engine</title>\n`);
 }
 
+// pixel keeps these scripts in its compiled terminal modules: GHOSTTY_SCRIPT is exported, iTerm2's two are not, so
+// they are read out of the module's text. A pixel that changes shape fails the build here.
+function copyPaneScripts() {
+  const terminals = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "terminal", "terminals");
+  const { GHOSTTY_SCRIPT } = require(path.join(terminals, "ghostty-script.js"));
+  if (typeof GHOSTTY_SCRIPT !== "string") throw new Error("pixel's ghostty-script.js no longer exports GHOSTTY_SCRIPT");
+  fs.writeFileSync(path.join(out, "ghostty.js"), GHOSTTY_SCRIPT);
+  const iterm = fs.readFileSync(path.join(terminals, "iterm2.js"), "utf8");
+  for (const [name, file] of [["LIST_SCRIPT", "iterm2-list.applescript"], ["SPLIT_SCRIPT", "iterm2-split.applescript"]]) {
+    const found = new RegExp(`const ${name} = \`([^\`\\\\$]*)\`;`).exec(iterm);
+    if (!found) throw new Error(`pixel's iterm2.js no longer has a plain ${name}`);
+    fs.writeFileSync(path.join(out, file), found[1]);
+  }
+}
+
 // native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
 // object cache would keep an assets.o with the previous files. assets.c includes this header, whose text changes
 // whenever an embedded file does.
@@ -115,11 +133,22 @@ function writeStamp() {
   fs.writeFileSync(path.join(out, "assets-stamp.h"), `// Written by scripts/build-native.mjs: the embedded files' hashes.\n${lines.join("\n")}\n`);
 }
 
-const EMBEDDED = ["engine.js", "page.js", "lexer.js", "mermaid.min.js", "engine.html", "SKILL.md"];
+const EMBEDDED = [
+  "engine.js",
+  "page.js",
+  "lexer.js",
+  "mermaid.min.js",
+  "engine.html",
+  "SKILL.md",
+  "ghostty.js",
+  "iterm2-list.applescript",
+  "iterm2-split.applescript",
+];
 
 fs.mkdirSync(out, { recursive: true });
 await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
 copyFiles();
+copyPaneScripts();
 writeStamp();
 for (const file of fs.readdirSync(out).sort()) {
   console.log(`native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);

@@ -2,7 +2,10 @@
 // follows a link, reloads on save, goes back, and quits cleanly. The binary's own debug log says which frames it sent
 // (TMDR_DEBUG_FRAMES=1 keeps a raw RGBA copy of each) and which window title it set.
 //
-//   node scripts/rex-check.mjs [--bin path]
+//   node scripts/rex-check.mjs [--bin path] [--clean-env]
+//
+// --clean-env runs the binary with nothing but PATH=/usr/bin:/bin, HOME and the pane's TERM (and the check's own
+// TMDR_DEBUG variables and state directory): no Node, no pnpm, nothing from the repository on the path.
 //
 // Needs a running Rex server and a built binary (native/build/tmdr). Opens one unfocused tab and closes it again.
 import { execFileSync } from "node:child_process";
@@ -21,7 +24,7 @@ const WIDTH = COLUMNS * (CELL / 2);
 const HEIGHT = ROWS * CELL;
 const FRAME_FILE = "tmdr-tty-graphics-protocol-";
 
-const { values } = parseArgs({ options: { bin: { type: "string" } } });
+const { values } = parseArgs({ options: { bin: { type: "string" }, "clean-env": { type: "boolean" } } });
 const bin = path.resolve(values.bin ?? path.join(root, "native", "build", "tmdr"));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -120,8 +123,9 @@ async function main() {
 }
 
 function open(file) {
+  const clean = values["clean-env"] ? `-i PATH=/usr/bin:/bin HOME=${quote(process.env.HOME ?? "/")} TERM="$TERM" ` : "";
   const command =
-    `cd ${quote(dir)} && env TMDR_DEBUG=1 TMDR_DEBUG_FRAMES=1 XDG_STATE_HOME=${quote(path.join(dir, "state"))} ` +
+    `cd ${quote(dir)} && env ${clean}TMDR_DEBUG=1 TMDR_DEBUG_FRAMES=1 XDG_STATE_HOME=${quote(path.join(dir, "state"))} ` +
     `${quote(bin)} ${quote(file)} 2>${quote(logFile())}; echo EXIT=$? > ${quote(path.join(dir, "exit"))}`;
   const name = `tmdr-check-${randomBytes(3).toString("hex")}`;
   const created = JSON.parse(
@@ -240,8 +244,18 @@ function movedUp(before, after) {
   return null;
 }
 
-// The middle of the first line of blue text from the top, which is the link.
-function linkAt({ pixels, width, height }) {
+// The middle of the link, the first line of blue text from the top. The page takes its colours from the terminal, and
+// a palette with no blue in it gives the link another colour: then the link is the second line of text, the one under
+// the heading (the heading's rule runs across the page and is not text).
+function linkAt(frame) {
+  return blueLine(frame) ?? textLines(frame)[1] ?? assert(false, "no link in the frame: no blue text and no second line of text");
+}
+
+function middle(box) {
+  return { x: Math.round((box.left + box.right) / 2), y: Math.round((box.top + box.bottom) / 2) };
+}
+
+function blueLine({ pixels, width, height }) {
   let box;
   for (let y = 0; y < height; y++) {
     let found = false;
@@ -258,8 +272,37 @@ function linkAt({ pixels, width, height }) {
     // A few rows without blue end the line.
     if (box && !found && y - box.bottom > 8) break;
   }
-  assert(box, "no blue link in the frame");
-  return { x: Math.round((box.left + box.right) / 2), y: Math.round((box.top + box.bottom) / 2) };
+  return box ? middle(box) : null;
+}
+
+// The middles of the lines of text from the top: runs of rows with ink, where a row whose ink spans most of the page
+// is a rule.
+function textLines(frame) {
+  const background = luminance(frame, 4, 4);
+  const lines = [];
+  let box = null;
+  for (let y = 0; y < frame.height; y++) {
+    let left = -1;
+    let right = -1;
+    for (let x = 0; x < frame.width; x++) {
+      if (Math.abs(luminance(frame, x, y) - background) > 100) {
+        if (left < 0) left = x;
+        right = x;
+      }
+    }
+    const rule = left >= 0 && right - left > frame.width * 0.6;
+    if (left >= 0 && !rule) {
+      box ??= { left, right, top: y, bottom: y };
+      box.left = Math.min(box.left, left);
+      box.right = Math.max(box.right, right);
+      box.bottom = y;
+    } else if (box && y - box.bottom > 4) {
+      lines.push(middle(box));
+      box = null;
+    }
+  }
+  if (box) lines.push(middle(box));
+  return lines;
 }
 
 function describeFrame(frame) {

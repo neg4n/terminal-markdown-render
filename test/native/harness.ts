@@ -26,6 +26,11 @@ export interface StartOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** Arguments before the file. */
   readonly args?: readonly string[];
+  /**
+   * Runs the app as if inside tmux (TMUX and TMUX_PANE set), with the fake terminal playing the terminal outside it:
+   * it takes graphics from tmux's passthrough and shows what the Unicode placeholder cells name.
+   */
+  readonly tmux?: boolean;
 }
 
 export interface App {
@@ -49,6 +54,9 @@ export interface App {
 }
 
 const FIRST_FRAME_MS = 8000;
+
+// A tmux the app cannot reach: `tmux show-options` fails, which counts as passthrough allowed, as in pixel.
+const FAKE_TMUX = { TMUX: '/tmp/tmdr-no-such-tmux,1,0', TMUX_PANE: '%1' };
 const POLL_MS = 10;
 
 export function binary(): string {
@@ -75,7 +83,7 @@ export function document(name: string, text: string): string {
 
 // Nothing of the surrounding terminal is passed on: with it, a binary that wrongly decides to open a pane would open
 // one next to whoever runs the tests.
-function environment(extra: Readonly<Record<string, string>> = {}): Record<string, string> {
+export function environment(extra: Readonly<Record<string, string>> = {}): Record<string, string> {
   return {
     PATH: process.env.PATH ?? '',
     HOME: os.homedir(),
@@ -113,7 +121,7 @@ export function start(file: string, options: StartOptions = {}): App {
     rows: setup.rows,
     cwd: path.dirname(file),
     encoding: null,
-    env: environment(options.env),
+    env: environment({ ...(options.tmux ? FAKE_TMUX : {}), ...options.env }),
   });
   const write = (bytes: string) => {
     if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
@@ -121,6 +129,7 @@ export function start(file: string, options: StartOptions = {}): App {
   const terminal = new Terminal({
     setup,
     composes: true,
+    placeholders: options.tmux === true,
     send: write,
     exitCode: () => code,
     resize: (cols, rows) => pty.resize(cols, rows),

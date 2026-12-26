@@ -98,6 +98,13 @@ export interface Connection {
    * leaves on the screen, and the terminal also answers device status reports.
    */
   readonly composes?: boolean;
+  /**
+   * Plays the terminal outside tmux for an app that draws with Kitty's Unicode placeholders: graphics commands come
+   * wrapped in tmux's passthrough (`ESC P tmux; ... ESC \\`, every ESC doubled), images are transmitted with a
+   * virtual placement (U=1), and the screen is a grid of U+10EEEE cells whose foreground colour names the image. A
+   * frame is what a synchronized update leaves in those cells. Implies `composes`.
+   */
+  readonly placeholders?: boolean;
 }
 
 export class Terminal {
@@ -117,6 +124,11 @@ export class Terminal {
   private synchronized = false;
   private changed = false;
   private unnamed = 0;
+  // Only a terminal that shows placeholders keeps these.
+  private readonly virtual = new Map<string, { cols: number; rows: number }>();
+  private readonly cells = new CellGrid();
+  private utf8 = Buffer.alloc(0);
+  private shown: Frame | undefined;
 
   constructor(connection: Connection) {
     this.connection = connection;
@@ -154,10 +166,46 @@ export class Terminal {
 
   /** The last whole frame pixel drew, decoded; undefined before the first. */
   frame(): Frame | undefined {
+    if (this.connection.placeholders) return this.shown;
     if (this.connection.composes) return this.screen && composite(this.screen);
     const image = this.latest;
     if (!image) return undefined;
     return frameOf(image.width, image.height, decode(image));
+  }
+
+  /**
+   * What the placeholder cells of `grid` show of the images this terminal holds, on a screen of the grid's size: each
+   * cell shows its part of its image fitted into the virtual placement's cells, as Kitty does. Undefined when no cell
+   * shows an image. Takes cells from elsewhere too, such as `tmux capture-pane -e`.
+   */
+  fromCells(grid: CellGrid): Frame | undefined {
+    const placed = grid.placeholders();
+    const width = grid.cols * CELL.width;
+    const height = grid.rows * CELL.height;
+    const screen = Buffer.alloc(width * height * 4);
+    let shown = 0;
+    for (const cell of placed) {
+      const image = this.images.get(String(cell.image));
+      const area = this.virtual.get(String(cell.image));
+      if (!image || !area || cell.x >= grid.cols || cell.y >= grid.rows) continue;
+      const pixels = decode(image);
+      const areaWidth = area.cols * CELL.width;
+      const areaHeight = area.rows * CELL.height;
+      const scale = Math.min(areaWidth / image.width, areaHeight / image.height);
+      const left = (areaWidth - image.width * scale) / 2;
+      const top = (areaHeight - image.height * scale) / 2;
+      for (let dy = 0; dy < CELL.height; dy++) {
+        for (let dx = 0; dx < CELL.width; dx++) {
+          const sx = Math.floor((cell.col * CELL.width + dx - left) / scale);
+          const sy = Math.floor((cell.row * CELL.height + dy - top) / scale);
+          if (sx < 0 || sy < 0 || sx >= image.width || sy >= image.height) continue;
+          const from = (sy * image.width + sx) * 4;
+          pixels.copy(screen, ((cell.y * CELL.height + dy) * width + cell.x * CELL.width + dx) * 4, from, from + 4);
+        }
+      }
+      shown += 1;
+    }
+    return shown === 0 ? undefined : frameOf(width, height, screen);
   }
 
   /** How many whole frames pixel drew. */
@@ -187,11 +235,11 @@ export class Terminal {
     for (;;) {
       const start = this.pending.indexOf('\x1b', at);
       if (start === -1) {
-        this.text += this.pending.slice(at);
+        this.print(this.pending.slice(at));
         this.pending = '';
         return;
       }
-      this.text += this.pending.slice(at, start);
+      this.print(this.pending.slice(at, start));
       const end = sequenceEnd(this.pending, start);
       if (end === -1) {
         this.pending = this.pending.slice(start);
@@ -202,8 +250,38 @@ export class Terminal {
     }
   }
 
+  // Text between escape sequences; a terminal that shows placeholders puts it in its cells.
+  private print(latin1: string): void {
+    if (latin1 === '') return;
+    this.text += latin1;
+    if (!this.connection.placeholders) return;
+    // UTF-8 may be cut between chunks: keep an incomplete character for the next one.
+    const bytes = Buffer.concat([this.utf8, Buffer.from(latin1, 'latin1')]);
+    let end = bytes.length;
+    for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+      const byte = bytes[bytes.length - back] ?? 0;
+      if ((byte & 0xc0) === 0x80) continue;
+      const need = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+      if (need > back) end = bytes.length - back;
+      break;
+    }
+    this.utf8 = bytes.subarray(end);
+    if (this.cells.write(bytes.subarray(0, end).toString('utf8'))) this.touch();
+  }
+
   private handle(sequence: string): void {
     const kind = sequence[1];
+    if (kind === 'P' && this.connection.placeholders && sequence.startsWith('\x1bPtmux;')) {
+      // tmux passes the inside through with each doubled ESC made single again.
+      const inside = sequence.slice('\x1bPtmux;'.length, -2).replaceAll('\x1b\x1b', '\x1b');
+      for (let at = inside.indexOf('\x1b'); at !== -1; ) {
+        const end = sequenceEnd(inside, at);
+        if (end === -1) break;
+        this.handle(inside.slice(at, end));
+        at = inside.indexOf('\x1b', end);
+      }
+      return;
+    }
     if (kind === '_') return this.graphics(sequence.slice(2, -2));
     this.text += sequence;
     if (kind === ']') return this.osc(sequence.slice(2).replace(/(\x07|\x1b\\)$/, ''));
@@ -223,7 +301,8 @@ export class Terminal {
 
   private csi(body: string): void {
     const { cols, rows, keyboard } = this.setup;
-    if (this.connection.composes && this.screenCsi(body)) return;
+    if (this.connection.placeholders && this.cells.csi(body)) return this.touch();
+    if ((this.connection.composes || this.connection.placeholders) && this.screenCsi(body)) return;
     if (body === '?u') {
       if (keyboard === 'kitty') this.connection.send('\x1b[?0u');
     } else if (body === '16t') this.connection.send(`\x1b[6;${CELL.height};${CELL.width}t`);
@@ -240,7 +319,7 @@ export class Terminal {
   // What a composing terminal does with the cursor, synchronized updates and status reports; true when handled.
   private screenCsi(body: string): boolean {
     const move = /^(\d*)(?:;(\d*))?[Hf]$/.exec(body);
-    if (move) {
+    if (move && !this.connection.placeholders) {
       this.cursor = { row: Number(move[1] || 1) - 1, col: Number(move[2] || 1) - 1 };
     } else if (body === '?2026h') {
       this.synchronized = true;
@@ -274,8 +353,9 @@ export class Terminal {
       this.connection.send(`\x1b_Gi=${keys.get('i') ?? '0'};${inline ? 'OK' : 'ENOTSUPPORTED:inline only'}\x1b\\`);
       return;
     }
-    if (this.connection.composes && action === 'p') return this.place(keys);
-    if (this.connection.composes && action === 'd') return this.erase(keys);
+    const composes = this.connection.composes || this.connection.placeholders;
+    if (composes && action === 'p') return this.place(keys);
+    if (composes && action === 'd') return this.erase(keys);
     if (action === 'T' || action === 't') {
       this.image = {
         width: Number(keys.get('s')),
@@ -290,7 +370,7 @@ export class Terminal {
     if (keys.get('m') !== '1') {
       const image = this.image;
       this.image = undefined;
-      if (this.connection.composes) return this.store(image);
+      if (composes) return this.store(image);
       this.latest = image;
       this.drawn += 1;
     }
@@ -300,8 +380,10 @@ export class Terminal {
   private store(image: Image): void {
     const id = image.keys.get('i') ?? `unnamed-${++this.unnamed}`;
     this.unplace((placed) => placed === id);
+    this.virtual.delete(id);
     this.images.set(id, image);
     if (image.keys.get('a') === 'T') this.place(new Map([...image.keys, ['i', id]]));
+    else this.touch();
   }
 
   // Puts an image at the cursor; the same image and placement id again moves that placement.
@@ -310,6 +392,11 @@ export class Terminal {
     const image = this.images.get(id);
     if (!image) return;
     const number = (key: string) => Number(keys.get(key) ?? 0);
+    if (keys.get('U') === '1') {
+      // A virtual placement: shown only where placeholder cells name the image.
+      this.virtual.set(id, { cols: number('c'), rows: number('r') });
+      return this.touch();
+    }
     const sourceX = number('x');
     const sourceY = number('y');
     this.placements.set(`${id}/${keys.get('p') ?? `unnamed-${++this.unnamed}`}`, {
@@ -335,6 +422,7 @@ export class Terminal {
     } else return;
     if (what === 'A') this.images.clear();
     if (what === 'I') this.images.delete(id);
+    if (what === 'i' || what === 'I') this.virtual.delete(id);
     this.touch();
   }
 
@@ -355,9 +443,154 @@ export class Terminal {
   private show(): void {
     if (!this.changed) return;
     this.changed = false;
+    if (this.connection.placeholders) {
+      this.cells.cols = this.setup.cols;
+      this.cells.rows = this.setup.rows;
+      const frame = this.fromCells(this.cells);
+      if (!frame) return;
+      this.shown = frame;
+      this.drawn += 1;
+      return;
+    }
     if (this.placements.size === 0) return;
     this.screen = [...this.placements.values()];
     this.drawn += 1;
+  }
+}
+
+/** U+10EEEE, the placeholder character, and the diacritics that number rows and columns, in order. */
+const PLACEHOLDER = 0x10eeee;
+// prettier-ignore
+const DIACRITICS = [
+  0x0305, 0x030d, 0x030e, 0x0310, 0x0312, 0x033d, 0x033e, 0x033f, 0x0346, 0x034a, 0x034b, 0x034c, 0x0350, 0x0351,
+  0x0352, 0x0357, 0x035b, 0x0363, 0x0364, 0x0365, 0x0366, 0x0367, 0x0368, 0x0369, 0x036a, 0x036b, 0x036c, 0x036d,
+  0x036e, 0x036f, 0x0483, 0x0484, 0x0485, 0x0486, 0x0487, 0x0592, 0x0593, 0x0594, 0x0595, 0x0597, 0x0598, 0x0599,
+  0x059c, 0x059d, 0x059e, 0x059f, 0x05a0, 0x05a1, 0x05a8, 0x05a9, 0x05ab, 0x05ac, 0x05af, 0x05c4, 0x0610, 0x0611,
+  0x0612, 0x0613, 0x0614, 0x0615, 0x0616, 0x0617, 0x0657, 0x0658, 0x0659, 0x065a, 0x065b, 0x065d, 0x065e, 0x06d6,
+  0x06d7, 0x06d8, 0x06d9, 0x06da, 0x06db, 0x06dc, 0x06df, 0x06e0, 0x06e1, 0x06e2, 0x06e4, 0x06e7, 0x06e8, 0x06eb,
+  0x06ec, 0x0730, 0x0732, 0x0733, 0x0735, 0x0736, 0x073a, 0x073d, 0x073f, 0x0740, 0x0741, 0x0743, 0x0745, 0x0747,
+  0x0749, 0x074a, 0x07eb, 0x07ec, 0x07ed, 0x07ee, 0x07ef, 0x07f0, 0x07f1, 0x07f3, 0x0816, 0x0817, 0x0818, 0x0819,
+  0x081b, 0x081c, 0x081d, 0x081e, 0x081f, 0x0820, 0x0821, 0x0822, 0x0823, 0x0825, 0x0826, 0x0827, 0x0829, 0x082a,
+  0x082b, 0x082c, 0x082d, 0x0951, 0x0953, 0x0954, 0x0f82, 0x0f83, 0x0f86, 0x0f87, 0x135d, 0x135e, 0x135f, 0x17dd,
+  0x193a, 0x1a17, 0x1a75, 0x1a76, 0x1a77, 0x1a78, 0x1a79, 0x1a7a, 0x1a7b, 0x1a7c, 0x1b6b, 0x1b6d, 0x1b6e, 0x1b6f,
+  0x1b70, 0x1b71, 0x1b72, 0x1b73, 0x1cd0, 0x1cd1, 0x1cd2, 0x1cda, 0x1cdb, 0x1ce0, 0x1dc0, 0x1dc1, 0x1dc3, 0x1dc4,
+  0x1dc5, 0x1dc6, 0x1dc7, 0x1dc8, 0x1dc9, 0x1dcb, 0x1dcc, 0x1dd1, 0x1dd2, 0x1dd3, 0x1dd4, 0x1dd5, 0x1dd6, 0x1dd7,
+  0x1dd8, 0x1dd9, 0x1dda, 0x1ddb, 0x1ddc, 0x1ddd, 0x1dde, 0x1ddf, 0x1de0, 0x1de1, 0x1de2, 0x1de3, 0x1de4, 0x1de5,
+  0x1de6, 0x1dfe, 0x20d0, 0x20d1, 0x20d4, 0x20d5, 0x20d6, 0x20d7, 0x20db, 0x20dc, 0x20e1, 0x20e7, 0x20e9, 0x20f0,
+  0x2cef, 0x2cf0, 0x2cf1, 0x2de0, 0x2de1, 0x2de2, 0x2de3, 0x2de4, 0x2de5, 0x2de6, 0x2de7, 0x2de8, 0x2de9, 0x2dea,
+  0x2deb, 0x2dec, 0x2ded, 0x2dee, 0x2def, 0x2df0, 0x2df1, 0x2df2, 0x2df3, 0x2df4, 0x2df5, 0x2df6, 0x2df7, 0x2df8,
+  0x2df9, 0x2dfa, 0x2dfb, 0x2dfc, 0x2dfd, 0x2dfe, 0x2dff, 0xa66f, 0xa67c, 0xa67d, 0xa6f0, 0xa6f1, 0xa8e0, 0xa8e1,
+  0xa8e2, 0xa8e3, 0xa8e4, 0xa8e5, 0xa8e6, 0xa8e7, 0xa8e8, 0xa8e9, 0xa8ea, 0xa8eb, 0xa8ec, 0xa8ed, 0xa8ee, 0xa8ef,
+  0xa8f0, 0xa8f1, 0xaab0, 0xaab2, 0xaab3, 0xaab7, 0xaab8, 0xaabe, 0xaabf, 0xaac1, 0xfe20, 0xfe21, 0xfe22, 0xfe23,
+  0xfe24, 0xfe25, 0xfe26, 0x10a0f, 0x10a38, 0x1d185, 0x1d186, 0x1d187, 0x1d188, 0x1d189, 0x1d1aa, 0x1d1ab, 0x1d1ac,
+  0x1d1ad, 0x1d242, 0x1d243, 0x1d244,
+];
+const NUMBER_OF = new Map(DIACRITICS.map((mark, n) => [mark, n]));
+
+interface Cell {
+  char: number;
+  marks: number[];
+  /** The foreground colour as a 256-colour index, or -1. */
+  fg: number;
+}
+
+/** A screen of text cells: cursor moves, erasing, 256-colour foregrounds, and characters with their diacritics. */
+export class CellGrid {
+  cols = 0;
+  rows = 0;
+  private grid: (Cell | undefined)[][] = [];
+  private row = 0;
+  private col = 0;
+  private fg = -1;
+
+  /** Cells as `tmux capture-pane -p -e` prints them: one line of text and colours a row. */
+  static fromLines(text: string, cols: number, rows: number): CellGrid {
+    const grid = new CellGrid();
+    grid.cols = cols;
+    grid.rows = rows;
+    text.split('\n').forEach((line, row) => {
+      grid.row = row;
+      grid.col = 0;
+      for (let at = 0; at < line.length; ) {
+        const esc = line.indexOf('\x1b[', at);
+        const end = esc === -1 ? line.length : esc;
+        grid.write(line.slice(at, end));
+        if (esc === -1) break;
+        let stop = esc + 2;
+        while (stop < line.length && !/[@-~]/.test(line[stop] ?? '')) stop++;
+        grid.csi(line.slice(esc + 2, stop + 1));
+        at = stop + 1;
+      }
+    });
+    return grid;
+  }
+
+  /** Writes text at the cursor; true when a cell changed. */
+  write(text: string): boolean {
+    let changed = false;
+    for (const character of text) {
+      const code = character.codePointAt(0) ?? 0;
+      if (code === 0x0d) this.col = 0;
+      else if (code === 0x0a) this.row += 1;
+      else if (code < 0x20) continue;
+      else if (NUMBER_OF.has(code) && this.col > 0) {
+        this.grid[this.row]?.[this.col - 1]?.marks.push(code);
+        changed = true;
+      } else {
+        (this.grid[this.row] ??= [])[this.col] = { char: code, marks: [], fg: this.fg };
+        this.col += 1;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** The CSI sequences a placeholder grid uses; true when handled. */
+  csi(body: string): boolean {
+    const move = /^(\d*)(?:;(\d*))?[Hf]$/.exec(body);
+    if (move) {
+      this.row = Number(move[1] || 1) - 1;
+      this.col = Number(move[2] || 1) - 1;
+      return true;
+    }
+    if (body === '2J') {
+      this.grid = [];
+      return true;
+    }
+    const sgr = /^([\d;:]*)m$/.exec(body);
+    if (!sgr) return false;
+    const params = (sgr[1] || '0').split(';').map(Number);
+    for (let i = 0; i < params.length; i++) {
+      const p = params[i];
+      if (p === 0 || p === 39) this.fg = -1;
+      else if (p === 38 && params[i + 1] === 5) {
+        this.fg = params[i + 2] ?? -1;
+        i += 2;
+      } else if (p === 38 && params[i + 1] === 2) i += 4;
+    }
+    return true;
+  }
+
+  /** Every placeholder cell with the image it names and the row and column of that image it shows. */
+  placeholders(): { x: number; y: number; image: number; row: number; col: number }[] {
+    const found: { x: number; y: number; image: number; row: number; col: number }[] = [];
+    this.grid.forEach((line, y) => {
+      let left: { image: number; row: number; col: number } | undefined;
+      line.forEach((cell, x) => {
+        if (!cell || cell.char !== PLACEHOLDER || cell.fg < 0) {
+          left = undefined;
+          return;
+        }
+        // The rules of the protocol: a missing diacritic carries on from the placeholder to the left.
+        const [rowMark, colMark] = cell.marks.map((mark) => NUMBER_OF.get(mark) ?? 0);
+        const same = left !== undefined && left.image === cell.fg;
+        const row = rowMark ?? (same ? left!.row : 0);
+        const col = colMark ?? (same && left!.row === row ? left!.col + 1 : 0);
+        left = { image: cell.fg, row, col };
+        found.push({ x, y, image: cell.fg, row, col });
+      });
+    });
+    return found;
   }
 }
 
@@ -403,9 +636,18 @@ function composite(placements: readonly Placement[]): Frame {
 function sequenceEnd(text: string, start: number): number {
   const kind = text[start + 1];
   if (kind === undefined) return -1;
-  if (kind === '_' || kind === 'P') {
+  if (kind === '_') {
     const end = text.indexOf('\x1b\\', start + 2);
     return end === -1 ? -1 : end + 2;
+  }
+  if (kind === 'P') {
+    // tmux's passthrough doubles every ESC inside: only an ESC that is not doubled ends the string.
+    for (let i = start + 2; i < text.length - 1; i++) {
+      if (text[i] !== '\x1b') continue;
+      if (text[i + 1] === '\x1b') i++;
+      else if (text[i + 1] === '\\') return i + 2;
+    }
+    return -1;
   }
   if (kind === ']') {
     for (let i = start + 2; i < text.length; i++) {

@@ -139,7 +139,7 @@ Under vitest the same files import the real Node modules, so the unit tests keep
 |---|---|---|
 | `main.blood` | entry, exit status, the stderr prefix | `main() -> u8` |
 | `cli.blood` | arguments, usage text, `--skill`, file check, placement (pure) | `parse(args) -> Command fails { UsageError }` |
-| `split.blood` | opening a pane in Rex, tmux, kitty, WezTerm, Ghostty | `open_pane(request) fails { CannotSplit }` |
+| `split.blood` | opening a pane: detect, the caller's tty, Rex, tmux, WezTerm; `split_cli.blood` kitty, cmux, herdr, tty7, supacode, thurm; `split_script.blood` iTerm2 and Ghostty through osascript, with pixel's own scripts | `open_pane(env, command, direction, size) fails { CannotSplit }` |
 | `term.blood` | raw mode, enter and reset bytes, probe, decoding, size, colours | `Terminal.enter/probe/read/write/leave` |
 | `kitty.blood` | Kitty command bytes, the three media (shm, file, inline zlib) | `upload`, `place`, `delete_*`, `ack_query` |
 | `present.blood` | which pixels the terminal shows: the band list, the row diff, flattening | `Presenter.back/commit/patch/busy/acked/resize` |
@@ -643,9 +643,13 @@ pnpm build:native
   2. esbuild page script         → native/gen/page.js     (INSTALL + pageNative)
   3. esbuild gpu-lexer           → native/gen/lexer.js    (IIFE exposing lex)
   4. copy mermaid.min.js, skills/…/SKILL.md, engine.html → native/gen/
+     and pixel's Ghostty and iTerm2 scripts                → native/gen/ghostty.js, iterm2-*.applescript
   5. node scripts/gen-bridge.mjs → native/bridge_gen.blood
   6. blood build tmdr.main -o dist/tmdr                   (compiles wk.m, mac.m, assets.c)
 ```
+
+As built: `pnpm build:native` does steps 1 to 4 into `native/gen/`, and `pnpm build:native:bin` does that and then step 6
+into `native/build/tmdr`. Step 5 is not there: `tmdr --bridge-selftest` compares the protocol instead.
 
 ```blood
 Package {

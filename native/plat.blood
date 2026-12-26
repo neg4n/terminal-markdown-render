@@ -50,6 +50,13 @@ extern service Plat {
     fn pid() -> i32 = "plat_pid"
     fn ppid() -> i32 = "plat_ppid"
     fn alive(pid: i32) -> i32 = "plat_alive"
+    fn access(path: [u8], mode: i32) -> i32 = "plat_access"
+    fn mkdtemp(prefix: [u8], mut out: [u8]) -> i64 = "plat_mkdtemp"
+    fn rmdir(path: [u8]) -> i32 = "plat_rmdir"
+    fn write_path(path: [u8], data: [u8]) -> i32 = "plat_write_path"
+    fn hostname(mut out: [u8]) -> i64 = "plat_hostname"
+    fn sleep_ms(ms: u32) = "plat_sleep_ms"
+    fn tty_ask(in_fd: i32, out_fd: i32, query: [u8], end: u8, mut out: [u8], timeout_ms: u32) -> i64 = "plat_tty_ask"
 }
 
 pub const EAGAIN: i64 = 35
