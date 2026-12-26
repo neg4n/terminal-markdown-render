@@ -7,7 +7,7 @@ namespace tmdr
 pub enum Op {
     Ready, Listening, Log, Quit, DumpWrite,
     FsStat, FsLstat, FsWatchDir, FsWatchFile, FsUnwatch,
-    PageEval, PageLoad, PageReload, PageGoTo,
+    PageEval, PageLoad, PageReload, PageGoTo, PagePresent,
     NavDecide,
     ServeHtml, ServeFile, ServeStopped,
     WorkerOpen, WorkerEval, WorkerClose,
@@ -21,7 +21,7 @@ pub fn all_ops() -> Vec<Op> {
     [
         Op.Ready, Op.Listening, Op.Log, Op.Quit, Op.DumpWrite,
         Op.FsStat, Op.FsLstat, Op.FsWatchDir, Op.FsWatchFile, Op.FsUnwatch,
-        Op.PageEval, Op.PageLoad, Op.PageReload, Op.PageGoTo,
+        Op.PageEval, Op.PageLoad, Op.PageReload, Op.PageGoTo, Op.PagePresent,
         Op.NavDecide,
         Op.ServeHtml, Op.ServeFile, Op.ServeStopped,
         Op.WorkerOpen, Op.WorkerEval, Op.WorkerClose,
@@ -49,6 +49,7 @@ pub fn Op.name(op: Op) -> str {
         .PageLoad => "page.load"
         .PageReload => "page.reload"
         .PageGoTo => "page.goTo"
+        .PagePresent => "page.present"
         .NavDecide => "nav.decide"
         .ServeHtml => "serve.html"
         .ServeFile => "serve.file"
@@ -169,15 +170,26 @@ priv fn answer_call(mut app: App, call: u64, json: str) -> Reply needs { Web, Pl
         }
         .PageLoad => {
             if app.page == 0 { return .Err("tmdr: no page view") }
+            app.hold_frames()
             Web.load_url(app.page, std.bytes.of_str(m.str_arg(0)?))
             .Ok("null")
         }
         .PageReload => {
-            if app.page != 0 { Web.reload(app.page) }
+            if app.page != 0 {
+                app.hold_frames()
+                Web.reload(app.page)
+            }
             .Ok("null")
         }
         .PageGoTo => {
             if app.page == 0 || Web.go_to(app.page, m.u64_arg(0)?.to_u32()) != 0 { return .Err("tmdr: no history entry ${m.raw(0)}") }
+            app.hold_frames()
+            .Ok("null")
+        }
+        .PagePresent => {
+            // Ordered after the engine's page.eval calls for the same document (its tabs), so the next snapshot,
+            // which WebKit takes after those scripts ran, shows the document as it is meant to be seen.
+            app.present_page()
             .Ok("null")
         }
         .NavDecide => {

@@ -6,7 +6,8 @@ import { describe, expect, test } from 'vitest';
 import { sleep, start, tempDir } from './harness.ts';
 import type { App } from './harness.ts';
 import { openStub } from './open-stub.ts';
-import { boxes, BLUE, firstLink, RED } from './pixels.ts';
+import { boxes, BLUE, firstLink, middle, RED } from './pixels.ts';
+import type { Frame } from '../e2e/support/terminal.ts';
 
 // A light page, so that a link's blue and a caution box's red are told from the text.
 const open = (file: string, env?: Readonly<Record<string, string>>) => start(file, { terminal: 'light', env });
@@ -99,3 +100,46 @@ test('a click on an https link leaves the page where it is and opens the URL out
   // The same link in the same place: the same page.
   expect(boxes(await app.settle(), BLUE)).toEqual(boxes(before, BLUE));
 });
+
+// A document is shown once it is ready: its tabs drawn and its scroll offset in place, as Chromium holds the last frame
+// until the next document paints. Before, the page WebKit kept in its page cache showed for a frame, then the same page
+// served again with a header, then the header's tabs.
+describe('moving between documents shows each one once', () => {
+  const linkBelowHeader = (frame: Frame) => {
+    const link = boxes(frame, BLUE).find((box) => box.top > 120);
+    expect(link, 'a link below the header').toBeDefined();
+    return middle(link!);
+  };
+  const lines = (count: number, link: string) =>
+    Array.from({ length: count }, (_, i) => (i % 5 === 4 ? `[Link to ${link}](${link})` : `Paragraph ${i + 1}.`)).join('\n\n');
+
+  test('a link, then ctrl+o and ctrl+i', async () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, 'a.md'), `# Page A\n\n${lines(60, 'b.md')}\n`);
+    fs.writeFileSync(path.join(dir, 'b.md'), `# Page B\n\n${lines(60, 'a.md')}\n`);
+    const app = open(path.join(dir, 'a.md'));
+    await app.settle();
+    app.wheel(500, 400, 'down', 6);
+
+    // The pointer rests on the link first, so its hover shows before the click.
+    const link = xy(linkBelowHeader(await app.settle()));
+    app.move(...link);
+    const moves: readonly [string, () => Promise<void>, string][] = [
+      ['the link', async () => app.click(...link), 'b.md'],
+      ['ctrl+o', async () => app.press('o', ['ctrl']), 'a.md'],
+      ['ctrl+i', async () => app.press('i', ['ctrl']), 'b.md'],
+    ];
+    for (const [move, make, name] of moves) {
+      await app.settle();
+      const recording = app.record();
+      await make();
+      await title(app, name);
+      const last = await app.settle(500);
+      const frames = recording.stop();
+      const others = frames.filter((frame) => !frame.rgba.equals(last.rgba));
+      expect(others.length, `frames after ${move} that differ from the one it settles on`).toBe(0);
+    }
+  });
+});
+
+const xy = ({ x, y }: { x: number; y: number }): [number, number] => [x, y];

@@ -122,6 +122,8 @@ export interface Connection {
    * a reply between two reads. Replies keep their order.
    */
   readonly pauseInReplies?: number;
+  /** Called with each whole frame as it is drawn, so a test can see every one, not just the latest. */
+  readonly onFrame?: (frame: Frame) => void;
 }
 
 export class Terminal {
@@ -488,11 +490,13 @@ export class Terminal {
       if (!frame) return;
       this.shown = frame;
       this.drawn += 1;
+      this.connection.onFrame?.(frame);
       return;
     }
     if (this.placements.size === 0) return;
     this.screen = [...this.placements.values()];
     this.drawn += 1;
+    if (this.connection.onFrame) this.connection.onFrame(composite(this.screen));
   }
 }
 
