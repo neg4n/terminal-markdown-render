@@ -2,7 +2,9 @@
 # drive.py NAME LOGDIR -- CMD...: runs CMD under ptyrec.py in a background Rex window sized like the user's pane,
 # with TMDR_PERF_LOG=LOGDIR/NAME.perf (the native binary's own per-frame log), waits for the first image and a quiet
 # second, sends wheel ticks, then quits with q and closes the window.
-import json, os, subprocess, sys, time
+# It also writes NAME.cpu: the CPU time and memory of the app and of the WebKit processes that started with it, at the
+# start and the end of the scroll and after IDLE more seconds, so work moved off the scroll frames still counts.
+import ctypes, json, os, subprocess, sys, time
 
 name, logdir = sys.argv[1], sys.argv[2]
 cmd = sys.argv[sys.argv.index("--") + 1:]
@@ -15,6 +17,31 @@ TICKS, GAP = int(os.environ.get("TICKS", "40")), float(os.environ.get("GAP", "0.
 UP = int(os.environ.get("UP", "0"))
 # HOVER=N: N pointer moves down the page instead of any scrolling, for frames that hover changes make.
 HOVER = int(os.environ.get("HOVER", "0"))
+
+# IDLE=S: keep the app open S seconds after the scroll, then measure once more.
+IDLE = float(os.environ.get("IDLE", "0"))
+
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+timebase = (ctypes.c_uint32 * 2)()
+libc.mach_timebase_info(ctypes.byref(timebase))
+def processes():
+    out = subprocess.run(["ps", "-axo", "pid,comm"], capture_output=True, text=True).stdout.splitlines()[1:]
+    return {int(p): c.rsplit("/", 1)[-1] for p, c in (line.split(None, 1) for line in out)}
+def rusage(pid):
+    """CPU ms and memory footprint in MB of one process (proc_pid_rusage, flavour 4)."""
+    buf = (ctypes.c_uint64 * 64)()
+    if libc.proc_pid_rusage(pid, 4, ctypes.byref(buf)) != 0:
+        return None
+    return (buf[2] + buf[3]) * timebase[0] / timebase[1] / 1e6, buf[9] / 1e6
+before = processes()
+cpu_log = open(os.path.join(logdir, f"{name}.cpu"), "w", buffering=1)
+def usage(what):
+    app = os.path.basename(cmd[0])
+    for pid, comm in processes().items():
+        if pid not in before and (comm == app or comm.startswith("com.apple.WebKit.")):
+            r = rusage(pid)
+            if r:
+                cpu_log.write(f"{what} {pid} {comm.replace('com.apple.WebKit.', '')} cpu={r[0]:.2f} mb={r[1]:.1f}\n")
 
 # EXTRA_ENV="A=1 B=2" passes more settings to the command (TMDR_VERIFY_BANDS=1, ...).
 extra_env = "".join(f"{kv} " for kv in os.environ.get("EXTRA_ENV", "").split() if "=" in kv)
@@ -37,6 +64,9 @@ try:
         time.sleep(0.1)
     mark("first-image-seen")
     time.sleep(3)
+    usage("idle0")
+    time.sleep(1)
+    usage("start")
     mark("scroll-start")
     for i in range(HOVER):
         subprocess.run(["rex", "send", "-b", block, f"\x1b[<35;{200 + (i * 37) % 900};{150 + i * 11}M"], check=True)
@@ -49,6 +79,10 @@ try:
         time.sleep(GAP)
     mark("scroll-end")
     time.sleep(2)
+    usage("end")
+    if IDLE:
+        time.sleep(IDLE)
+        usage("idle")
     mark("quit")
     subprocess.run(["rex", "send", "-b", block, "q"], check=True)
     time.sleep(2)

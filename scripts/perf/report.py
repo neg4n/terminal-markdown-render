@@ -86,7 +86,7 @@ def perf_report(path, window):
         return
     lo = window["t0"] + window["start"] - 1
     hi = window["t0"] + window["end"] + TAIL_MS
-    frames, wheels = [], []
+    frames, wheels, ahead = [], [], []
     for line in open(perf):
         parts = line.split(" ", 2)
         if len(parts) < 2:
@@ -98,10 +98,14 @@ def perf_report(path, window):
             f = dict(kv.split("=", 1) for kv in rest.split() if "=" in kv)
             f["t"] = t
             frames.append(f)
+        elif kind == "ahead":
+            ahead.append(dict(kv.split("=", 1) for kv in rest.split() if "=" in kv))
         elif kind == "wheel":
             wheels.append(t)
     ticks = window["ticks"]
     num = lambda key: [float(f.get(key, 0)) for f in frames]
+    # The frames that answer the wheel, apart from what runs between them (strips taken ahead, the settle).
+    of = lambda key, which: [float(f.get(key, 0)) for f in frames if (f["kind"] == which)]
     kinds = {}
     for f in frames:
         kinds[f["kind"]] = kinds.get(f["kind"], 0) + 1
@@ -116,7 +120,50 @@ def perf_report(path, window):
         f"{sum(num('px')) / ticks / 1e6:.3f} MB uploaded, {sum(num('places')) / ticks:.1f} placements; "
         f"wheel read->frame written median {pct(lat, .5):.3f} ms p90 {pct(lat, .9):.3f}"
     )
+    sc = of("cpu", "scroll")
+    placed = [f for f in frames if f["kind"] == "scroll" and f.get("uploads") == "0"]
+    print(
+        f"    scroll frames only: {len(sc)}, {len(placed)} placement-only; cpu median {pct(sc, .5):.3f} ms p90 {pct(sc, .9):.3f} "
+        f"max {max(sc, default=0):.3f} sum/tick {sum(sc) / ticks:.3f}; placement-only cpu median {pct([float(f['cpu']) for f in placed], .5):.3f} "
+        f"wall median {pct([float(f['total']) for f in placed], .5):.3f}; other frames cpu/tick {(sum(num('cpu')) - sum(sc)) / ticks:.3f}"
+    )
+    # Strips taken before a scroll shows them: work between the ticks, not in the numbers above.
+    if ahead:
+        a = lambda key: sum(float(f[key]) for f in ahead)
+        print(
+            f"    strips ahead: {len(ahead)} ({len(ahead) / ticks:.2f}/tick); per tick: main thread cpu {a('cpu') / ticks:.3f} ms, "
+            f"{a('px') / ticks / 1e6:.3f} MB uploaded; ask to pixels median {pct([float(f['snap']) for f in ahead], .5):.2f} ms; "
+            f"images in the terminal at most {max(int(f['mb']) for f in ahead)} MB"
+        )
+
+
+def cpu_report(path, window):
+    name = path[: -len(".log")] + ".cpu"
+    if not os.path.exists(name) or window is None:
+        return
+    at = {}
+    for line in open(name):
+        what, pid, comm, cpu, mb = line.split()
+        at.setdefault(what, {})[(int(pid), comm)] = (float(cpu[4:]), float(mb[3:]))
+    def spent(a, b):
+        out = {}
+        for key, (cpu, _) in at.get(b, {}).items():
+            out[key[1]] = out.get(key[1], 0) + cpu - at.get(a, {}).get(key, (0, 0))[0]
+        return out
+    parts = []
+    s = spent("start", "end")
+    parts.append("whole processes, scroll and 2 s after, cpu per tick: " + ", ".join(f"{k} {v / window['ticks']:.3f} ms" for k, v in s.items()))
+    parts.append("cpu in 1 s before: " + ", ".join(f"{k} {v:.1f} ms" for k, v in spent("idle0", "start").items()))
+    if "idle" in at:
+        parts.append("cpu in the idle time after: " + ", ".join(f"{k} {v:.1f} ms" for k, v in spent("end", "idle").items()))
+    mem = {}
+    for (_, comm), (_, mb) in at.get("end", {}).items():
+        mem[comm] = mem.get(comm, 0) + mb
+    parts.append("memory at the end: " + ", ".join(f"{k} {v:.0f} MB" for k, v in mem.items()))
+    print("    " + "; ".join(parts))
 
 
 for path in sys.argv[1:]:
-    perf_report(path, pty_report(path))
+    window = pty_report(path)
+    perf_report(path, window)
+    cpu_report(path, window)
