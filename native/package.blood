@@ -8,7 +8,7 @@ Package {
             c_sources: ["shim/wk.m", "shim/mac.m", "shim/assets.c", "shim/frame.c"]
             include_dirs: ["shim", "gen"]
             c_flags: ["-fobjc-arc", "-Wall"]
-            frameworks: ["AppKit", "WebKit", "CoreGraphics", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "WebKit", "CoreGraphics", "UniformTypeIdentifiers", "Accelerate"]
         }
     }
 }
