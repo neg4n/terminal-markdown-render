@@ -175,7 +175,11 @@ void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t l
 
 static char crash_note[512];
 
-void plat_crash_note(const char *text) { snprintf(crash_note, sizeof crash_note, "terminal-markdown-render: %s\n", text); }
+void plat_crash_note(const char *text) {
+    // Cut to leave room for the line's end.
+    snprintf(crash_note, sizeof crash_note - 1, "terminal-markdown-render: %s", text);
+    strcat(crash_note, "\n");
+}
 
 static void on_crash(int sig) {
     for (int i = 0; i < PLAT_OWNED_SLOTS; i++) {
