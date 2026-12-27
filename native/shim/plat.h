@@ -48,6 +48,8 @@ void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t l
 int64_t plat_read(int32_t fd, uint8_t *buf, size_t cap);   // 0 at the end, -EAGAIN when nothing is there
 int64_t plat_write(int32_t fd, const uint8_t *buf, size_t len);  // what went out, -errno
 int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len);  // waits for room
+int32_t plat_write_ended_by(void);  // the signal that made a write give up waiting, or 0
+void plat_tty_drop_output(int32_t fd);  // what the terminal has not read
 void plat_close(int32_t fd);
 
 // ---- files

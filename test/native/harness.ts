@@ -36,6 +36,8 @@ export interface StartOptions {
   readonly hangsAfterFirstImage?: boolean;
   readonly answersColours?: boolean;
   readonly pauseInReplies?: number;
+  /** Runs the app from a shell, which says `exit=<code>` once the app ended; `pid` is the shell's. */
+  readonly fromShell?: boolean;
 }
 
 export interface App {
@@ -130,7 +132,11 @@ export function start(file: string, options: StartOptions = {}): App {
   const chunks: string[] = [];
   let code: number | undefined;
 
-  const pty = spawn(binary(), [...(options.args ?? []), file], {
+  const args = [...(options.args ?? []), file];
+  const [command, commandArgs] = options.fromShell
+    ? ['/bin/sh', ['-c', '"$0" "$@"; echo "exit=$?"', binary(), ...args]]
+    : [binary(), args];
+  const pty = spawn(command, commandArgs, {
     cols: setup.cols,
     rows: setup.rows,
     cwd: path.dirname(file),

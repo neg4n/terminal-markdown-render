@@ -220,8 +220,9 @@ int32_t plat_watch_signal(int32_t signo, uint32_t token) {
 
 static struct termios saved_termios;
 static int saved_fd = -1;
-// The app was told to end while the terminal took nothing: what it has not read is dropped, not waited for.
+// The app was told to end while the terminal took nothing: nothing waits for the terminal any more.
 static bool write_given_up;
+static int quit_signal;
 static char crash_bytes[512];
 static size_t crash_len;
 static int crash_fd = -1;
@@ -248,8 +249,11 @@ int32_t plat_tty_raw(int32_t fd) {
 }
 
 void plat_tty_restore(int32_t fd) {
-    if (write_given_up) tcflush(fd, TCOFLUSH);
     if (saved_fd >= 0) tcsetattr(fd, write_given_up ? TCSANOW : TCSADRAIN, &saved_termios);
+    // The terminal ends with the process that leads its session, and macOS lets that process end only once all output
+    // is read: with a terminal that reads nothing, never, not even by SIGKILL. Any other process leaves the output to
+    // the shell's terminal.
+    if (write_given_up && getsid(0) == getpid()) tcflush(fd, TCOFLUSH);
 }
 
 int32_t plat_tty_size(int32_t fd, PlatWinsize *out) {
@@ -342,7 +346,12 @@ static bool wait_writable(int32_t fd) {
         int n = select(MAX(fd, quit_queue) + 1, &quit, &room, NULL, &tv);
         if (n < 0 && errno != EINTR) return false;
         if (n > 0 && FD_ISSET(fd, &room)) return true;
-        if (n > 0) give_up_at = mono_ms() + QUIT_GRACE_MS;
+        if (n > 0) {
+            struct kevent came;
+            struct timespec now = {0};
+            if (kevent(quit_queue, NULL, 0, &came, 1, &now) == 1) quit_signal = (int)came.ident;
+            give_up_at = mono_ms() + QUIT_GRACE_MS;
+        }
         else if (n == 0 && (give_up_at || getppid() == 1)) write_given_up = true;
     }
     return false;
@@ -365,6 +374,10 @@ int32_t plat_write_all(int32_t fd, const uint8_t *buf, size_t len) {
     }
     return 0;
 }
+
+int32_t plat_write_ended_by(void) { return write_given_up ? quit_signal : 0; }
+
+void plat_tty_drop_output(int32_t fd) { tcflush(fd, TCOFLUSH); }
 
 void plat_close(int32_t fd) { close(fd); }
 

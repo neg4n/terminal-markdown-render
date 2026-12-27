@@ -39,6 +39,8 @@ extern service Plat {
     fn read(fd: i32, mut buf: [u8]) -> i64 = "plat_read"
     fn write(fd: i32, buf: [u8]) -> i64 = "plat_write"
     fn write_all(fd: i32, buf: [u8]) -> i32 = "plat_write_all"
+    fn write_ended_by() -> i32 = "plat_write_ended_by"
+    fn tty_drop_output(fd: i32) = "plat_tty_drop_output"
     fn close(fd: i32) = "plat_close"
     fn stat(path: [u8], follow: u32, mut out: PlatStat) -> i32 = "plat_stat"
     fn realpath(path: [u8], mut out: [u8]) -> i64 = "plat_realpath"
