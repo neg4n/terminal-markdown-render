@@ -1,0 +1,101 @@
+name: "Native renderer"
+
+# Builds, tests and packs packages/tmdr-native for every system it supports. A pull request runs it when it touches the
+# renderer or the TypeScript inside it. release.yml calls it when a native package has a version that is not on npm yet,
+# and packs what it uploads. It has no credentials and publishes nothing.
+
+on:
+  pull_request:
+    paths:
+      - "packages/tmdr-native/**"
+      - "src/**"
+      - "test/native/**"
+      - "test/e2e/support/**"
+      - "scripts/*native*"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/native.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # target names a folder in packages/tmdr-native/npm, and its Blood toolchain is blood-<version>-<blood>.tar.gz.
+        include:
+          - target: darwin-arm64
+            runner: macos-26
+            blood: macos-arm64
+            blood-sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      BLOOD_VERSION: 0.0.23
+      # The commit of that version's tag, for its installer.
+      BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm with version specified in 'packageManager'
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Install Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        env:
+          PIXEL_SKIP_DOWNLOAD: "1"
+        run: pnpm install --frozen-lockfile
+
+      # No cache: a release packs what this job builds, so it must not restore what another run wrote.
+      - name: Install Blood
+        env:
+          ARCHIVE: blood-${{ env.BLOOD_VERSION }}-${{ matrix.blood }}.tar.gz
+          SHA256: ${{ matrix.blood-sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${ARCHIVE}"
+          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/${BLOOD_COMMIT}/tools/install/install.sh"
+          echo "${SHA256}  ${ARCHIVE}" > SHA256SUMS.txt
+          sh install.sh --version "$BLOOD_VERSION" --archive "$ARCHIVE" --checksums SHA256SUMS.txt
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build and pack
+        run: pnpm pack:native
+
+      - name: Run Blood tests
+        working-directory: packages/tmdr-native
+        run: blood test
+
+      - name: Check the runtime against the engine
+        run: packages/tmdr-native/npm/${{ matrix.target }}/tmdr --bridge-selftest README.md
+
+      - name: Run tests
+        env:
+          TMDR_BIN: packages/tmdr-native/npm/${{ matrix.target }}/tmdr
+        run: pnpm test:native
+
+      # A tar keeps the binary's mode and its folder, which an artifact alone does not.
+      - name: Collect the package's built files
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tar -cf "native-${TARGET}.tar" -C packages/tmdr-native/npm "$TARGET/tmdr" "$TARGET/LICENSE" "$TARGET/THIRD-PARTY-NOTICES.md"
+
+      - name: Upload the package's built files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.target }}
+          path: native-${{ matrix.target }}.tar
+          if-no-files-found: error
+          retention-days: 7

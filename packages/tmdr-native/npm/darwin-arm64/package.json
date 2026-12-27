@@ -1,12 +1,12 @@
 {
-  "name": "terminal-markdown-render-darwin-arm64",
+  "name": "tmdr-native-darwin-arm64",
   "version": "0.1.0",
-  "description": "The native macOS renderer of terminal-markdown-render, for Apple silicon.",
+  "description": "The native renderer of terminal-markdown-render for Macs with Apple silicon.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/neg4n/terminal-markdown-render.git",
-    "directory": "packages/tmdr-native/npm"
+    "directory": "packages/tmdr-native/npm/darwin-arm64"
   },
   "os": [
     "darwin"
@@ -18,6 +18,10 @@
     "tmdr-native": "tmdr"
   },
   "files": [
-    "tmdr"
-  ]
+    "tmdr",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "scripts": {
+    "prepack": "node ../../../../scripts/check-native-package.mjs"
+  }
 }

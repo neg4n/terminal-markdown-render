@@ -1,4 +1,4 @@
-# terminal-markdown-render-darwin-arm64
+# tmdr-native-darwin-arm64
 
 The native renderer of [terminal-markdown-render](https://github.com/neg4n/terminal-markdown-render), an experiment. It is one binary that draws the page with macOS's own WebKit instead of Electron. It needs Apple silicon and macOS 15 or later.
 

@@ -133,7 +133,7 @@ On an Apple silicon Mac with macOS 15 or later, `--renderer native` draws with m
 tmdr --renderer native README.md
 ```
 
-`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, and on any other system the flag prints what it needs and exits. [packages/tmdr-native/README.md](packages/tmdr-native/README.md) lists what it does not do yet.
+`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, `tmdr-native-darwin-arm64`, and on any other system the flag prints what it needs and exits. [packages/tmdr-native/README.md](packages/tmdr-native/README.md) lists what it does not do yet.
 
 ## Share one process between previews
 

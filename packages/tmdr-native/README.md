@@ -42,20 +42,35 @@ libraries and frameworks. It runs with an empty environment, for example
 It draws in terminals with the Kitty graphics protocol: Ghostty, kitty, WezTerm and Rex. Inside tmux it draws through
 tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-passthrough on`.
 
-## Package for npm
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `*.blood` | The runtime. The same code for every system. |
+| `shim/` | `web.h` and `plat.h`, all that the Blood code knows about the system, and the C that every system shares. |
+| `shim/macos/` | WebKit and AppKit behind those two headers. |
+| `npm/<system>/` | One npm package per system, such as `npm/darwin-arm64/` for `tmdr-native-darwin-arm64`, with its own version and changelog. Git has no binary. |
+| `../../src/engine/` | The TypeScript that runs inside the binary. It is in the root's `src/` because it shares most of its code with the Pixel renderer. |
+
+To add a system, for example `linux-x64`:
+
+1. Write `shim/linux/` against `web.h` and `plat.h`, and add its `Link` to `package.blood`. DESIGN.md section 9 describes one with WPE WebKit.
+2. Add `npm/linux-x64/` with a `package.json`, and what its binary starts with to `scripts/check-native-package.mjs`.
+3. Add it to `TARGETS` in `src/native-binary.ts`, to the root's `optionalDependencies` as `workspace:^<version>`, and to the matrix in `.github/workflows/native.yml`.
+
+## Package and publish
 
 ```sh
 pnpm pack:native
 ```
 
-This builds the binary and packs it as `terminal-markdown-render-darwin-arm64`, in `packages/tmdr-native/build/`. It publishes nothing, and
-it leaves `packages/tmdr-native/build/tmdr` alone. The package's name, version and platform are in `packages/tmdr-native/npm/package.json`.
+This builds the binary, puts it with its licence notices into the `npm/` package of this machine's system, and writes the tarball to `build/`. It publishes nothing. From then on `node dist/bin.js --renderer native README.md` runs that binary. `build/tmdr` stays as it is.
 
-terminal-markdown-render lists that package as an optional dependency, and `src/bin.ts` runs its binary for
-`--renderer native`. The range `^0.1.0` takes 0.1.x, so a fix to the binary needs no release of the main package.
+The native packages are released apart from terminal-markdown-render. A changeset that names `tmdr-native-darwin-arm64` releases only that package, and the range `^0.1.0` in the main package takes every 0.1.x of it, so its users get the fix when they next install. A new minor version needs a release of the main package too.
 
-**Publish the native package first.** Until it is on npm, its name is free for anyone to take, and an install of a main
-package that lists it would run their code. After the first publish, run `pnpm install` and commit the lockfile.
+The release workflow builds the binary on a macOS runner when a native package has a version that npm does not have. Every other release skips that job.
+
+Before the first release that includes a new native package, run `scripts/release.sh setup` once. It creates the package on npm. Until then the release stops before it publishes anything, so terminal-markdown-render cannot go out naming a package that somebody else could take.
 
 ## Test
 
@@ -95,7 +110,4 @@ node scripts/rex-check.mjs [--clean-env]
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
 - Only macOS is built. There is no Linux build. DESIGN.md section 9 describes the boundary for one with WPE WebKit.
-- No workflow builds or publishes the native package. The release workflow runs on Linux and publishes only the main
-  package.
-- The native package has no notices for the code built into the binary, such as Mermaid and KaTeX. It needs them before
-  it is published.
+- `.github/workflows/native.yml` and the native part of the release workflow have not run on GitHub yet.

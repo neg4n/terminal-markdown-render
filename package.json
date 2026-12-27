@@ -35,7 +35,7 @@
     "build": "tsc -p tsconfig.json && node scripts/vendor-mermaid.mjs",
     "build:native": "node scripts/build-native.mjs",
     "build:native:bin": "node scripts/build-native.mjs && cd packages/tmdr-native && PATH=\"$HOME/.blood/bin:$PATH\" BLOOD_TOOLCHAIN_AUTO=1 blood build tmdr.main -o build/tmdr",
-    "pack:native": "node scripts/pack-native.mjs",
+    "pack:native": "node scripts/pack-native.mjs --pack",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepare": "pnpm build",
     "test": "vitest run",
@@ -59,7 +59,7 @@
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "terminal-markdown-render-darwin-arm64": "^0.1.0"
+    "tmdr-native-darwin-arm64": "workspace:^0.1.0"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
