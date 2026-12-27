@@ -118,5 +118,5 @@ node scripts/rex-check.mjs [--clean-env]
   they were checked only against stand-in programs that record their arguments. None of those terminals ran them.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
-- Only macOS is released. Linux builds and passes the tests, but has no npm package, and its code blocks have no colours. DESIGN.md section 9 has the details.
+- Only macOS is released. Linux builds and passes the tests but has no npm package. DESIGN.md section 9 has the details.
 - The native part of the release workflow has not run on GitHub yet.

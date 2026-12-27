@@ -739,7 +739,7 @@ An experiment that no npm package has. It builds and passes the tests on Arch, a
 
 **What differs from macOS.**
 
-- Code has no colours. gpu-lexer needs WebGPU, and WPE WebKit 2.54 offers no `navigator.gpu`, even with its WebGPU feature on.
+- gpu-lexer runs on the CPU. It needs WebGPU, and WPE WebKit 2.54 offers no `navigator.gpu`, even with its WebGPU feature on. `src/engine/lexer-cpu.ts` gives gpu-lexer a device with the few calls it makes, and `lexer-model.ts` does its shader's arithmetic with its own weights, so the colours are the GPU's: 6 of 557,203 characters in 70 texts differed. On 3 cores, 600 characters take 8 to 30 ms and 100,000 take 1.4 s, in the lexer's own view. macOS uses this too when it has no GPU adapter. A new gpu-lexer may have another model; `test/unit/engine-lexer.test.ts` then fails.
 - WebKit's processes run in bubblewrap. Where that cannot start, WebKit aborts, so `web_start` tries it first and tmdr says what is missing.
 - Scrollbars are off, because WebKit's lie unseen over the page's right edge and take the clicks meant for the outline button.
 - On a scale that is not whole, every scroll step is a new snapshot (`App.whole_scale`).
