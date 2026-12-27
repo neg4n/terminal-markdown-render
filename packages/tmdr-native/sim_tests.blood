@@ -624,6 +624,19 @@ test "a tick that scrolls a box in the page leaves no rows for a later scroll" {
     if !wrong.is_empty() { std.test.fail_msg(wrong[0]) }
 }
 
+// A tick of a whole pane reuses no rows, so its one snapshot shows the page where it stayed.
+test "a tick of a whole pane that scrolls a box in the page leaves no rows for a later scroll" {
+    let acts = scrolled_soon_after_a_change()
+    acts.push(.WheelAt { row: 10, ticks: 4 })
+    acts.push(.Wait { ms: 20 })
+    for _ in 0..4 {
+        acts.push(.Wheel { ticks: 1 })
+        acts.push(.Wait { ms: 20 })
+    }
+    let wrong = play(acts, [1.0], 3.0)
+    if !wrong.is_empty() { std.test.fail_msg(wrong[0]) }
+}
+
 // The page got shorter and has not painted yet, so the runtime still counts on its old length.
 test "a tick past the end of a page that got shorter leaves no rows for the next frame" {
     let acts = scrolled_soon_after_a_change()
@@ -645,7 +658,7 @@ test "whatever is done, and however slow the page is, every frame is one piece o
                 1 => .Edit { rows: if rng.range_i64(0, 2) == 0 { SHORT } else { LONG } }
                 2 => .Wait { ms: rng.range_i64(100, 700).to_u64() }
                 3 => .Wheel { ticks: rng.range_i64(-6, 6) }
-                4 => .WheelAt { row: rng.range_i64(1, 10), ticks: rng.range_i64(-2, 3) }
+                4 => .WheelAt { row: rng.range_i64(1, 10), ticks: rng.range_i64(-6, 7) }
                 _ => .Wheel { ticks: rng.range_i64(-2, 3) }
             })
             acts.push(.Wait { ms: rng.range_i64(1, 90).to_u64() })
