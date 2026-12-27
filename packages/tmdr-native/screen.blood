@@ -551,6 +551,13 @@ priv fn App.can_predict(app: App, dx: i32) -> bool {
     dx == 0 && app.screen.predict_ok && !app.screen.popover && app.screen.bands.valid && !app.screen.held && app.screen.painted && !app.screen.presenter.cells && !app.screen.flat && app.whole_scale() > 0
 }
 
+/// Whether `sy` is where the page will be once it ran the wheel calls sent so far: none waits for its answer, or the
+/// last one was predicted. If not, a snapshot shows the page at an offset only the answer will tell.
+pub fn App.offset_known(app: App) -> bool {
+    let n = app.screen.expected.len()
+    app.screen.wheel_pending == 0 || (n > 0 && app.screen.expected[n - 1] == app.screen.expected[n - 1])
+}
+
 /// The wheel ticks of this read as one scroll. The call goes this turn, after any still on their way (WebKit runs them
 /// in order); when the scroll can be predicted the offset it will leave becomes the one to show, so the frame for it
 /// goes out this turn, before the answer. A frame that needs a snapshot sends the call first, so the snapshot comes
@@ -565,8 +572,7 @@ priv fn App.send_wheel(mut app: App) needs { Web } {
     let x = app.screen.wheel_x
     let y = app.screen.wheel_y
     let expected = std.f64.NAN
-    let last_known = app.screen.wheel_pending == 0 || app.screen.expected[app.screen.expected.len() - 1] == app.screen.expected[app.screen.expected.len() - 1]
-    if app.can_predict(dx) && last_known {
+    if app.can_predict(dx) && app.offset_known() {
         expected = std.f64.min(std.f64.max(app.screen.sy + dy.to_f64(), 0.0), std.f64.max(app.screen.max_sy, 0.0))
         app.screen.sy = expected
     }

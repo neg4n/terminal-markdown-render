@@ -98,7 +98,7 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
     }
     let kind = if lost { "whole" } else if late { "settle" } else { "diff" }
     let rows: Option<Run> = .None
-    if !late && !lost && !app.screen.change && !moved { rows = app.part_run() }
+    if !late && !lost && !app.screen.change && !moved && app.offset_known() { rows = app.part_run() }
     app.diff_frame(now, kind, resend, rows)
 }
 
@@ -263,6 +263,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
     app.flush_wheel()
     let sx = app.screen.sx
     let sy = app.screen.sy
+    let known = app.offset_known()
     // The rows of the buffer: pane rows [first, first + info.height), those that count and a margin around them.
     let rect = Rect { x: 0, y: 0, w: 0, h: 0 }
     let first: u32 = 0
@@ -347,7 +348,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
             sprite_new = true
         }
     }
-    if app.screen.verify && app.screen.bands.valid && whole_view { app.verify_bands("before-$kind", hashes) }
+    if app.screen.verify && app.screen.bands.valid && whole_view && known { app.verify_bands("before-$kind", hashes) }
     let (kept0, runs0) = app.screen.bands.plan_diff(hashes, masked)
     let kept = kept0
     let runs = runs0
@@ -370,7 +371,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
         return
     }
     let yf = sy * k.to_f64()
-    let aligned = k > 0 && yf == yf.floor()
+    let aligned = known && k > 0 && yf == yf.floor()
     let y: i64 = if aligned { yf.to_i64() } else { 0 }
     // Rows that changed with no change said (an image painted after its strip was taken) are stale in the cache too.
     if aligned && app.screen.bands.valid && app.screen.bands.y == y {
@@ -416,7 +417,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
     }
     if id != 0 {
         app.screen.bands.add_image(id, total, move run_segs(runs, y, app.screen.bands.top()), move img_hashes, move img_masked)
-        // Rows taken at a fraction of a device pixel are no document rows anywhere else.
+        // Rows taken at a fraction of a device pixel, or at an offset not known yet, are no document rows anywhere else.
         if !aligned {
             let last = app.screen.bands.imgs.len() - 1
             app.screen.bands.imgs[last].cacheable = false
