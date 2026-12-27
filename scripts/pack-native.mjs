@@ -1,6 +1,8 @@
-// Builds the native renderer and packs it as the npm package terminal-markdown-render installs on Apple silicon Macs.
-// Writes the package to packages/tmdr-native/build/npm/ and its tarball next to it. Publishes nothing. packages/tmdr-native/build/tmdr is left
-// alone, because a preview may be running from it.
+// Builds the native renderer for this machine and puts it into its npm package, packages/tmdr-native/npm/<system>/.
+// Publishes nothing. packages/tmdr-native/build/tmdr is left alone, because a preview may be running from it.
+//
+//   node scripts/pack-native.mjs          fills the package
+//   node scripts/pack-native.mjs --pack   also writes its tarball to packages/tmdr-native/build/
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,20 +11,31 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const native = path.join(root, "packages", "tmdr-native");
-const out = path.join(native, "build", "npm");
+const target = path.join(native, "npm", `${process.platform}-${process.arch}`);
+if (!fs.existsSync(path.join(target, "package.json"))) {
+  throw new Error(`no native package for ${process.platform}-${process.arch} in ${path.dirname(target)}`);
+}
 
-if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("the native renderer builds only on an Apple silicon Mac");
+const blood = path.join(os.homedir(), ".blood", "bin");
+const env = { ...process.env, PATH: `${blood}:${process.env.PATH}`, BLOOD_TOOLCHAIN_AUTO: "1" };
+const run = (command, args, options = {}) => execFileSync(command, args, { stdio: "inherit", env, ...options });
 
-const run = (command, args, options = {}) => execFileSync(command, args, { stdio: "inherit", ...options });
-
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
 run(process.execPath, [path.join(root, "scripts", "build-native.mjs")]);
-const binary = path.join(out, "tmdr");
-run("blood", ["build", "tmdr.main", "-o", binary], {
-  cwd: native,
-  env: { ...process.env, PATH: `${path.join(os.homedir(), ".blood", "bin")}:${process.env.PATH}`, BLOOD_TOOLCHAIN_AUTO: "1" },
-});
-for (const file of ["package.json", "README.md"]) fs.copyFileSync(path.join(native, "npm", file), path.join(out, file));
-fs.copyFileSync(path.join(root, "LICENSE"), path.join(out, "LICENSE"));
-run("npm", ["pack", "--pack-destination", path.join(native, "build")], { cwd: out });
+// Built next to its place and moved there: a preview that runs from the old file keeps it.
+const built = path.join(target, "tmdr.new");
+run("blood", ["build", "tmdr.main", "-o", built], { cwd: native });
+fs.renameSync(built, path.join(target, "tmdr"));
+
+fs.copyFileSync(path.join(root, "LICENSE"), path.join(target, "LICENSE"));
+const toolchain = fs.realpathSync(path.join(blood, "..", "default"));
+const notices = [
+  fs.readFileSync(path.join(native, "gen", "THIRD-PARTY-NOTICES.md"), "utf8"),
+  "## Blood\n",
+  "The binary contains Blood's runtime and standard library.\n",
+  ...["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"].map(
+    (file) => `\`\`\`\`text\n${fs.readFileSync(path.join(toolchain, file), "utf8").trim()}\n\`\`\`\`\n`,
+  ),
+];
+fs.writeFileSync(path.join(target, "THIRD-PARTY-NOTICES.md"), notices.join("\n"));
+
+if (process.argv.includes("--pack")) run("pnpm", ["pack", "--pack-destination", path.join(native, "build")], { cwd: target });

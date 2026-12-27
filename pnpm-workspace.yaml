@@ -1,3 +1,8 @@
+# The repository root is terminal-markdown-render: the launcher, the Pixel renderer and the TypeScript both renderers use.
+# packages/tmdr-native is the native renderer, and npm/ in it has one package per system it is built for.
+packages:
+  - .
+  - packages/tmdr-native/npm/*
 allowBuilds:
   '@zenbu-labs/pixel': true
   esbuild: false

@@ -10,6 +10,8 @@
 //   ghostty.js, iterm2-list.applescript, iterm2-split.applescript
 //                  the scripts pixel's Ghostty and iTerm2 modules hand to osascript, taken from the installed pixel so
 //                  that a split sends the same text
+//   THIRD-PARTY-NOTICES.md
+//                  the licences of the packages above, for the npm package; not in the binary
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -60,7 +62,7 @@ const engineModules = {
 const browser = { bundle: true, format: "iife", platform: "browser", target: "safari18", charset: "utf8", logLevel: "warning" };
 
 async function buildEngine() {
-  await build({
+  return build({
     ...browser,
     entryPoints: [engine("main.ts")],
     outfile: path.join(out, "engine.js"),
@@ -69,6 +71,7 @@ async function buildEngine() {
     define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".css": "text" },
     legalComments: "none",
+    metafile: true,
   });
 }
 
@@ -93,10 +96,11 @@ async function buildPageScript() {
 }
 
 async function buildLexer() {
-  await build({
+  return build({
     ...browser,
     stdin: { contents: `import { parse } from "gpu-lexer";\nglobalThis.lex = parse;\n`, resolveDir: root, loader: "js" },
     outfile: path.join(out, "lexer.js"),
+    metafile: true,
   });
 }
 
@@ -119,6 +123,32 @@ function copyPaneScripts() {
     if (!found) throw new Error(`pixel's iterm2.js no longer has a plain ${name}`);
     fs.writeFileSync(path.join(out, file), found[1]);
   }
+}
+
+// The packages esbuild put into the bundles, the vendored Mermaid, which lists what is inside its own bundle, and pixel,
+// whose pane scripts are copied.
+function writeNotices(bundles) {
+  const packages = new Set([path.join(root, "node_modules", "mermaid"), path.join(root, "node_modules", "@zenbu-labs", "pixel")]);
+  for (const { metafile } of bundles) {
+    for (const input of Object.keys(metafile.inputs)) {
+      const found = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input);
+      if (found) packages.add(path.resolve(found[1]));
+    }
+  }
+  const sections = [...packages].map((dir) => {
+    const { name, version, license } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    const files = fs.readdirSync(dir).filter((file) => /^(licen[cs]e|notice|third_party_notices)/i.test(file)).sort();
+    const texts = files.map((file) => fence(fs.readFileSync(path.join(dir, file), "utf8")));
+    if (texts.length === 0 && !license) throw new Error(`${name} has no licence to put into the notices`);
+    return { name, text: `## ${name} ${version}\n\n${texts.join("\n\n") || `Licence: ${license}. The package has no licence file.`}\n` };
+  });
+  sections.sort((a, b) => (a.name < b.name ? -1 : 1));
+  const head = "# Third-party notices\n\nThe tmdr binary contains code from these packages.\n";
+  fs.writeFileSync(path.join(out, "THIRD-PARTY-NOTICES.md"), [head, ...sections.map(({ text }) => text)].join("\n"));
+}
+
+function fence(text) {
+  return `\`\`\`\`text\n${text.trim()}\n\`\`\`\``;
 }
 
 // packages/tmdr-native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
@@ -146,9 +176,10 @@ const EMBEDDED = [
 ];
 
 fs.mkdirSync(out, { recursive: true });
-await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
+const [engineBundle, , lexerBundle] = await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
 copyFiles();
 copyPaneScripts();
+writeNotices([engineBundle, lexerBundle]);
 writeStamp();
 for (const file of fs.readdirSync(out).sort()) {
   console.log(`packages/tmdr-native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "vitest";
 
-import { hostProblem } from "../../src/native-binary";
+import { nativePackage } from "../../src/native-binary";
 import { chooseRenderer } from "../../src/renderer";
 
 const choose = (args: string[], env: NodeJS.ProcessEnv = {}) => chooseRenderer(args, env);
@@ -41,9 +43,29 @@ test("an unknown renderer is refused, naming where it came from", () => {
   assert.deepEqual(choose(["a.md"], { TMDR_RENDERER: "webgl" }), refused("invalid TMDR_RENDERER webgl (pixel, native)"));
 });
 
-test("the native renderer runs on Apple silicon with macOS 15 or later, and nowhere else", () => {
-  assert.equal(hostProblem({ platform: "darwin", arch: "arm64", release: "24.0.0" }), null);
-  assert.match(hostProblem({ platform: "darwin", arch: "arm64", release: "23.6.0" }) ?? "", /macOS 15/);
-  assert.match(hostProblem({ platform: "darwin", arch: "x64", release: "24.0.0" }) ?? "", /Apple silicon/);
-  assert.match(hostProblem({ platform: "linux", arch: "arm64", release: "6.8.0" }) ?? "", /Mac/);
+test("each system it is built for has a package, and the others are told what it needs", () => {
+  assert.deepEqual(nativePackage({ platform: "darwin", arch: "arm64", release: "24.0.0" }), {
+    kind: "supported",
+    name: "tmdr-native-darwin-arm64",
+  });
+  for (const host of [
+    { platform: "darwin", arch: "arm64", release: "23.6.0" },
+    { platform: "darwin", arch: "x64", release: "24.0.0" },
+    { platform: "linux", arch: "arm64", release: "6.8.0" },
+  ] as const) {
+    assert.equal(nativePackage(host).kind, "unsupported", `${host.platform} ${host.arch} ${host.release}`);
+  }
+});
+
+test("the main package installs a native package for every one in the workspace", () => {
+  const root = path.join(__dirname, "..", "..");
+  const npm = path.join(root, "packages", "tmdr-native", "npm");
+  const manifest = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  const names = fs.readdirSync(npm).map((target) => {
+    const { name, os, cpu } = manifest(path.join(npm, target));
+    assert.equal(name, `tmdr-native-${os}-${cpu}`);
+    assert.equal(target, `${os}-${cpu}`);
+    return name;
+  });
+  assert.deepEqual(Object.keys(manifest(root).optionalDependencies), names);
 });
