@@ -1,4 +1,4 @@
-// The files tmdr carries inside its binary, from native/gen (built by scripts/build-native.mjs).
+// The files tmdr carries inside its binary, from packages/tmdr-native/gen (built by scripts/build-native.mjs).
 // The assembler finds them through the package's include_dirs.
 #include <stddef.h>
 #include <stdint.h>
@@ -26,7 +26,7 @@ ASSET(tmdr_mermaid_js, "mermaid.min.js")
 ASSET(tmdr_engine_html, "engine.html")
 ASSET(tmdr_skill_md, "SKILL.md")
 // The protocol's source of truth, so `tmdr --bridge-selftest` can compare its name lists with the runtime's.
-ASSET(tmdr_protocol_ts, "../../src/engine/protocol.ts")
+ASSET(tmdr_protocol_ts, "../../../src/engine/protocol.ts")
 // The scripts pixel's Ghostty and iTerm2 modules run with osascript.
 ASSET(tmdr_ghostty_js, "ghostty.js")
 ASSET(tmdr_iterm2_list, "iterm2-list.applescript")

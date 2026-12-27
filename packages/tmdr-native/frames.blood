@@ -1,4 +1,4 @@
-/// The frames: when to take a snapshot, of what, and which pixels go to the terminal (native/DESIGN.md 6.2).
+/// The frames: when to take a snapshot, of what, and which pixels go to the terminal (packages/tmdr-native/DESIGN.md 6.2).
 ///
 /// - A scroll of the root scroller with nothing else changed is a scroll frame: the bands move (bands.blood), and a
 ///   strip snapshot covers only the rows no image the terminal holds has. A wheel tick makes one at once from its

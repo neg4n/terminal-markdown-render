@@ -2,7 +2,7 @@
 
 This is the design for the native rewrite on the `experimental/blood-webview` branch. Two candidate designs were written independently and scored by a separate judge against one rubric (parity, speed, feasibility in Blood 0.0.23, boundaries, verification, simplicity). This one scored 23 against 18 and is the base. The other candidate kept the preview coordinator in Blood; four of its ideas are folded in here and listed in "Changes from the base candidate" below.
 
-**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), as are rows taken ahead of a scroll (`ahead.blood`, section 6.5), in the form section 6.2 describes, which differs from the plan. The watch rectangles of section 6.1 are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `native/README.md` lists what is not done.
+**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), as are rows taken ahead of a scroll (`ahead.blood`, section 6.5), in the form section 6.2 describes, which differs from the plan. The watch rectangles of section 6.1 are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `packages/tmdr-native/README.md` lists what is not done.
 
 ## Changes from the base candidate
 
@@ -152,8 +152,8 @@ Under vitest the same files import the real Node modules, so the unit tests keep
 | `syncsock.blood` | the editors' Unix socket: accept, line framing, the 64-client, 64 KiB and 1 MiB limits | `SyncSocket.listen/send/ready/close` |
 | `keys.blood` | the chord table the engine sent, and the `typing` flag | `KeyTable.verdict` |
 | `loop.blood` | `App`, the loop, routing, the pacer | `run` |
-| `shim/web.h`, `shim/wk.m` | the web engine: views, scheme tasks, scripts, input, snapshots, the run loop | section 3.1 |
-| `shim/plat.h`, `shim/mac.m` | clipboard, open URL, reveal, display scale, shm, path and signal watches, crash reset | section 3.1 |
+| `shim/web.h`, `shim/macos/wk.m` | the web engine: views, scheme tasks, scripts, input, snapshots, the run loop | section 3.1 |
+| `shim/plat.h`, `shim/macos/mac.m` | clipboard, open URL, reveal, display scale, shm, path and signal watches, crash reset | section 3.1 |
 | `shim/assets.c` | `.incbin` of `gen/*` | `asset_len`, `asset_copy` |
 
 Call chains stay short: an input event is `term.blood → loop.blood → web.blood`; a frame is `loop.blood → web.blood → present.blood → kitty.blood`; an engine call is `web.blood → bridge.blood → (hostfs | syncsock | web | term)`.
@@ -233,7 +233,7 @@ New files, all under `src/engine/`:
 
 | File | What it is |
 |---|---|
-| `protocol.ts` | The one list of calls, blocking calls and events with their argument and result types. `scripts/gen-bridge.mjs` writes `native/bridge_gen.blood` from it; CI fails when the generated file is stale |
+| `protocol.ts` | The one list of calls, blocking calls and events with their argument and result types. `scripts/gen-bridge.mjs` writes `packages/tmdr-native/bridge_gen.blood` from it; CI fails when the generated file is stale |
 | `native.ts` | The port. The only module that touches `window.webkit` or `prompt` |
 | `main.ts` | Call site 2 |
 | `node-fs.ts`, `node-path.ts`, `node-url.ts` | What `node:fs`, `node:path`, `node:url` resolve to in the bundle |
@@ -692,17 +692,17 @@ Navigations Blood started itself (`page.load`, `page.reload`, `page.goTo`) are a
 
 ```
 pnpm build:native
-  1. esbuild src/engine/main.ts  → native/gen/engine.js   (IIFE, browser; node:fs|path|url aliased; KaTeX CSS as text with fonts as data: URLs)
-  2. esbuild page script         → native/gen/page.js     (INSTALL + pageNative)
-  3. esbuild gpu-lexer           → native/gen/lexer.js    (IIFE exposing lex)
-  4. copy mermaid.min.js, skills/…/SKILL.md, engine.html → native/gen/
-     and pixel's Ghostty and iTerm2 scripts                → native/gen/ghostty.js, iterm2-*.applescript
-  5. node scripts/gen-bridge.mjs → native/bridge_gen.blood
+  1. esbuild src/engine/main.ts  → packages/tmdr-native/gen/engine.js   (IIFE, browser; node:fs|path|url aliased; KaTeX CSS as text with fonts as data: URLs)
+  2. esbuild page script         → packages/tmdr-native/gen/page.js     (INSTALL + pageNative)
+  3. esbuild gpu-lexer           → packages/tmdr-native/gen/lexer.js    (IIFE exposing lex)
+  4. copy mermaid.min.js, skills/…/SKILL.md, engine.html → packages/tmdr-native/gen/
+     and pixel's Ghostty and iTerm2 scripts                → packages/tmdr-native/gen/ghostty.js, iterm2-*.applescript
+  5. node scripts/gen-bridge.mjs → packages/tmdr-native/bridge_gen.blood
   6. blood build tmdr.main -o dist/tmdr                   (compiles wk.m, mac.m, assets.c)
 ```
 
-As built: `pnpm build:native` does steps 1 to 4 into `native/gen/`, and `pnpm build:native:bin` does that and then step 6
-into `native/build/tmdr`. Step 5 is not there: `tmdr --bridge-selftest` compares the protocol instead.
+As built: `pnpm build:native` does steps 1 to 4 into `packages/tmdr-native/gen/`, and `pnpm build:native:bin` does that and then step 6
+into `packages/tmdr-native/build/tmdr`. Step 5 is not there: `tmdr --bridge-selftest` compares the protocol instead.
 
 ```blood
 Package {
@@ -712,7 +712,7 @@ Package {
     ffi: Ffi {
         symbols: ["web_*", "plat_*", "asset_*"]
         macos: Link {
-            c_sources: ["shim/wk.m", "shim/mac.m", "shim/assets.c"]
+            c_sources: ["shim/macos/wk.m", "shim/macos/mac.m", "shim/assets.c"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "WebKit", "CoreGraphics", "UniformTypeIdentifiers"]
         }

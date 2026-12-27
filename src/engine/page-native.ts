@@ -1,5 +1,5 @@
 // What the page view of the native runtime adds to pageApi. Like pageApi it is stringified into the page script
-// (native/gen/page.js, built from page-js.ts), so it refers to nothing outside its own body.
+// (packages/tmdr-native/gen/page.js, built from page-js.ts), so it refers to nothing outside its own body.
 
 export interface PageNativeIds {
   // The outline popover, whose links name the sections.

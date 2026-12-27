@@ -34,7 +34,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/vendor-mermaid.mjs",
     "build:native": "node scripts/build-native.mjs",
-    "build:native:bin": "node scripts/build-native.mjs && cd native && PATH=\"$HOME/.blood/bin:$PATH\" BLOOD_TOOLCHAIN_AUTO=1 blood build tmdr.main -o build/tmdr",
+    "build:native:bin": "node scripts/build-native.mjs && cd packages/tmdr-native && PATH=\"$HOME/.blood/bin:$PATH\" BLOOD_TOOLCHAIN_AUTO=1 blood build tmdr.main -o build/tmdr",
     "pack:native": "node scripts/pack-native.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepare": "pnpm build",

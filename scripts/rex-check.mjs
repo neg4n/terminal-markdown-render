@@ -7,7 +7,7 @@
 // --clean-env runs the binary with nothing but PATH=/usr/bin:/bin, HOME and the pane's TERM (and the check's own
 // TMDR_DEBUG variables and state directory): no Node, no pnpm, nothing from the repository on the path.
 //
-// Needs a running Rex server and a built binary (native/build/tmdr). Opens one unfocused tab and closes it again.
+// Needs a running Rex server and a built binary (packages/tmdr-native/build/tmdr). Opens one unfocused tab and closes it again.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -25,7 +25,7 @@ const HEIGHT = ROWS * CELL;
 const FRAME_FILE = "tmdr-tty-graphics-protocol-";
 
 const { values } = parseArgs({ options: { bin: { type: "string" }, "clean-env": { type: "boolean" } } });
-const bin = path.resolve(values.bin ?? path.join(root, "native", "build", "tmdr"));
+const bin = path.resolve(values.bin ?? path.join(root, "packages", "tmdr-native", "build", "tmdr"));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;

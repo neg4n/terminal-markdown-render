@@ -1,6 +1,6 @@
 /// The presenter, flat mode: every frame is one whole image at the top left, then the previous image is deleted,
 /// then an `a=q` query whose OK is the ack. Until the ack arrives no next frame is sent, so a slow terminal drops
-/// frames instead of queueing them. Bands (native/DESIGN.md 6.2) are in
+/// frames instead of queueing them. Bands (packages/tmdr-native/DESIGN.md 6.2) are in
 /// bands.blood and frames.blood, which write through `band_frame` below.
 ///
 /// A frame that goes by shared memory or a temp file leaves an object the terminal removes once it reads it. The

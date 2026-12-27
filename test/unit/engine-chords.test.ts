@@ -9,7 +9,7 @@ import type { Command } from "../../src/keys";
 
 const TABLE = chordTable(BINDINGS, commandFor);
 
-// What the runtime does with the table (native/keys.blood): a lookup, no policy. super has no place in a chord.
+// What the runtime does with the table (packages/tmdr-native/keys.blood): a lookup, no policy. super has no place in a chord.
 function verdict(table: readonly Chord[], { key, kind, mods }: EngineKeyEvent, typing: boolean): Chord["command"] | null {
   if (kind === "release" || mods.super) return null;
   const chord = table.find(

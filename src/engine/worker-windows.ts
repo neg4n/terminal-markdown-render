@@ -1,5 +1,5 @@
 // The hidden windows of the engine: worker views of the runtime, opened on a secure origin with the embedded script of
-// their kind already evaluated (native/gen/lexer.js or mermaid.min.js).
+// their kind already evaluated (packages/tmdr-native/gen/lexer.js or mermaid.min.js).
 import type { OpenedWindow, ScriptRunner, WindowPort } from "../hidden-window";
 import type { Native } from "./native";
 import type { WorkerKind } from "./protocol";

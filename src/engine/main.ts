@@ -1,4 +1,4 @@
-// The engine's entry: the native runtime evaluates the bundle of this file (native/gen/engine.js) in its hidden engine
+// The engine's entry: the native runtime evaluates the bundle of this file (packages/tmdr-native/gen/engine.js) in its hidden engine
 // view. It takes the place of app.ts, pane.ts and shared.ts: it wires the same classes to the runtime's page view,
 // worker views, files and editor socket through the one port in native.ts. Logic stays in those classes.
 import path from "node:path";

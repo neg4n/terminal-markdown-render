@@ -1,5 +1,5 @@
 // Builds the native renderer and packs it as the npm package terminal-markdown-render installs on Apple silicon Macs.
-// Writes the package to native/build/npm/ and its tarball next to it. Publishes nothing. native/build/tmdr is left
+// Writes the package to packages/tmdr-native/build/npm/ and its tarball next to it. Publishes nothing. packages/tmdr-native/build/tmdr is left
 // alone, because a preview may be running from it.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const native = path.join(root, "native");
+const native = path.join(root, "packages", "tmdr-native");
 const out = path.join(native, "build", "npm");
 
 if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("the native renderer builds only on an Apple silicon Mac");
