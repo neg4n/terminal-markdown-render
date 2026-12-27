@@ -4,7 +4,7 @@
 //                  stylesheet and fonts built in
 //   engine.html    the engine view's document; the runtime evaluates engine.js in it
 //   page.js        the page view's user script (src/engine/page-js.ts)
-//   lexer.js       gpu-lexer as an IIFE that sets the global lex(code)
+//   lexer.js       src/engine/lexer.ts, gpu-lexer as an IIFE that sets the global lex(code)
 //   mermaid.min.js Mermaid, as the Electron app vendors it
 //   SKILL.md       the agent guidelines tmdr --skill prints
 //   ghostty.js, iterm2-list.applescript, iterm2-split.applescript
@@ -98,7 +98,7 @@ async function buildPageScript() {
 async function buildLexer() {
   return build({
     ...browser,
-    stdin: { contents: `import { parse } from "gpu-lexer";\nglobalThis.lex = parse;\n`, resolveDir: root, loader: "js" },
+    entryPoints: [engine("lexer.ts")],
     outfile: path.join(out, "lexer.js"),
     metafile: true,
   });
