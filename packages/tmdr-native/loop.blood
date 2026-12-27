@@ -32,18 +32,21 @@ pub fn App.stop(mut app: App, code: u8) -> u8 needs { Plat, Web, std.sys.Stdio }
     code
 }
 
+/// One turn: sleeps until something happens or a timer is due, then handles it.
+pub fn App.turn(mut app: App) needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
+    let _ = Web.wait(app.deadline(Web.now_ms()))
+    app.drain_web()
+    app.tick(Web.now_ms())
+    app.flush_engine()
+}
+
 /// Runs until something sets the exit code, or `limit_ms` passes (0: no limit).
 pub fn run(mut app: App, limit_ms: f64) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
     let started = Web.now_ms()
     loop {
-        let now = Web.now_ms()
-        let _ = Web.wait(app.deadline(now))
-        app.drain_web()
-        let later = Web.now_ms()
-        app.tick(later)
-        app.flush_engine()
+        app.turn()
         if app.exit is .Some(code) { return app.stop(code) }
-        if limit_ms > 0.0 && later - started > limit_ms {
+        if limit_ms > 0.0 && Web.now_ms() - started > limit_ms {
             app.log("gave up after ${limit_ms} ms")
             return app.stop(1)
         }
