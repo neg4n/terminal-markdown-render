@@ -17,7 +17,7 @@ const SHM_EXISTING = `#include <fcntl.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
-    int fd = shm_open(argv[i], O_RDONLY);
+    int fd = shm_open(argv[i], O_RDONLY, 0);
     if (fd >= 0) { printf("%s\\n", argv[i]); close(fd); }
   }
   return 0;

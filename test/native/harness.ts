@@ -224,6 +224,11 @@ export function start(file: string, options: StartOptions = {}): App {
     pause: () => pty.pause(),
     resume: () => pty.resume(),
     cpuMs() {
+      // Linux's ps counts whole seconds. The 14th and 15th fields are ticks of 10 ms, and the name before them has no space.
+      if (process.platform === 'linux') {
+        const fields = fs.readFileSync(`/proc/${pty.pid}/stat`, 'utf8').split(' ');
+        return (Number(fields[13]) + Number(fields[14])) * 10;
+      }
       const [minutes = '0', seconds = '0'] = spawnSync('ps', ['-o', 'time=', '-p', String(pty.pid)], { encoding: 'utf8' }).stdout.trim().split(':');
       return (Number(minutes) * 60 + Number(seconds)) * 1000;
     },
