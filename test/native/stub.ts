@@ -4,16 +4,25 @@ import path from 'node:path';
 
 import { tempDir } from './harness.ts';
 
-/** Builds a library to load into the binary with DYLD_INSERT_LIBRARIES, in a directory of the test's own. */
-export function stubLibrary(source: string, frameworks: readonly string[]): string {
+/** The source of a library to load into the binary: Objective-C for macOS and C for Linux. */
+export interface StubSource {
+  readonly macos: string;
+  readonly linux: string;
+}
+
+/** Builds the library in a directory of the test's own, and answers the environment that loads it into the binary. */
+export function stubLibrary(source: StubSource): Record<string, string> {
   const dir = tempDir();
-  const file = path.join(dir, 'stub.m');
-  const library = path.join(dir, 'stub.dylib');
-  fs.writeFileSync(file, source);
-  const built = spawnSync('clang', ['-dynamiclib', '-fobjc-arc', ...frameworks.flatMap((name) => ['-framework', name]), '-o', library, file], {
-    encoding: 'utf8',
-    timeout: 20_000,
-  });
+  const mac = process.platform === 'darwin';
+  const file = path.join(dir, mac ? 'stub.m' : 'stub.c');
+  const library = path.join(dir, mac ? 'stub.dylib' : 'stub.so');
+  fs.writeFileSync(file, mac ? source.macos : source.linux);
+  const flags = mac ? ['-dynamiclib', '-fobjc-arc', '-framework', 'WebKit', '-framework', 'AppKit'] : ['-shared', '-fPIC', ...webkitFlags()];
+  const built = spawnSync('clang', [...flags, '-o', library, file], { encoding: 'utf8', timeout: 20_000 });
   if (built.status !== 0) throw new Error(`could not build a stub library: ${built.error?.message ?? built.stderr}`);
-  return library;
+  return { [mac ? 'DYLD_INSERT_LIBRARIES' : 'LD_PRELOAD']: library };
+}
+
+function webkitFlags(): string[] {
+  return spawnSync('pkg-config', ['--cflags', 'wpe-webkit-2.0'], { encoding: 'utf8' }).stdout.trim().split(' ');
 }
