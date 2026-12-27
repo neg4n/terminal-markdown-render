@@ -723,7 +723,7 @@ Package {
 
 Everything is inside the binary: `engine.js` (about 2 MB with the KaTeX fonts, 296 KB of woff2, as data URLs), `page.js`, `lexer.js`, `mermaid.min.js` (5.7 MB), `SKILL.md`. About 10 MB in all. Nothing is written to disk at run time: the engine and its assets come from `tmdr://engine/…`, the workers from `load_html` with an https base URL followed by one `web_eval` of the embedded script. The Mermaid worker keeps its CSP in a `<meta>` and gets a content rule list that blocks every load.
 
-Distribution with no Node: a tarball per platform on the GitHub release and a Homebrew formula. The npm package can keep working with a platform package that holds the binary, but an exec shim there is Node again; that is the human's call (rationale, open questions).
+Distribution with no Node: a tarball per platform on the GitHub release and a Homebrew formula. The npm package holds both renderers: `src/bin.ts` runs the binary from a platform package for `--renderer native`. On Node 22.15 and later it replaces itself with the binary (`process.execve`), so no Node process stays; older versions keep one as the parent.
 
 ## 9. The Linux boundary
 

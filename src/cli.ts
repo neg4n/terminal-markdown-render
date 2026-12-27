@@ -35,6 +35,10 @@ AI agents: run terminal-markdown-render --skill to print the usage guidelines.
 Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
 heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
 the outline's filter field, q types.
+
+--renderer native draws with macOS's own WebKit instead of Electron. It is an
+experiment, for Apple silicon Macs with macOS 15 or later. TMDR_RENDERER=native
+does the same.
 `;
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");

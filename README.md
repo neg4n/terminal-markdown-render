@@ -96,7 +96,7 @@ To run from a checkout:
 
 ```sh
 pnpm install
-node dist/cli.js README.md --split right
+node dist/bin.js README.md --split right
 ```
 
 ## Usage
@@ -124,6 +124,16 @@ The file named on the command line renders as Markdown whatever its extension. R
 `ctrl+o` and `ctrl+i` step through the places links took you, one at a time, like Neovim's jump list. `alt+left` and `alt+right` do the same, as in a browser, except while the outline's filter field has focus, where they move the caret. A link to a heading in the same document is a step too. Each place opens where you left it. If Neovim shows the file, the preview goes to Neovim's line instead.
 
 `ctrl+i` and `ctrl+[` need a terminal that tells them apart from `tab` and `escape` through the Kitty keyboard protocol, such as Kitty or Rex. In other terminals, use `alt+right` or follow the link again to go forward, and `ctrl+o` or `alt+left` to go back.
+
+## Try the native renderer on macOS
+
+On an Apple silicon Mac with macOS 15 or later, `--renderer native` draws with macOS's own WebKit instead of Electron:
+
+```sh
+tmdr --renderer native README.md
+```
+
+`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, and on any other system the flag prints what it needs and exits. [native/README.md](native/README.md) lists what it does not do yet.
 
 ## Share one process between previews
 

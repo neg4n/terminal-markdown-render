@@ -1,4 +1,4 @@
-/// The command line, as src/cli.ts and src/args.ts read it: node's parseArgs rules, the same usage text, the same
+/// The command line, as src/cli.ts and src/args.ts read it: node's parseArgs rules, the same usage text but for --renderer, the same
 /// error strings and exit codes.
 namespace tmdr
 

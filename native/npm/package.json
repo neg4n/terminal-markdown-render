@@ -1,0 +1,23 @@
+{
+  "name": "terminal-markdown-render-darwin-arm64",
+  "version": "0.1.0",
+  "description": "The native macOS renderer of terminal-markdown-render, for Apple silicon.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neg4n/terminal-markdown-render.git",
+    "directory": "native/npm"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "bin": {
+    "tmdr-native": "tmdr"
+  },
+  "files": [
+    "tmdr"
+  ]
+}

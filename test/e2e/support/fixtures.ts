@@ -15,7 +15,7 @@ import type { TerminalSetup } from './terminal.ts';
 export { expect } from 'e2e';
 export type { Electron, Terminal };
 
-const CLI = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'cli.js');
+const CLI = path.resolve(import.meta.dirname, '..', '..', '..', 'dist', 'bin.js');
 
 /** Documents in a temp directory of the test's own. */
 export interface Documents {
