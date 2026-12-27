@@ -76,7 +76,7 @@ const FAKE_TMUX = { TMUX: '/tmp/tmdr-no-such-tmux,1,0', TMUX_PANE: '%1' };
 const POLL_MS = 10;
 
 export function binary(): string {
-  const file = path.resolve(ROOT, process.env.TMDR_BIN || path.join('native', 'build', 'tmdr'));
+  const file = path.resolve(ROOT, process.env.TMDR_BIN || path.join('packages', 'tmdr-native', 'build', 'tmdr'));
   if (!fs.existsSync(file)) {
     throw new Error(`no tmdr binary at ${file}. Build it with \`pnpm build:native\`, or set TMDR_BIN to one.`);
   }

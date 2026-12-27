@@ -69,7 +69,7 @@ int32_t plat_pid(void);
 int32_t plat_ppid(void);
 int32_t plat_alive(int32_t pid);
 
-// ---- opening panes (native/split*.blood): what pixel's terminal modules do with node:fs and node:os
+// ---- opening panes (packages/tmdr-native/split*.blood): what pixel's terminal modules do with node:fs and node:os
 int32_t plat_access(const uint8_t *path, size_t len, int32_t mode);  // 0 when access(2) allows it
 int64_t plat_mkdtemp(const uint8_t *prefix, size_t len, uint8_t *out, size_t cap);  // prefix + XXXXXX; the path's length
 int32_t plat_rmdir(const uint8_t *path, size_t len);

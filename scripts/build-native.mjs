@@ -1,4 +1,4 @@
-// Builds what the native runtime embeds, into native/gen/ (native/DESIGN.md, section 8):
+// Builds what the native runtime embeds, into packages/tmdr-native/gen/ (packages/tmdr-native/DESIGN.md, section 8):
 //   engine.js      src/engine/main.ts as one IIFE for the engine view, with node:fs, node:path, node:url, node:os and
 //                  node:net aliased to src/engine/node-*.ts, `process` from src/engine/node-process.ts, and KaTeX's
 //                  stylesheet and fonts built in
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const out = path.join(root, "native", "gen");
+const out = path.join(root, "packages", "tmdr-native", "gen");
 const require = createRequire(path.join(root, "package.json"));
 const katexDist = path.dirname(require.resolve("katex"));
 const engine = (file) => path.join(root, "src", "engine", file);
@@ -121,14 +121,14 @@ function copyPaneScripts() {
   }
 }
 
-// native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
+// packages/tmdr-native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
 // object cache would keep an assets.o with the previous files. assets.c includes this header, whose text changes
 // whenever an embedded file does.
 function writeStamp() {
   const embedded = [...EMBEDDED.map((file) => path.join(out, file)), engine("protocol.ts")];
   const lines = embedded.map((file) => {
     const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    return `// ${hash}  ${path.relative(path.join(root, "native"), file)}`;
+    return `// ${hash}  ${path.relative(path.join(root, "packages", "tmdr-native"), file)}`;
   });
   fs.writeFileSync(path.join(out, "assets-stamp.h"), `// Written by scripts/build-native.mjs: the embedded files' hashes.\n${lines.join("\n")}\n`);
 }
@@ -151,5 +151,5 @@ copyFiles();
 copyPaneScripts();
 writeStamp();
 for (const file of fs.readdirSync(out).sort()) {
-  console.log(`native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);
+  console.log(`packages/tmdr-native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);
 }

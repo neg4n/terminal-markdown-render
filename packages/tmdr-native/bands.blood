@@ -1,4 +1,4 @@
-/// The band model of native/DESIGN.md 6.2: what the terminal shows, as full-width slices of uploaded images, and the
+/// The band model of packages/tmdr-native/DESIGN.md 6.2: what the terminal shows, as full-width slices of uploaded images, and the
 /// plans that turn a scroll or a snapshot into the fewest new pixels. Pure: no terminal, no web view. screen.blood
 /// takes the snapshots and present.blood writes the commands.
 ///

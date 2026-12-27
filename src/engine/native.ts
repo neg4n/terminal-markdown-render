@@ -80,7 +80,7 @@ export function createNative(host: NativeHost): Native {
   };
 }
 
-// The runtime answers every op with the result type protocol.ts gives it: native/bridge_gen.blood is generated from
+// The runtime answers every op with the result type protocol.ts gives it: packages/tmdr-native/bridge_gen.blood is generated from
 // that file. So an answer is trusted to be of that type at this one place, where it crosses into the engine.
 function answeredAs<T>(answered: unknown): T {
   return answered as T;

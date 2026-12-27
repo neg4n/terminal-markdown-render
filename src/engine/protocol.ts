@@ -1,5 +1,5 @@
 // The one list of messages between the engine (this TypeScript, bundled into engine.js and run in a hidden WKWebView)
-// and the native runtime (native/, Blood). native/bridge.blood answers every name in Calls and SyncCalls and sends
+// and the native runtime (native/, Blood). packages/tmdr-native/bridge.blood answers every name in Calls and SyncCalls and sends
 // every name in Events; `tmdr --bridge-selftest` fails when the two lists disagree.
 //
 // Wire format, all UTF-8 JSON:

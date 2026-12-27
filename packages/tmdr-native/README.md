@@ -14,7 +14,7 @@ pnpm install
 pnpm build:native:bin
 ```
 
-This writes the embedded files to `native/gen/` and the binary to `native/build/tmdr`. `pnpm build:native` writes only
+This writes the embedded files to `packages/tmdr-native/gen/` and the binary to `packages/tmdr-native/build/tmdr`. `pnpm build:native` writes only
 the embedded files. To work on the Blood code:
 
 ```sh
@@ -28,16 +28,16 @@ blood build tmdr.main -o build/tmdr
 ## Run
 
 ```sh
-native/build/tmdr README.md
-native/build/tmdr README.md --split right --size 0.4
-native/build/tmdr --skill
+packages/tmdr-native/build/tmdr README.md
+packages/tmdr-native/build/tmdr README.md --split right --size 0.4
+packages/tmdr-native/build/tmdr --skill
 ```
 
 The options, the messages and the exit codes are the same as the Node CLI's (`tmdr -h`), except `--renderer`, which the npm
 package's launcher reads and removes. The binary needs nothing at run
 time but macOS: the engine, Mermaid, the lexer and the agent guidelines are inside it, and `otool -L` lists only system
 libraries and frameworks. It runs with an empty environment, for example
-`env -i PATH=/usr/bin:/bin HOME=$HOME TERM=xterm-kitty native/build/tmdr README.md`.
+`env -i PATH=/usr/bin:/bin HOME=$HOME TERM=xterm-kitty packages/tmdr-native/build/tmdr README.md`.
 
 It draws in terminals with the Kitty graphics protocol: Ghostty, kitty, WezTerm and Rex. Inside tmux it draws through
 tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-passthrough on`.
@@ -48,8 +48,8 @@ tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-
 pnpm pack:native
 ```
 
-This builds the binary and packs it as `terminal-markdown-render-darwin-arm64`, in `native/build/`. It publishes nothing, and
-it leaves `native/build/tmdr` alone. The package's name, version and platform are in `native/npm/package.json`.
+This builds the binary and packs it as `terminal-markdown-render-darwin-arm64`, in `packages/tmdr-native/build/`. It publishes nothing, and
+it leaves `packages/tmdr-native/build/tmdr` alone. The package's name, version and platform are in `packages/tmdr-native/npm/package.json`.
 
 terminal-markdown-render lists that package as an optional dependency, and `src/bin.ts` runs its binary for
 `--renderer native`. The range `^0.1.0` takes 0.1.x, so a fix to the binary needs no release of the main package.
@@ -63,7 +63,7 @@ package that lists it would run their code. After the first publish, run `pnpm i
 pnpm typecheck
 pnpm vitest run test/unit
 (cd native && blood test)
-native/build/tmdr --bridge-selftest README.md
+packages/tmdr-native/build/tmdr --bridge-selftest README.md
 pnpm test:native
 node scripts/rex-check.mjs [--clean-env]
 ```
