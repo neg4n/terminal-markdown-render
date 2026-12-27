@@ -49,12 +49,15 @@ tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-
 | `*.blood` | The runtime. The same code for every system. |
 | `shim/` | `web.h` and `plat.h`, all that the Blood code knows about the system, and the C that every system shares. |
 | `shim/macos/` | WebKit and AppKit behind those two headers. |
+| `shim/linux/` | WPE WebKit behind them, without a window system. An experiment. |
 | `npm/<system>/` | One npm package per system, such as `npm/darwin-arm64/` for `tmdr-native-darwin-arm64`, with its own version and changelog. Git has no binary. |
 | `../../src/engine/` | The TypeScript that runs inside the binary. It is in the root's `src/` because it shares most of its code with the Pixel renderer. |
 
-To add a system, for example `linux-x64`:
+To build on Linux, install WPE WebKit 2.54 or later with its headers and bubblewrap (Arch: `pacman -S wpewebkit bubblewrap`, Debian unstable: `apt install libwpewebkit-2.0-dev libgles2 bubblewrap`), then run `node scripts/build-native.mjs` in the root and `blood build tmdr.main -o build/tmdr` here. DESIGN.md section 9 says how it works without Wayland or X11.
 
-1. Write `shim/linux/` against `web.h` and `plat.h`, and add its `Link` to `package.blood`. DESIGN.md section 9 describes one with WPE WebKit.
+To release a system, for example `linux-x64`:
+
+1. Write its folder in `shim/` against `web.h` and `plat.h`, and add its `Link` to `package.blood`. Linux has both.
 2. Add `npm/linux-x64/` with a `package.json`, and what its binary starts with to `scripts/check-native-package.mjs`.
 3. Add it to `TARGETS` in `src/native-binary.ts`, to the root's `optionalDependencies` as `workspace:^<version>`, and to the matrix in `.github/workflows/native.yml`.
 
@@ -115,5 +118,5 @@ node scripts/rex-check.mjs [--clean-env]
   they were checked only against stand-in programs that record their arguments. None of those terminals ran them.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
-- Only macOS is built. There is no Linux build. DESIGN.md section 9 describes the boundary for one with WPE WebKit.
+- Only macOS is released. Linux builds and passes the tests, but has no npm package, and its code blocks have no colours. DESIGN.md section 9 has the details.
 - The native part of the release workflow has not run on GitHub yet.
