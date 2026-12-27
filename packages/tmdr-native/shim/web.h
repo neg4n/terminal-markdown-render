@@ -80,7 +80,7 @@ typedef struct {
 } WebKey;
 
 // ---- run loop
-int32_t web_start(void);
+int32_t web_start(void);  // 0; -1 when the sandbox of the web engine cannot start (Linux)
 uint32_t web_wait(uint32_t timeout_ms);
 int32_t web_watch_fd(int32_t fd, uint32_t token);
 void web_unwatch_fd(int32_t fd);
@@ -93,6 +93,8 @@ uint32_t web_open(uint32_t role, const WebGeometry *g, const uint8_t *scheme, si
 void web_close(uint32_t view);
 void web_resize(uint32_t view, const WebGeometry *g);
 void web_set_dark(uint32_t view, uint32_t dark);
+// Device pixels per CSS pixel of every view opened from now on, where the system does not say (Linux).
+void web_set_scale(double scale);
 void web_load_url(uint32_t view, const uint8_t *url, size_t url_len);
 void web_load_html(uint32_t view, const uint8_t *html, size_t html_len, const uint8_t *base, size_t base_len);
 void web_reload(uint32_t view);

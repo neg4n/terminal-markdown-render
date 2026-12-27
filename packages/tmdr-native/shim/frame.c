@@ -1,5 +1,8 @@
 // Pixel and timing helpers for the presenter (present.blood, bands.blood): row hashes, the frame log and CPU time.
 // Plain C on bytes, so Blood never loops over pixels.
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <fcntl.h>
 #include <limits.h>
 #include <string.h>
@@ -16,7 +19,11 @@ int32_t plat_log_open(const uint8_t *path, size_t len) {
     return open(p, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
 }
 
-double plat_cpu_ms(void) { return (double)clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e6; }
+double plat_cpu_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
 
 // A 64-bit hash of each row: four independent lanes of multiply-xor over 8-byte words, so the multiplies overlap.
 // Equal rows give equal hashes; different rows collide with probability about 2^-64.

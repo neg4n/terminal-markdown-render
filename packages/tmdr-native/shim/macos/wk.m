@@ -1,5 +1,5 @@
 // web.h on macOS: WKWebView views in windows that claim to be key and visible, driven from one run loop.
-// Every delegate callback queues a WebEvent and stops the run loop; Blood drains the queue after web_wait.
+// Every delegate callback queues a WebEvent (events.c) and stops the run loop; Blood drains the queue after web_wait.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
@@ -7,6 +7,7 @@
 #import <objc/message.h>
 #include <mach/mach_time.h>
 
+#include "events.h"
 #include "plat.h"
 #include "web.h"
 
@@ -18,45 +19,13 @@ double web_now_ms(void) {
     return (double)mach_absolute_time() * tb.numer / tb.denom / 1e6;
 }
 
-// ------------------------------------------------------------------ the event queue
+// ------------------------------------------------------------------ values
 
-typedef struct QueuedEvent {
-    struct QueuedEvent *next;
-    WebEventHead head;
-    uint8_t payload[];
-} QueuedEvent;
-
-static QueuedEvent *queue_first, *queue_last;
-static uint32_t queue_count;
-
-void web_push_event(uint32_t kind, uint32_t view, uint64_t id, uint32_t flag, uint32_t extra, const void *payload, size_t len) {
-    QueuedEvent *e = malloc(sizeof(QueuedEvent) + len);
-    if (!e) return;
-    e->next = NULL;
-    e->head = (WebEventHead){.kind = kind, .view = view, .id = id, .flag = flag, .extra = extra, .len = len};
-    if (len) memcpy(e->payload, payload, len);
-    if (queue_last) queue_last->next = e; else queue_first = e;
-    queue_last = e;
-    queue_count++;
-    CFRunLoopStop(CFRunLoopGetMain());
-}
+void web_wake(void) { CFRunLoopStop(CFRunLoopGetMain()); }
 
 static void push_str(uint32_t kind, uint32_t view, uint64_t id, uint32_t flag, uint32_t extra, NSString *s) {
     NSData *d = [s ?: @"" dataUsingEncoding:NSUTF8StringEncoding];
     web_push_event(kind, view, id, flag, extra, d.bytes, d.length);
-}
-
-int64_t web_next_event(WebEventHead *head, uint8_t *payload, size_t cap) {
-    QueuedEvent *e = queue_first;
-    if (!e) return 0;
-    if (e->head.len > cap) return -(int64_t)e->head.len;
-    *head = e->head;
-    if (e->head.len) memcpy(payload, e->payload, e->head.len);
-    queue_first = e->next;
-    if (!queue_first) queue_last = NULL;
-    queue_count--;
-    free(e);
-    return 1;
 }
 
 static NSString *str_of(const uint8_t *p, size_t n) {
@@ -323,12 +292,12 @@ uint32_t web_wait(uint32_t timeout_ms) {
     @autoreleasepool {
         rearm();
         double end = web_now_ms() + timeout_ms;
-        while (!queue_count) {
+        while (!web_events_waiting()) {
             double left = end - web_now_ms();
             if (left <= 0) break;
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, left / 1000.0, true);
         }
-        return queue_count;
+        return web_events_waiting();
     }
 }
 
@@ -432,6 +401,9 @@ void web_resize(uint32_t vid, const WebGeometry *g) {
     [v.window_ setContentSize:frame.size];
     v.frame = frame;
 }
+
+// WebKit takes the scale of the display.
+void web_set_scale(double scale) { (void)scale; }
 
 void web_set_dark(uint32_t vid, uint32_t dark) {
     TmdrView *v = view_of(vid);
