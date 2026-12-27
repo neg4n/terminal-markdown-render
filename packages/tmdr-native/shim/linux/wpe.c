@@ -476,7 +476,7 @@ static void forget_missing_bus(void) {
 
 // GLib and WebKit say why they abort and then do. The terminal shows it once it is itself again.
 static GLogWriterOutput on_log(GLogLevelFlags level, const GLogField *fields, gsize count, gpointer data) {
-    if (level & (G_LOG_LEVEL_ERROR | G_LOG_FLAG_FATAL)) {
+    if (level & G_LOG_LEVEL_ERROR) {
         char *text = g_log_writer_format_fields(level, fields, count, FALSE);
         plat_crash_note(g_strstrip(text));
         g_free(text);

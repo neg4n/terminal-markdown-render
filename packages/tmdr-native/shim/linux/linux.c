@@ -59,8 +59,15 @@ int32_t plat_open_url(const uint8_t *url, size_t len) {
 
 int32_t plat_reveal(const uint8_t *path, size_t len) {
     if (!has_desktop() || memchr(path, 0, len)) return -1;
-    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-    if (!bus) return -1;
+    // Kept, because the bus drops the call when its sender leaves before the file manager has started.
+    static GDBusConnection *bus;
+    if (bus && g_dbus_connection_is_closed(bus)) g_clear_object(&bus);
+    if (!bus) {
+        bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+        if (!bus) return -1;
+        // By default the end of the session bus ends the process.
+        g_dbus_connection_set_exit_on_close(bus, FALSE);
+    }
     char *text = g_strndup((const char *)path, len);
     char *uri = g_filename_to_uri(text, NULL, NULL);
     if (uri) {
@@ -68,12 +75,9 @@ int32_t plat_reveal(const uint8_t *path, size_t len) {
         g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
                                "org.freedesktop.FileManager1", "ShowItems", g_variant_new("(^ass)", uris, ""), NULL,
                                G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-        // The call only waits in the connection's queue, and the last reference takes the queue with it.
-        g_dbus_connection_flush_sync(bus, NULL, NULL);
     }
     g_free(uri);
     g_free(text);
-    g_object_unref(bus);
     return uri ? 0 : -1;
 }
 
