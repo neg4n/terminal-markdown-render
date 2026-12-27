@@ -411,6 +411,7 @@ layer SimWeb(sim: std.sync.Mutex<Sim>): Web {
     fn close(view: u32) {}
     fn resize(view: u32, size: ViewSize) {}
     fn set_dark(view: u32, dark: u32) {}
+    fn set_scale(scale: f64) {}
     fn load_url(view: u32, url: [u8]) {}
     fn load_html(view: u32, html: [u8], base: [u8]) {}
     fn reload(view: u32) {}

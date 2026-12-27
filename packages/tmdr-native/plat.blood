@@ -172,7 +172,7 @@ pub const SIGINT: i32 = 2
 pub const SIGTERM: i32 = 15
 pub const SIGWINCH: i32 = 28
 
-/// The Node error code for an errno (darwin numbering).
+/// The Node error code for an errno, in macOS's numbers on every system (plat.h).
 pub fn errno_code(errno: i64) -> str {
     match errno {
         1 => "EPERM"
