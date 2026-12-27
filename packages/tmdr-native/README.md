@@ -70,6 +70,8 @@ The native packages are released apart from terminal-markdown-render. A changese
 
 The release workflow builds the binary on a macOS runner when a native package has a version that npm does not have. Every other release skips that job.
 
+A failed build, Blood test or `--bridge-selftest` stops the release. A failed `pnpm test:native` does not, because those tests depend on the runner's speed. Run them on a Mac before a release.
+
 Before the first release that includes a new native package, run `scripts/release.sh setup` once. It creates the package on npm. Until then the release stops before it publishes anything, so terminal-markdown-render cannot go out naming a package that somebody else could take.
 
 ## Test
@@ -110,4 +112,4 @@ node scripts/rex-check.mjs [--clean-env]
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
 - Only macOS is built. There is no Linux build. DESIGN.md section 9 describes the boundary for one with WPE WebKit.
-- `.github/workflows/native.yml` and the native part of the release workflow have not run on GitHub yet.
+- The native part of the release workflow has not run on GitHub yet.
