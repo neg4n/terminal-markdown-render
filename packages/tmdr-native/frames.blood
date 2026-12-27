@@ -359,9 +359,12 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
     app.screen.change = false
     if runs.is_empty() && !resend && !sprite_new {
         if changed {
-            // Images the page change made stale go now, though no pane row changed.
+            // Images the page change made stale go now, though no pane row changed. The rows are those of the snapshot's
+            // offset: the bands may hold one that a scroll expected and the page did not take.
             let budget = app.cache_budget()
-            let y = app.screen.bands.y
+            let yf = sy * k.to_f64()
+            app.screen.aligned = known && k > 0 && yf == yf.floor()
+            let y: i64 = if app.screen.aligned { yf.to_i64() } else { 0 }
             let cmds = app.screen.bands.commit(app.screen.bands.bands.clone(), y, budget)
             app.forget_pixels(cmds)
         }
