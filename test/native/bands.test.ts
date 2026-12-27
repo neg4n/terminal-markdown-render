@@ -24,8 +24,10 @@ function files(): { a: string; log: string } {
   return { a: path.join(dir, 'a.md'), log: path.join(dir, 'frames.log') };
 }
 
-// Down and up in separate bursts, so that each makes frames of its own.
-async function scrollAbout(app: App): Promise<void> {
+// Down and up in separate bursts, so that each makes frames of its own. Waits until the page has said where the last one
+// left it and the app has taken its snapshot of that: on a busy machine one of them can take longer than `settle` waits.
+async function scrollAbout(app: App, log: string): Promise<void> {
+  const ticks = lines(log, 'wheel').length + 26;
   for (let i = 0; i < 8; i++) {
     app.wheel(500, 400, 'down', 2);
     await sleep(60);
@@ -34,6 +36,18 @@ async function scrollAbout(app: App): Promise<void> {
     app.wheel(500, 400, 'up', 2);
     await sleep(60);
   }
+  await expect
+    .poll(
+      () => {
+        const all = fs.readFileSync(log, 'utf8').split('\n');
+        const answer = all.findLastIndex((line) => line.includes(' wheel-answer ') && line.endsWith(' pending=0'));
+        const later = all.slice(answer + 1);
+        const snapshot = later.some((line) => / (kind|of)=(settle|trailing) /.test(line));
+        return lines(log, 'wheel').length === ticks && answer >= 0 && snapshot && !later.some((line) => line.includes(' wheel '));
+      },
+      { timeout: 8000, message: 'the snapshot that follows the last answer of the page' },
+    )
+    .toBe(true);
 }
 
 function lines(log: string, word: string): string[] {
@@ -74,7 +88,7 @@ test.each([
       app.move(990, 790);
     }
     await app.settle();
-    await scrollAbout(app);
+    await scrollAbout(app, log);
     const settled = await app.settle();
     return { settled, log };
   };
@@ -141,7 +155,7 @@ describe('rows taken ahead of the scroll', () => {
     const all = fs.readFileSync(log, 'utf8').split('\n').map((line) => line.split(' ')[1]);
     expect(all.slice(all.indexOf('ahead'))).not.toContain('dirt');
 
-    await scrollAbout(app);
+    await scrollAbout(app, log);
     const settled = await app.settle();
 
     expectBandsRight(log);
@@ -150,9 +164,9 @@ describe('rows taken ahead of the scroll', () => {
     expect(lines(log, 'ahead-failed')).toEqual([]);
 
     const flat = files();
-    const other = start(flat.a, { terminal: 'light', env: { TMDR_FLAT: '1' } });
+    const other = start(flat.a, { terminal: 'light', env: { TMDR_FLAT: '1', TMDR_PERF_LOG: flat.log } });
     await other.settle();
-    await scrollAbout(other);
+    await scrollAbout(other, flat.log);
     expect(settled.rgba.equals((await other.settle()).rgba), 'the same pixels as whole frames').toBe(true);
   });
 
@@ -182,7 +196,7 @@ test('a pane whose width is no whole number of CSS pixels scrolls with bands too
   const { a, log } = files();
   const app = start(a, { terminal: 'light', size: { cols: 101, rows: 40 }, env: { PIXEL_DISPLAY_SCALE: '4', TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log } });
   await app.settle();
-  await scrollAbout(app);
+  await scrollAbout(app, log);
   await app.settle();
   expectBandsRight(log);
 });

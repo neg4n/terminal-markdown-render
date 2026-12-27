@@ -591,8 +591,8 @@ pub fn App.flush_wheel(mut app: App) needs { Web } {
 /// pageNative.wheel answered. A prediction it confirms needs nothing; one it does not, or a tick that moved a scroller
 /// other than the root, makes the next frame show what the page says.
 pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
-    app.perf("wheel-answer $json")
     if app.screen.wheel_pending > 0 { app.screen.wheel_pending -= 1 }
+    app.perf("wheel-answer $json pending=${app.screen.wheel_pending}")
     let expected = if app.screen.expected.is_empty() { std.f64.NAN } else { app.screen.expected.remove(0) catch { _ => std.f64.NAN } }
     if !ok {
         app.screen.predict_ok = false
