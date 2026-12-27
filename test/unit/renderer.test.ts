@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "vitest";
 
-import { nativePackage } from "../../src/native-binary";
+import { checkLibraries, nativePackage } from "../../src/native-binary";
 import { chooseRenderer } from "../../src/renderer";
 
 const choose = (args: string[], env: NodeJS.ProcessEnv = {}) => chooseRenderer(args, env);
@@ -48,6 +49,10 @@ test("each system it is built for has a package, and the others are told what it
     kind: "supported",
     name: "tmdr-native-darwin-arm64",
   });
+  assert.deepEqual(nativePackage({ platform: "linux", arch: "x64", release: "6.8.0-45-generic" }), {
+    kind: "supported",
+    name: "tmdr-native-linux-x64",
+  });
   for (const host of [
     { platform: "darwin", arch: "arm64", release: "23.6.0" },
     { platform: "darwin", arch: "x64", release: "24.0.0" },
@@ -62,10 +67,30 @@ test("the main package installs a native package for every one in the workspace"
   const npm = path.join(root, "packages", "tmdr-native", "npm");
   const manifest = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   const names = fs.readdirSync(npm).map((target) => {
-    const { name, os, cpu } = manifest(path.join(npm, target));
-    assert.equal(name, `tmdr-native-${os}-${cpu}`);
-    assert.equal(target, `${os}-${cpu}`);
+    const { name, os: [system], cpu: [arch] } = manifest(path.join(npm, target));
+    assert.equal(name, `tmdr-native-${system}-${arch}`);
+    assert.equal(target, `${system}-${arch}`);
     return name;
   });
   assert.deepEqual(Object.keys(manifest(root).optionalDependencies), names);
+});
+
+test("a binary whose libraries are missing says what to install", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tmdr-libraries-"));
+  const script = (name: string, body: string) => {
+    fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return path.join(dir, name);
+  };
+  try {
+    checkLibraries(script("fine", "exit 0"));
+    const linker = "tmdr: error while loading shared libraries: libWPEWebKit-2.0.so.1: cannot open shared object file";
+    assert.throws(() => checkLibraries(script("missing", `echo "${linker}" >&2; exit 127`)), (error: Error) => {
+      assert.match(error.message, /libWPEWebKit-2\.0\.so\.1: cannot open/);
+      assert.match(error.message, /WPE WebKit 2\.54 or later/);
+      return true;
+    });
+    assert.throws(() => checkLibraries(path.join(dir, "absent")), /ENOENT/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
 });

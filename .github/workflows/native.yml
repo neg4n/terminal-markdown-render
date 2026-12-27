@@ -25,19 +25,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # target names a folder in packages/tmdr-native/npm; triple is Rust's name for it.
+        # target names a folder in packages/tmdr-native/npm; about names cargo-about's build for that system.
         include:
           - target: darwin-arm64
             runner: macos-26
-            triple: aarch64-apple-darwin
+            about: aarch64-apple-darwin
             about-sha256: 45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+          # No GitHub runner has WPE WebKit 2.54. Debian's image and its archive are both fixed to a day, so that a
+          # release does not change with them. The options let WebKit's sandbox start inside the container.
+          - target: linux-x64
+            runner: ubuntu-24.04
+            about: x86_64-unknown-linux-musl
+            about-sha256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+            debian: 20261227T000000Z
+            container:
+              image: debian@sha256:b0f6e1fc2c96ae35458c7cb139100f2453c68977d8962bf7d25b0ab06dea6225
+              options: >-
+                --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined
+                --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
     env:
       CARGO_ABOUT_VERSION: 0.9.3
     steps:
+      # clang is for the tests: one reads the C headers with libclang, and others build small libraries.
+      - name: Install what the Linux build needs
+        if: ${{ matrix.debian }}
+        env:
+          SNAPSHOT: http://snapshot.debian.org/archive/debian/${{ matrix.debian }}
+        run: |
+          echo "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] $SNAPSHOT sid main" > /etc/apt/sources.list
+          rm -f /etc/apt/sources.list.d/*
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev clang rustup \
+            libwpewebkit-2.0-dev libgles2 libegl1 bubblewrap fonts-noto-core fonts-noto-mono tmux
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -57,14 +86,15 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # The version is in packages/tmdr-native/rust-toolchain.toml. No cache: a release packs what this job builds, so
-      # it must not restore what another run wrote.
+      # it must not restore what another run wrote. Debian's rustup 1.27 refuses the first command, because it names no
+      # version, and installs the right one when it is asked to show it.
       - name: Install Rust
         working-directory: packages/tmdr-native
-        run: rustup toolchain install
+        run: rustup toolchain install || rustup show active-toolchain
 
       - name: Install cargo-about
         env:
-          ARCHIVE: cargo-about-${{ env.CARGO_ABOUT_VERSION }}-${{ matrix.triple }}
+          ARCHIVE: cargo-about-${{ env.CARGO_ABOUT_VERSION }}-${{ matrix.about }}
           SHA256: ${{ matrix.about-sha256 }}
         run: |
           cd "$RUNNER_TEMP"
@@ -102,9 +132,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # These time frames in a real WebKit window, which a shared runner can slow down. A failure shows here and blocks
-      # neither a pull request nor a release: run them on a Mac before a release. Last, so that they cannot keep the
-      # upload from happening.
+      # These time frames in a real WebKit view, which a shared runner can slow down. A failure shows here and blocks
+      # neither a pull request nor a release: run them on a Mac and on Linux before a release. Last, so that they cannot
+      # keep the upload from happening.
       - name: Run terminal tests (a failure does not block)
         continue-on-error: true
         timeout-minutes: 10

@@ -36,9 +36,9 @@ Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
 heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
 the outline's filter field, q types.
 
---renderer native draws with macOS's own WebKit instead of Electron. It is an
-experiment, for Apple silicon Macs with macOS 15 or later. TMDR_RENDERER=native
-does the same.
+--renderer native draws with the system's WebKit instead of Electron. It is an
+experiment, for Apple silicon Macs with macOS 15 or later and for x64 Linux with
+WPE WebKit 2.54 or later. TMDR_RENDERER=native does the same.
 `;
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");

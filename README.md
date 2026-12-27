@@ -125,15 +125,20 @@ The file named on the command line renders as Markdown whatever its extension. R
 
 `ctrl+i` and `ctrl+[` need a terminal that tells them apart from `tab` and `escape` through the Kitty keyboard protocol, such as Kitty or Rex. In other terminals, use `alt+right` or follow the link again to go forward, and `ctrl+o` or `alt+left` to go back.
 
-## Try the native renderer on macOS
+## Try the native renderer
 
-On an Apple silicon Mac with macOS 15 or later, `--renderer native` draws with macOS's own WebKit instead of Electron:
+`--renderer native` draws with the system's WebKit instead of Electron:
 
 ```sh
 tmdr --renderer native README.md
 ```
 
-`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, `tmdr-native-darwin-arm64`, and on any other system the flag prints what it needs and exits. [packages/tmdr-native/README.md](packages/tmdr-native/README.md) lists what it does not do yet.
+`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, and where it cannot run, the flag prints what it needs and exits. It needs one of these:
+
+- An Apple silicon Mac with macOS 15 or later.
+- An x64 Linux with glibc, WPE WebKit 2.54 or later, and bubblewrap. On Arch, that is `sudo pacman -S wpewebkit bubblewrap`. On Debian unstable, it is `sudo apt install libwpewebkit-2.0-1 libgles2 bubblewrap`. Debian 13 has an older one, and Ubuntu 26.04 and Fedora 45 have none.
+
+[packages/tmdr-native/README.md](packages/tmdr-native/README.md) lists what it does not do yet.
 
 ## Share one process between previews
 
