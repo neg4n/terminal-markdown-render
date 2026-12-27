@@ -5,7 +5,8 @@ import { describe, expect, test } from 'vitest';
 
 import { CELL } from '../e2e/support/terminal.ts';
 import type { Frame } from '../e2e/support/terminal.ts';
-import { document, sleep, start } from './harness.ts';
+import type { App, StartOptions } from './harness.ts';
+import { document, sleep, start, within } from './harness.ts';
 
 const size = ({ width, height }: Frame) => ({ width, height });
 const pane = (cols: number, rows: number) => ({ width: cols * CELL.width, height: rows * CELL.height });
@@ -102,14 +103,13 @@ test('a terminal that reads nothing for a while costs no CPU, and gets the frame
   await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 2000);
 });
 
-// While a write waits for the terminal the main loop does not run, so the signal has to end the wait itself. The pty
-// reports no exit while nobody reads it: the process table says whether the app is gone.
-for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
-  test(`${signal} ends an app whose terminal reads nothing`, async () => {
+// While a write waits for the terminal the main loop does not run, so the signal has to end the wait itself.
+describe('a signal while the terminal reads nothing', () => {
+  // An app that waits for the terminal to take a frame.
+  async function stuck(options: StartOptions = {}): Promise<App> {
     const file = document('notes.md', `# Before\n${'text\n\n'.repeat(400)}`);
-    const app = start(file);
+    const app = start(file, options);
     await app.settle();
-
     app.pause();
     for (let i = 0; i < 12; i++) {
       app.wheel(300, 300, 'down', 3);
@@ -117,14 +117,35 @@ for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
     }
     fs.writeFileSync(file, `# After\n${'other\n\n'.repeat(400)}`);
     await sleep(700);
+    return app;
+  }
+
+  // The pty reports no exit while nobody reads it: the process table says whether the app is gone.
+  const gone = (pid: number) => expect.poll(() => ps('stat=', '-p', String(pid)), { timeout: 3000 }).toMatch(/^Z?$/);
+
+  test.each([
+    { signal: 'SIGTERM', code: 143 },
+    { signal: 'SIGHUP', code: 129 },
+  ] as const)('$signal ends the app', async ({ signal, code }) => {
+    const app = await stuck();
     process.kill(app.pid, signal);
-
-    await expect.poll(() => processState(app.pid), { timeout: 3000 }).toMatch(/^Z?$/);
+    await gone(app.pid);
     app.resume();
+    expect(await within(app.exited, 2000, 'the exit code')).toBe(code);
   });
-}
 
-/** The first letter of the process's state in `ps`, or nothing once it is gone. */
-function processState(pid: number): string {
-  return spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().slice(0, 1);
+  test('the shell gets its terminal back once that reads again', async () => {
+    const app = await stuck({ fromShell: true });
+    const pid = Number(ps('ppid=,pid=', '-ax').split('\n').map((line) => line.trim().split(/\s+/)).find(([parent]) => parent === String(app.pid))?.[1]);
+    process.kill(pid, 'SIGTERM');
+    await gone(pid);
+    app.resume();
+    await within(app.exited, 2000, 'the shell to end');
+    // The cursor shown and the main screen back.
+    expect(app.output().slice(-200)).toContain('\x1b[?25h\x1b[?1049lexit=143');
+  });
+});
+
+function ps(columns: string, ...which: readonly string[]): string {
+  return spawnSync('ps', ['-o', columns, ...which], { encoding: 'utf8' }).stdout.trim();
 }

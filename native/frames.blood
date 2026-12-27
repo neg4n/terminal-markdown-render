@@ -140,9 +140,11 @@ priv fn App.forget_part(mut app: App) {
     app.screen.bands.forget_docs(std.num.max(d0, end), d1)
 }
 
-/// Writes a frame's bytes; a terminal that is gone ends the run.
-pub fn App.write_frame(mut app: App, out: std.bytes.Bytes) needs { Plat } {
+/// Writes a frame's bytes; a terminal that is gone ends the run, and so does the signal that ended the wait for it.
+pub fn App.write_frame(mut app: App, out: std.bytes.Bytes) needs { Plat, Web } {
     if !app.screen.term.write_bytes(out.view_of()) {
+        let signo = Plat.write_ended_by()
+        if signo != 0 { app.signalled(signo) }
         if app.exit is .None { app.exit = .Some(0) }
     }
 }

@@ -248,7 +248,11 @@ pub fn Terminal.cell(t: Terminal) -> (u32, u32) {
 pub fn Terminal.leave(mut t: Terminal) needs { Plat } {
     t.drop_probes()
     if t.fd < 0 { return }
-    let _ = t.write(t.reset)
+    // A terminal that reads nothing has no room for it until what it has not read is dropped.
+    if !t.write(t.reset) {
+        Plat.tty_drop_output(t.fd)
+        let _ = t.write(t.reset)
+    }
     if t.raw { Plat.tty_restore(t.fd) }
     t.raw = false
     Plat.close(t.fd)
