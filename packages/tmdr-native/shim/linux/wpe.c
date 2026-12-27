@@ -13,6 +13,7 @@
 
 #include "events.h"
 #include "plat.h"
+#include "posix.h"
 #include "web.h"
 
 double web_now_ms(void) {
@@ -254,22 +255,21 @@ static void on_request(WebKitURISchemeRequest *request, gpointer data) {
     push_str(WEB_EV_REQUEST, v ? v->vid : 0, id, 0, 0, webkit_uri_scheme_request_get_uri(request));
 }
 
-static void respond(uint64_t task, uint32_t status, SoupMessageHeaders *headers, GBytes *body) {
+// Takes headers and body over. `len` is what the body will give, as far as anybody knows.
+static void respond(uint64_t task, uint32_t status, SoupMessageHeaders *headers, GInputStream *body, gint64 len) {
     WebKitURISchemeRequest *request = take(tasks, task);
     if (request) {
-        GInputStream *stream = g_memory_input_stream_new_from_bytes(body);
-        WebKitURISchemeResponse *r = webkit_uri_scheme_response_new(stream, (gint64)g_bytes_get_size(body));
+        WebKitURISchemeResponse *r = webkit_uri_scheme_response_new(body, len);
         webkit_uri_scheme_response_set_status(r, status, NULL);
         const char *type = soup_message_headers_get_one(headers, "Content-Type");
         if (type) webkit_uri_scheme_response_set_content_type(r, type);
         webkit_uri_scheme_response_set_http_headers(r, soup_message_headers_ref(headers));
         webkit_uri_scheme_request_finish_with_response(request, r);
         g_object_unref(r);
-        g_object_unref(stream);
         g_object_unref(request);
     }
     soup_message_headers_unref(headers);
-    g_bytes_unref(body);
+    g_object_unref(body);
 }
 
 void web_respond(uint64_t task, uint32_t status, const uint8_t *headers_json, size_t headers_len, const uint8_t *body,
@@ -290,11 +290,12 @@ void web_respond(uint64_t task, uint32_t status, const uint8_t *headers_json, si
     g_strfreev(names);
     if (all) g_object_unref(all);
     g_free(json);
-    respond(task, status, headers, g_bytes_new(body, body_len));
+    respond(task, status, headers, g_memory_input_stream_new_from_data(g_memdup2(body, body_len), (gssize)body_len, g_free),
+            (gint64)body_len);
 }
 
 // The system's MIME database is optional, so the images a document shows do not depend on it.
-static char *mime_of(const char *path, GMappedFile *file) {
+static char *mime_of(const char *path, GInputStream *file) {
     static const char *const known[][2] = {{".png", "image/png"},   {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"},
                                            {".gif", "image/gif"},   {".svg", "image/svg+xml"}, {".webp", "image/webp"},
                                            {".avif", "image/avif"}, {".mp4", "video/mp4"},  {".webm", "video/webm"}};
@@ -309,28 +310,40 @@ static char *mime_of(const char *path, GMappedFile *file) {
     if (g_content_type_is_unknown(type)) {
         // Without the database GIO still tells text from the rest, by the first bytes.
         g_free(type);
-        type = g_content_type_guess(NULL, (const guchar *)g_mapped_file_get_contents(file), MIN(g_mapped_file_get_length(file), 4096), NULL);
+        guchar start[4096];
+        gsize got = 0;
+        g_input_stream_read_all(file, start, sizeof start, &got, NULL, NULL);
+        g_seekable_seek(G_SEEKABLE(file), 0, G_SEEK_SET, NULL, NULL);
+        type = g_content_type_guess(NULL, start, got, NULL);
     }
     mime = g_content_type_get_mime_type(type);
     g_free(type);
     return mime ? mime : g_strdup("application/octet-stream");
 }
 
+// WebKit reads the file over many turns of the main loop, and a script may cut it short meanwhile. A stream then ends
+// early, where a mapping would end the process.
 void web_respond_file(uint64_t task, const uint8_t *path, size_t path_len) {
     char *p = str_of(path, path_len);
     SoupMessageHeaders *headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
-    GMappedFile *file = g_mapped_file_new(p, FALSE, NULL);
+    GFile *at = g_file_new_for_path(p);
+    GFileInfo *info = g_file_query_info(at, G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE,
+                                        G_FILE_QUERY_INFO_NONE, NULL, NULL);
+    // Opening a pipe would wait for its other end.
+    bool regular = info && g_file_info_get_file_type(info) == G_FILE_TYPE_REGULAR;
+    GInputStream *file = regular ? G_INPUT_STREAM(g_file_read(at, NULL, NULL)) : NULL;
     if (file) {
         char *mime = mime_of(p, file);
         soup_message_headers_replace(headers, "Content-Type", mime);
         soup_message_headers_replace(headers, "Cache-Control", "no-store");
         g_free(mime);
-        respond(task, 200, headers, g_mapped_file_get_bytes(file));
-        g_mapped_file_unref(file);
+        respond(task, 200, headers, file, g_file_info_get_size(info));
     } else {
         soup_message_headers_replace(headers, "Content-Type", "text/plain; charset=utf-8");
-        respond(task, 404, headers, g_bytes_new(NULL, 0));
+        respond(task, 404, headers, g_memory_input_stream_new(), 0);
     }
+    if (info) g_object_unref(info);
+    g_object_unref(at);
     g_free(p);
 }
 
@@ -440,17 +453,41 @@ typedef struct {
 static GHashTable *fd_watches;
 
 // WebKit runs its processes in bubblewrap and aborts when that cannot start: without it, or where the system forbids
-// user namespaces. WebKit's own variable turns the sandbox off.
+// user namespaces. WebKit's own variable turns the sandbox off. The options are WebKit's: naming the user namespace here
+// would hide that root in a container may lack the right to make the others.
 static gboolean sandbox_works(void) {
     if (g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS")) return TRUE;
-    char *argv[] = {"bwrap", "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc", "true", NULL};
+    char *argv[] = {"bwrap", "--unshare-pid", "--unshare-uts", "--unshare-net", "--ro-bind", "/", "/", "--proc", "/proc", "true", NULL};
     int status = -1;
     return g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL,
                         NULL, NULL, NULL, &status, NULL) && status == 0;
 }
 
+// WebKit gives its sandbox the folder of the session bus, and aborts when an address left in the environment names a
+// folder that is gone.
+static void forget_missing_bus(void) {
+    const char *address = g_getenv("DBUS_SESSION_BUS_ADDRESS");
+    if (!address || !g_str_has_prefix(address, "unix:path=")) return;
+    const char *path = address + strlen("unix:path=");
+    char *socket = g_strndup(path, strcspn(path, ",;"));
+    if (!g_file_test(socket, G_FILE_TEST_EXISTS)) g_unsetenv("DBUS_SESSION_BUS_ADDRESS");
+    g_free(socket);
+}
+
+// GLib and WebKit say why they abort and then do. The terminal shows it once it is itself again.
+static GLogWriterOutput on_log(GLogLevelFlags level, const GLogField *fields, gsize count, gpointer data) {
+    if (level & (G_LOG_LEVEL_ERROR | G_LOG_FLAG_FATAL)) {
+        char *text = g_log_writer_format_fields(level, fields, count, FALSE);
+        plat_crash_note(g_strstrip(text));
+        g_free(text);
+    }
+    return g_log_writer_default(level, fields, count, data);
+}
+
 int32_t web_start(void) {
     if (!sandbox_works()) return -1;
+    forget_missing_bus();
+    g_log_set_writer_func(on_log, NULL, NULL);
     display = g_object_new(tmdr_display_get_type(), NULL);
     if (!wpe_display_connect(display, NULL)) return -2;
     session = webkit_network_session_new_ephemeral();
@@ -711,6 +748,14 @@ static void evaluated(GObject *web, GAsyncResult *result, gpointer data) {
     g_free(e);
 }
 
+// The one argument of a script call. WebKit takes no reference of its own to it: unref it after the call.
+static GVariant *argument(const char *name, const char *text) {
+    GVariantDict args;
+    g_variant_dict_init(&args, NULL);
+    g_variant_dict_insert(&args, name, "s", text);
+    return g_variant_ref_sink(g_variant_dict_end(&args));
+}
+
 void web_eval(uint32_t vid, uint32_t world, uint32_t raw, const uint8_t *script, size_t len, uint64_t request) {
     View *v = view_of(vid);
     if (!v) {
@@ -725,14 +770,13 @@ void web_eval(uint32_t vid, uint32_t world, uint32_t raw, const uint8_t *script,
         webkit_web_view_evaluate_javascript(v->web, whole, -1, world_of(world), NULL, NULL, evaluated, e);
         g_free(whole);
     } else {
-        GVariantDict args;
-        g_variant_dict_init(&args, NULL);
-        g_variant_dict_insert(&args, "__tmdr_src", "s", src);
+        GVariant *args = argument("__tmdr_src", src);
         webkit_web_view_call_async_javascript_function(
             v->web,
             "const v = await (0, eval)(__tmdr_src); const j = v === undefined ? undefined : JSON.stringify(v);"
             " return j === undefined ? 'null' : j;",
-            -1, g_variant_dict_end(&args), world_of(world), NULL, NULL, evaluated, e);
+            -1, args, world_of(world), NULL, NULL, evaluated, e);
+        g_variant_unref(args);
     }
     g_free(src);
 }
@@ -749,11 +793,10 @@ void web_insert_text(uint32_t vid, const uint8_t *text, size_t text_len) {
     View *v = view_of(vid);
     if (!v) return;
     char *s = str_of(text, text_len);
-    GVariantDict args;
-    g_variant_dict_init(&args, NULL);
-    g_variant_dict_insert(&args, "s", "s", s);
-    webkit_web_view_call_async_javascript_function(v->web, "document.execCommand('insertText', false, s)", -1,
-                                                   g_variant_dict_end(&args), "tmdr", NULL, NULL, NULL, NULL);
+    GVariant *args = argument("s", s);
+    webkit_web_view_call_async_javascript_function(v->web, "document.execCommand('insertText', false, s)", -1, args,
+                                                   "tmdr", NULL, NULL, NULL, NULL);
+    g_variant_unref(args);
     g_free(s);
 }
 

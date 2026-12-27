@@ -68,6 +68,8 @@ int32_t plat_reveal(const uint8_t *path, size_t len) {
         g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
                                "org.freedesktop.FileManager1", "ShowItems", g_variant_new("(^ass)", uris, ""), NULL,
                                G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+        // The call only waits in the connection's queue, and the last reference takes the queue with it.
+        g_dbus_connection_flush_sync(bus, NULL, NULL);
     }
     g_free(uri);
     g_free(text);

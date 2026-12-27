@@ -233,7 +233,7 @@ const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" 
     await call("worker.open", 7, "lexer");
     expect((await call("worker.eval", 7, "isSecureContext")) === true, "not a secure context");
     expect((await call("worker.eval", 7, "Promise.resolve(6 * 7)")) === 42, "eval");
-    const gpu = await call("worker.eval", 7, "!!navigator.gpu");
+    const gpu = await call("worker.eval", 7, "!!Object.getOwnPropertyDescriptor(Navigator.prototype, 'gpu')");
     await call("worker.close", 7);
     let m; try { await call("worker.eval", 7, "1"); } catch (e) { m = String(e.message || e); }
     expect(m && m.includes("no worker"), String(m));
