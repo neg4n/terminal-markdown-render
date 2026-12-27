@@ -39,8 +39,12 @@ int32_t plat_shm_put(const uint8_t *name, size_t name_len, const uint8_t *data, 
     shm_unlink(n);
     int fd = shm_open(n, O_CREAT | O_EXCL | O_RDWR, 0600);
     if (fd < 0) return plat_failed(errno);
-    if (ftruncate(fd, (off_t)len) != 0) {
-        int e = errno;
+    int e = ftruncate(fd, (off_t)len) == 0 ? 0 : errno;
+#ifdef __linux__
+    // ftruncate sets the size without taking the room, and writing where there is none is a SIGBUS.
+    if (e == 0) e = posix_fallocate(fd, 0, (off_t)len);
+#endif
+    if (e != 0) {
         close(fd);
         shm_unlink(n);
         return plat_failed(e);
@@ -169,6 +173,10 @@ void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t l
     if (len > 0) plat_cpath(owned_names[slot], sizeof owned_names[slot], name, len);
 }
 
+static char crash_note[512];
+
+void plat_crash_note(const char *text) { snprintf(crash_note, sizeof crash_note, "terminal-markdown-render: %s\n", text); }
+
 static void on_crash(int sig) {
     for (int i = 0; i < PLAT_OWNED_SLOTS; i++) {
         if (!owned_names[i][0]) continue;
@@ -179,6 +187,8 @@ static void on_crash(int sig) {
         ssize_t w = write(crash_fd, crash_bytes, crash_len);
         (void)w;
         if (saved_fd >= 0) tcsetattr(saved_fd, TCSANOW, &saved_termios);
+        w = write(crash_fd, crash_note, strlen(crash_note));
+        (void)w;
     }
     signal(sig, SIG_DFL);
     raise(sig);
