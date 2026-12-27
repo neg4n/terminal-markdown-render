@@ -168,9 +168,10 @@ packages() {
     fi
 }
 
-# Same rule as @changesets/cli buildGitTag: v1.2.3 in a single-package repo,
-# name@1.2.3 in a workspace.
-tag_for() { if is_workspace; then echo "$1@$2"; else echo "v$2"; fi; }
+# tag_for <dir> <name> <version>. The package at the repo root has v1.2.3 tags,
+# also when the repo is a workspace, so that a repo keeps its tags when it adds
+# a second package. Every other package has name@1.2.3 tags.
+tag_for() { if [[ "$1" == "." ]]; then echo "v$3"; else echo "$2@$3"; fi; }
 
 # The workflow npm trusts is the only one with `id-token: write`, and the
 # environment is that file's `environment:`. Deriving both keeps the workflow
@@ -314,7 +315,7 @@ cmd_guard() {
         fi
         is_live "$versions" "$version" && continue
         planned=$((planned + 1))
-        tag=$(tag_for "$name" "$version")
+        tag=$(tag_for "$dir" "$name" "$version")
         tag_exists "$tag"
         rc=$?
         if [[ $rc -eq 0 ]]; then tagged+=("${name}@${version}"); elif [[ $rc -eq 2 ]]; then
@@ -384,7 +385,7 @@ cmd_sync() {
     file=$(mktemp)
 
     while IFS=$'\t' read -r -u 3 dir name version; do
-        tag=$(tag_for "$name" "$version")
+        tag=$(tag_for "$dir" "$name" "$version")
         versions=$(npm_versions "$name")
         rc=$?
         if [[ $rc -eq 3 ]]; then versions='[]'; elif [[ $rc -ne 0 ]]; then
@@ -453,6 +454,8 @@ cmd_sync() {
         } > "$file"
         local flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --notes-file "$file")
         [[ "$version" == *-* ]] && flags+=(--prerelease)
+        # GitHub's "Latest" stays with the root package when there is one.
+        [[ "$dir" != "." && -n "$(packages | awk -F'\t' '$1 == "."')" ]] && flags+=(--latest=false)
         if gh release create "$tag" "${flags[@]}" > /dev/null; then
             if $live; then ok "Created release ${tag}"; else ok "Created release ${tag} (staged, not live)"; pending=true; fi
         else
