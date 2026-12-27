@@ -1,5 +1,6 @@
 allowBuilds:
   '@zenbu-labs/pixel': true
+  esbuild: false
 minimumReleaseAgeExclude:
   - '@zenbu-labs/pixel-native-darwin-arm64@0.4.32'
   - '@zenbu-labs/pixel-native-darwin-x64@0.4.32'
