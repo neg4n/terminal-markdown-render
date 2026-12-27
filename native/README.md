@@ -33,13 +33,29 @@ native/build/tmdr README.md --split right --size 0.4
 native/build/tmdr --skill
 ```
 
-The options, the messages and the exit codes are the same as the Node CLI's (`tmdr -h`). The binary needs nothing at run
+The options, the messages and the exit codes are the same as the Node CLI's (`tmdr -h`), except `--renderer`, which the npm
+package's launcher reads and removes. The binary needs nothing at run
 time but macOS: the engine, Mermaid, the lexer and the agent guidelines are inside it, and `otool -L` lists only system
 libraries and frameworks. It runs with an empty environment, for example
 `env -i PATH=/usr/bin:/bin HOME=$HOME TERM=xterm-kitty native/build/tmdr README.md`.
 
 It draws in terminals with the Kitty graphics protocol: Ghostty, kitty, WezTerm and Rex. Inside tmux it draws through
 tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-passthrough on`.
+
+## Package for npm
+
+```sh
+pnpm pack:native
+```
+
+This builds the binary and packs it as `terminal-markdown-render-darwin-arm64`, in `native/build/`. It publishes nothing, and
+it leaves `native/build/tmdr` alone. The package's name, version and platform are in `native/npm/package.json`.
+
+terminal-markdown-render lists that package as an optional dependency, and `src/bin.ts` runs its binary for
+`--renderer native`. The range `^0.1.0` takes 0.1.x, so a fix to the binary needs no release of the main package.
+
+**Publish the native package first.** Until it is on npm, its name is free for anyone to take, and an install of a main
+package that lists it would run their code. After the first publish, run `pnpm install` and commit the lockfile.
 
 ## Test
 
@@ -79,4 +95,7 @@ node scripts/rex-check.mjs [--clean-env]
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
 - Only macOS is built. There is no Linux build. DESIGN.md section 9 describes the boundary for one with WPE WebKit.
-- There is no release packaging yet: no tarball, no Homebrew formula, and the npm package still ships the Node CLI.
+- No workflow builds or publishes the native package. The release workflow runs on Linux and publishes only the main
+  package.
+- The native package has no notices for the code built into the binary, such as Mermaid and KaTeX. It needs them before
+  it is published.
