@@ -79,12 +79,16 @@ Before the first release that includes a new native package, run `scripts/releas
 ```sh
 pnpm typecheck
 pnpm vitest run test/unit
-(cd native && blood test)
+(cd packages/tmdr-native && blood test)
 packages/tmdr-native/build/tmdr --bridge-selftest README.md
 pnpm test:native
 node scripts/rex-check.mjs [--clean-env]
 ```
 
+- `blood test` also runs the whole runtime against a simulated page and terminal (`sim_tests.blood`). The page answers in
+  order and as slowly as the test says, and the test looks at the screen after every frame. One test makes up random
+  scrolls, hovers and edits. To try more of them, run `blood test sim_tests.blood -k "whatever is done" --seeds 60`. A
+  failure prints the steps and the command that repeats it. These tests say nothing about what WebKit draws.
 - `--bridge-selftest` checks that the runtime and `src/engine/protocol.ts` list the same calls and events, then runs the
   engine-side checks.
 - `pnpm test:native` runs the binary in a pseudo-terminal against the fake terminal of the e2e tests
