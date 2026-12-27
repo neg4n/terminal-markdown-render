@@ -615,11 +615,12 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
         app.page_state(json, last)
         app.rows_changed(json)
         app.screen.predict_ok = false
+        if predicted { app.drop_prediction() }
     } else if predicted && actual != expected {
         app.perf("wheel-mispredicted expected=$expected actual=$actual")
         app.screen.predict_ok = false
-        // The ticks after it were predicted from a wrong offset too: the last answer says where the page is.
         app.page_state(json, last)
+        app.drop_prediction()
     } else {
         app.screen.predict_ok = true
         app.page_state(json, last)
@@ -627,6 +628,14 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
     app.screen.painted = true
     app.screen.trailing = true
     app.screen.last_dirt = Web.now_ms()
+}
+
+/// A predicted tick went elsewhere. Rows taken for it were kept as those of the predicted offset, and so were those of
+/// the ticks predicted from there: no scroll uses them, and until the last answer nobody knows where the page is.
+priv fn App.drop_prediction(mut app: App) {
+    for i in 0..app.screen.expected.len() { app.screen.expected[i] = std.f64.NAN }
+    app.screen.dirty = true
+    app.screen.change = true
 }
 
 /// The screen's timers: a cut-off sequence, the probe timeout, the owner check and the frame.
