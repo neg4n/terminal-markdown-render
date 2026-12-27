@@ -233,8 +233,8 @@ pub fn App.apply_size(mut app: App) needs { Web } {
     if app.screen.painted { app.screen.dirty = true }
 }
 
-/// What the page said about itself: its offset (unless `position` is false: a scroll whose wheel answers are still on
-/// their way, which report it themselves), the pinned header's bottom, the largest offset, an open popover.
+/// What the page said about itself: its offset (unless `position` is false: wheel answers are still on their way, and
+/// the last of them says where the page is; anything sent before it may be older than the ticks already shown), the pinned header's bottom, the largest offset, an open popover.
 priv fn App.page_state(mut app: App, json: str, position: bool) {
     if position {
         app.screen.sx = json_field_f64(json, "sx", 0.0)
@@ -251,7 +251,7 @@ priv fn App.page_state(mut app: App, json: str, position: bool) {
 pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
     let kind = json_field_str(json, "kind")
     let scroll = kind == "scroll"
-    app.page_state(json, !scroll || app.screen.wheel_pending == 0)
+    app.page_state(json, app.screen.wheel_pending == 0)
     if kind == "rows" {
         app.rows_changed(json)
     } else if !scroll {
@@ -597,6 +597,7 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
     if !ok {
         app.screen.predict_ok = false
         app.screen.dirty = true
+        app.screen.change = true
         return
     }
     let actual = json_field_f64(json, "sy", 0.0)
@@ -605,7 +606,7 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
     let root = json_field_bool(json, "scroll")
     if !root {
         // A nested scroller moved: its rows changed, here and in any cached image of them.
-        app.page_state(json, true)
+        app.page_state(json, last)
         app.rows_changed(json)
         app.screen.predict_ok = false
     } else if predicted && actual != expected {
@@ -615,7 +616,7 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
         app.page_state(json, last)
     } else {
         app.screen.predict_ok = true
-        app.page_state(json, last && !predicted)
+        app.page_state(json, last)
     }
     app.screen.painted = true
     app.screen.trailing = true

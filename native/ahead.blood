@@ -170,7 +170,8 @@ pub fn App.peeked(mut app: App, request: u64, ok: bool, shm: bool, json: str) ne
     // Both scripts must have seen the offset asked for: nothing else moved the page around the snapshot.
     let at = if k > 0 { y / k.to_i64() } else { -1 }
     let right = rc == 0 && info.width == w && info.height == rows && json == "[$at,$at]"
-    if !right {
+    // One that a resize or a change overtook says nothing about the next.
+    if !right && app.screen.ahead.asked_gen == app.screen.ahead.gen {
         app.screen.ahead.failures += 1
         if app.screen.ahead.failures >= MAX_FAILURES { app.screen.ahead.off = true }
         app.perf("ahead-failed rc=$rc ok=$ok rows=${info.height} json=$json wanted=$at")

@@ -603,7 +603,7 @@ A strip is a peek (`web_peek`). Three calls go into WebKit's queue back to back:
 The page must not notice. While a peek is on, `page.js` keeps reporting the offset it had, reports no scroll at an offset the runtime already knows, and leaves the outline's current section alone. Each script answers the offset it saw, and the runtime throws a strip away when something else moved the page.
 
 - A tick over such rows is a list of placements. It goes out before the `wheel()` call to the page.
-- A strip starts 150 ms after the last change, scroll or key, one at a time, and never with a popover open, a button pressed or a frame waiting for its ack.
+- A strip starts 150 ms after the last change, key or scroll that no wheel tick made (a wheel tick does not hold it up), one at a time, and never with a popover open, a button pressed or a frame waiting for its ack.
 - A change of kind `change` throws every strip away. One of kind `rows` drops the rows it names.
 - When the images exceed four panes, the one furthest from the window goes first. Four panes of 2898×1480 px are 67 MB in the terminal. The first version kept one pane, the version with strip snapshots three.
 - Taking rows ahead needs shared memory or temp files. With inline images (ssh) and inside tmux it is off. `TMDR_AHEAD=0` turns it off elsewhere, `TMDR_AHEAD=1` turns it on for inline images.

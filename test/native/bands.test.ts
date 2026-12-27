@@ -84,6 +84,28 @@ test.each([
   expect(bands.settled.rgba.equals(flat.settled.rgba), 'the same pixels as whole frames').toBe(true);
 });
 
+// The pointer goes from one paragraph to the next between the ticks, so the page keeps saying what a hover changed. Such
+// a message can be older than the ticks the screen already shows, and the offset in it with them.
+test('a hover the page reports during a scroll does not take the screen back', async () => {
+  const { a, log } = files();
+  const app = start(a, { terminal: 'light', env: { TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log } });
+  await app.settle();
+  for (let i = 0; i < 60; i++) {
+    app.move(120, 100 + (i % 8) * 80);
+    app.wheel(120, 100 + (i % 8) * 80, 'down', 1);
+    await sleep(6);
+  }
+  await app.settle();
+
+  const offsets = lines(log, 'frame')
+    .map((line) => field(line, 'sy'))
+    .filter((sy) => !Number.isNaN(sy));
+  expect(lines(log, 'dirt').filter((line) => line.includes('"kind":"rows"')).length, 'hover messages').toBeGreaterThan(10);
+  expect(offsets.filter((sy, i) => sy < Number(offsets[i - 1])), 'offsets below the one before').toEqual([]);
+  const page = /"sy":([0-9.]+)/.exec(lines(log, 'wheel-answer').at(-1) ?? '')?.[1];
+  expect(offsets.at(-1), 'the last frame and the page').toBe(Number(page));
+});
+
 // Rows past the screen are taken before a scroll shows them (native/ahead.blood). TMDR_AHEAD=1 asks for that with
 // inline images too, the only medium the fake terminal reads.
 describe('rows taken ahead of the scroll', () => {

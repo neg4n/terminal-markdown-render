@@ -163,9 +163,11 @@ export function pageNative(ids: PageNativeIds): PageNative {
     rows = rows.y1 <= rows.y0 ? more : { y0: Math.min(rows.y0, more.y0), y1: Math.max(rows.y1, more.y1) };
   }
   // A focus ring, a shadow or the ink of a letter reaches a little past the box.
+  // While a peek is on, boxes are measured where the page is, and said as if it were where it goes back to.
   function widenBy(element: Element): void {
     const box = element.getBoundingClientRect();
-    if (box.width > 0 && box.height > 0) widen({ y0: Math.floor(box.top) - 4, y1: Math.ceil(box.bottom) + 4 });
+    const away = peeking ? scrollY - peeking.y : 0;
+    if (box.width > 0 && box.height > 0) widen({ y0: Math.floor(box.top + away) - 4, y1: Math.ceil(box.bottom + away) + 4 });
   }
 
   // The rules that style something when the pointer is over an element: which elements, and which of their descendants
@@ -178,6 +180,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     const found: HoverRule[] = [];
     const read = (rules: CSSRuleList): boolean => {
       for (const rule of rules) {
+        if (rule instanceof CSSImportRule) return false;
         if (rule instanceof CSSStyleRule && rule.selectorText.includes(":hover")) {
           // Commas inside parentheses do not end a selector.
           for (const selector of rule.selectorText.split(/,(?![^(]*\))/)) {
@@ -186,7 +189,11 @@ export function pageNative(ids: PageNativeIds): PageNative {
             const [, before = "", after = "", rest = ""] = parts ?? [];
             if (!parts || /:hover/.test(before + after + rest) || /^\s*[+~]/.test(rest)) return false;
             const plain = (text: string) => text.replace(/::[\w-]+(\([^)]*\))?/g, "");
-            found.push({ over: plain(before + after) || "*", styled: plain(rest).trim() });
+            const pair = { over: plain(before + after) || "*", styled: plain(rest).trim() };
+            // Throws for what is no selector on its own, such as the "ul >" of "ul > :hover".
+            document.documentElement.matches(pair.over);
+            if (pair.styled !== "") document.documentElement.querySelector(`:scope ${pair.styled}`);
+            found.push(pair);
           }
         }
         // A nested rule names its parent with &, which means nothing on its own.
@@ -198,7 +205,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     try {
       return Array.from(document.styleSheets).every((sheet) => read(sheet.cssRules)) ? found : null;
     } catch {
-      // A style sheet of another origin does not show its rules.
+      // A style sheet of another origin does not show its rules, or a selector cannot be read.
       return null;
     }
   }
