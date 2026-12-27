@@ -1,5 +1,11 @@
 # terminal-markdown-render
 
+## 1.3.0
+
+### Minor Changes
+
+- 0a75bbe: Add `--renderer native` and `TMDR_RENDERER=native`, an experiment that draws with macOS's own WebKit instead of Electron on Apple silicon Macs with macOS 15 or later. The default renderer does not change.
+
 ## 1.2.1
 
 ### Patch Changes
