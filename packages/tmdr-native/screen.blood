@@ -193,6 +193,7 @@ pub fn App.start_screen(mut app: App) -> i32 needs { Web, Plat, std.sys.Env } {
     if rc < 0 { return rc }
     app.screen.active = true
     app.screen.scale = display_scale()
+    Web.set_scale(app.screen.scale)
     app.screen.parent = Plat.ppid()
     app.screen.parent_checked = now
     if std.sys.Env.var_non_empty("TMDR_PERF_LOG") is .Some(path) { app.screen.perf = Plat.log_open(std.bytes.of_str(path)) }
@@ -338,7 +339,7 @@ pub fn App.copy_text(mut app: App, text: str) needs { Plat, std.sys.Stdio } {
         app.log("clipboard.write ${text.len()} bytes")
         return
     }
-    let _ = Plat.clipboard_write(std.bytes.of_str(text))
+    if Plat.clipboard_write(std.bytes.of_str(text)) != 0 { app.screen.term.to_clipboard(text) }
 }
 
 /// The tty has bytes: decode and route them.

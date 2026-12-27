@@ -54,11 +54,14 @@ pub fn cli(args: Vec<str>) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys
     preview(file)
 }
 
+/// Only Linux can fail to start the web engine.
+const NO_ENGINE: str = "the native renderer cannot start its sandbox.\nInstall bubblewrap (bwrap) and allow unprivileged user namespaces, or run it without --renderer native."
+
 /// The preview in this pane.
 pub fn preview(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
     let app = App.new(.Preview, file)
     app.debug = std.sys.Env.var_non_empty("TMDR_DEBUG") is .Some(_)
-    let _ = Web.start()
+    if Web.start() != 0 { return cli_fail(NO_ENGINE) }
     let rc = app.start_screen()
     if rc < 0 { return cli_fail("cannot use the terminal: ${errno_text(0 - rc.to_i64())}") }
     app.open_views()
@@ -69,7 +72,7 @@ pub fn preview(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.
 pub fn dump_html(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, std.sys.Stdio } {
     // A missing file is the engine's to report: dumpHtml renders the notice page, as Node does.
     let abs = resolve_path(file)
-    let _ = Web.start()
+    if Web.start() != 0 { return cli_fail(NO_ENGINE) }
     let app = App.new(.Dump, abs)
     app.debug = std.sys.Env.var_non_empty("TMDR_DEBUG") is .Some(_)
     app.open_views()
@@ -82,7 +85,7 @@ pub fn bridge_selftest(file: str) -> u8 needs { Web, Plat, Assets, std.sys.Env, 
     for m in mismatches { print_err("FAIL protocol: $m") }
     if mismatches.is_empty() { print_err("ok   protocol.ts lists ${all_ops().len()} calls and ${tell_names().len()} events, as the runtime does") }
     let abs = fs_realpath(file) ?? file.clone()
-    let _ = Web.start()
+    if Web.start() != 0 { return cli_fail(NO_ENGINE) }
     let app = App.new(.Selftest, abs)
     app.open_views()
     let code = run(mut app, 60000.0)

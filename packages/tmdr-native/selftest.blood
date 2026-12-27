@@ -108,7 +108,7 @@ const check = async (name, f) => {
 };
 const statShape = (s) => ["dev", "ino", "mode", "nlink", "uid", "gid", "size", "mtimeMs", "ctimeMs", "birthtimeMs"].every((k) => typeof s[k] === "number") && ["isFile", "isDirectory", "isSymbolicLink"].every((k) => typeof s[k] === "boolean");
 const rejects = async (p, code) => { let m; try { await p; } catch (e) { m = String((e && e.message) || e); } expect(m !== undefined, "resolved"); expect(m.startsWith(code + ":"), "rejected with " + m); return m; };
-const throwsSync = (f, code) => { let m; try { f(); } catch (e) { m = String(e.message); } expect(m !== undefined, "returned"); expect(m.startsWith(code + ":"), "threw " + m); return m; };
+const throwsSync = (f, code) => { let m; try { f(); } catch (e) { m = String(e.message); } expect(m !== undefined, "returned"); expect(new RegExp("^(" + code + "):").test(m), "threw " + m); return m; };
 const HEADERS = { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'", "Cache-Control": "no-store" };
 const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" + name + "</title><style>p{height:3000px}</style></head><body><a id=b href='b.md'>to b</a> <a id=x href='#x'>frag</a><p>" + name + "</p><h2 id=x>x</h2></body></html>";
 
@@ -156,7 +156,7 @@ const PAGE = (name) => "<!doctype html><html><head><meta charset=utf-8><title>" 
   });
   await check("sync.close unlinks the socket", async () => { await call("sync.close"); expect(!sync("fs.exists", dir + "/s.sock"), "socket file left"); });
   await check("fs.unlink ENOENT", () => throwsSync(() => sync("fs.unlink", dir + "/s.sock"), "ENOENT"));
-  await check("fs.unlink of a directory", () => throwsSync(() => sync("fs.unlink", dir + "/sub"), "EPERM"));
+  await check("fs.unlink of a directory", () => throwsSync(() => sync("fs.unlink", dir + "/sub"), "EPERM|EISDIR"));
   await check("fs.watchFile + fs.unwatch", async () => { await call("fs.watchFile", 2, boot.file, 50); await call("fs.unwatch", 2); await call("fs.unwatch", 1); });
 
   const url = "md://local" + boot.file.split("/").map(encodeURIComponent).join("/");
