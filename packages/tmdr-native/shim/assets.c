@@ -7,14 +7,21 @@
 // The embedded files' hashes: a new file changes this source's input, so its object is rebuilt.
 #include "assets-stamp.h"
 
+// Mach-O puts an underscore before a C name.
+#ifdef __APPLE__
+#define SECTION "__DATA,__const"
+#define NAME(sym) "_" #sym
+#else
+#define SECTION ".rodata"
+#define NAME(sym) #sym
+#endif
+
 #define ASSET(sym, file)                                                                                                \
-    __asm__(".section __DATA,__const\n"                                                                                 \
-            ".globl _" #sym "_start\n"                                                                                  \
-            ".p2align 4\n"                                                                                              \
-            "_" #sym "_start:\n"                                                                                        \
+    __asm__(".section " SECTION "\n"                                                                                    \
+            ".globl " NAME(sym) "_start\n"                                                                              \
+            ".p2align 4\n" NAME(sym) "_start:\n"                                                                        \
             ".incbin \"" file "\"\n"                                                                                    \
-            ".globl _" #sym "_end\n"                                                                                    \
-            "_" #sym "_end:\n"                                                                                          \
+            ".globl " NAME(sym) "_end\n" NAME(sym) "_end:\n"                                                            \
             ".byte 0\n"                                                                                                 \
             ".text\n");                                                                                                 \
     extern const uint8_t sym##_start[], sym##_end[];

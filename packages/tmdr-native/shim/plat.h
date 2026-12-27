@@ -1,5 +1,6 @@
 // The rest of the operating system for tmdr: the tty, files, sockets, the clipboard, watches, signals and the
-// crash reset. Calls that can fail answer 0 or a count, or -errno.
+// crash reset. Calls that can fail answer 0 or a count, or -errno
+// with macOS's numbers, which plat.blood names.
 #ifndef TMDR_PLAT_H
 #define TMDR_PLAT_H
 
