@@ -160,7 +160,7 @@ Call chains stay short: an input event is `term.blood → loop.blood → web.blo
 
 ### 3.1 The shim's C API
 
-`web.h` names no Apple type. A Linux backend (`wpe.c`) implements the same header. All strings are `(ptr, len)` UTF-8.
+`web.h` names no Apple type. `shim/linux/wpe.c` implements the same header for Linux. All strings are `(ptr, len)` UTF-8.
 
 ```c
 // ---- run loop: the one blocking call ----
@@ -716,7 +716,6 @@ Package {
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "WebKit", "CoreGraphics", "UniformTypeIdentifiers"]
         }
-        // linux: Link { c_sources: ["shim/wpe.c", "shim/linux.c", "shim/assets.c"], libs: ["WPEWebKit-2.0", …] }
     }
 }
 ```
@@ -725,21 +724,25 @@ Everything is inside the binary: `engine.js` (about 2 MB with the KaTeX fonts, 2
 
 Distribution with no Node: a tarball per platform on the GitHub release and a Homebrew formula. The npm package holds both renderers: `src/bin.ts` runs the binary from a platform package for `--renderer native`. On Node 22.15 and later it replaces itself with the binary (`process.execve`), so no Node process stays; older versions keep one as the parent.
 
-## 9. The Linux boundary
+## 9. Linux
 
-`web.h` and `plat.h` are the whole boundary; Blood above them does not change.
+An experiment that no npm package has. It builds and passes the tests on Arch, and the same binary passes the self-test on Debian unstable. Debian 13 has WPE WebKit 2.48, which is too old, and Ubuntu and Fedora do not package it. `shim/linux/wpe.c` implements `web.h` with WPE WebKit and `shim/linux/linux.c` the part of `plat.h` that is not plain POSIX (`shim/posix.c` is). The Blood code is the same.
 
-| `web.h` | WPE WebKit |
+**No window system.** tmdr never opens a window, so it does not need one on Linux. WPE lets a program bring its own display: `wpe.c` has one that is only this process's memory. tmdr asks no Wayland compositor and no X server for anything, and is the same under Wayland, X11 and XWayland, on a console and over SSH. The terminal is the only program that talks to the desktop.
+
+| What a desktop would answer | Where tmdr gets it |
 |---|---|
-| `web_wait`, `web_watch_fd` | `g_main_context_iteration` with a timeout, `g_unix_fd_add` |
-| scheme tasks | `webkit_web_context_register_uri_scheme` |
-| async call with reply, user script in a named world | `WebKitUserContentManager` script message handler with reply, `webkit_user_script_new_for_world` |
-| blocking call | the `script-dialog` signal for `prompt()` |
-| `web_eval`, `web_post` | `webkit_web_view_evaluate_javascript` / `call_async_javascript_function` |
-| `web_snapshot` | the latest buffer exported by the view backend (WPE pushes frames; the page-script dirt still paces) |
-| `web_pointer`, `web_key` | `wpe_view_backend_dispatch_pointer_event` / `_keyboard_event` |
+| Pixels | `webkit_web_view_get_snapshot`, drawn on the CPU. It comes after the scripts asked for before it, as on macOS. The frames WebKit pushes to a display are acknowledged and dropped: waiting for them took 33 ms where a snapshot took 16 ms (2898×1480 pixels, median of 60) |
+| Scale | The height of the terminal's cells in pixels. Wayland tells no program where another's window is, XWayland may scale behind the terminal's back, and SSH has no display. `PIXEL_DISPLAY_SCALE` overrides it |
+| Clipboard | The terminal, with OSC 52, through tmux's passthrough inside tmux |
+| Opening a link | `xdg-open`, only with `DISPLAY` or `WAYLAND_DISPLAY` set: without a desktop it would start a browser made for the terminal inside this one |
 
-`plat.h`: `plat_clipboard_write` returns "not available" and Blood writes OSC 52; `xdg-open`; inotify; POSIX shm is the same. Not built now.
+**What differs from macOS.**
+
+- Code has no colours. gpu-lexer needs WebGPU, and WPE WebKit 2.54 offers no `navigator.gpu`, even with its WebGPU feature on.
+- WebKit's processes run in bubblewrap. Where that cannot start, WebKit aborts, so `web_start` tries it first and tmdr says what is missing.
+- Scrollbars are off, because WebKit's lie unseen over the page's right edge and take the clicks meant for the outline button.
+- On a scale that is not whole, every scroll step is a new snapshot (`App.whole_scale`).
 
 ## 10. Risks, ranked, and how to retire each cheaply
 
