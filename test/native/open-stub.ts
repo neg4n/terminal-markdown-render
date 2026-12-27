@@ -1,8 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { tempDir } from './harness.ts';
+import { stubLibrary } from './stub.ts';
 
 // The binary has no setting that keeps it from opening a browser, so the test loads a library into it that takes
 // the place of -[NSWorkspace openURL:] and writes each URL to a file instead.
@@ -50,16 +49,8 @@ export interface OpenStub {
 }
 
 export function openStub(): OpenStub {
-  const dir = tempDir();
-  const source = path.join(dir, 'stub.m');
-  const library = path.join(dir, 'stub.dylib');
-  const log = path.join(dir, 'opened');
-  fs.writeFileSync(source, SOURCE);
-  const built = spawnSync('clang', ['-dynamiclib', '-fobjc-arc', '-framework', 'AppKit', '-o', library, source], {
-    encoding: 'utf8',
-    timeout: 20_000,
-  });
-  if (built.status !== 0) throw new Error(`could not build the stub for opening URLs: ${built.error?.message ?? built.stderr}`);
+  const library = stubLibrary(SOURCE, ['AppKit']);
+  const log = path.join(path.dirname(library), 'opened');
   const lines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n') : []);
   return {
     env: { DYLD_INSERT_LIBRARIES: library, TMDR_TEST_OPENED: log },

@@ -6,6 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { sleep, start, tempDir } from './harness.ts';
 import type { Frame } from '../e2e/support/terminal.ts';
 import type { App } from './harness.ts';
+import { slowPage } from './slow-page.ts';
 import { BLUE, boxes, firstLink, inkBox, middle } from './pixels.ts';
 
 // The band presenter moves what the terminal already holds on a scroll and sends only the rows it does not have. With
@@ -96,6 +97,28 @@ test.each([
   expectBandsRight(bands.log);
   const flat = await run(true);
   expect(bands.settled.rgba.equals(flat.settled.rgba), 'the same pixels as whole frames').toBe(true);
+});
+
+// A whole snapshot falls due while the page still owes the answer to the first wheel call, which says where it scrolled
+// to. WebKit takes the snapshot after that scroll. Its rows were once kept as those of the offset before it, and shown
+// again when the scroll came back.
+test('a snapshot taken before the page says where it scrolled leaves no rows for a later scroll', async () => {
+  const { a, log } = files();
+  const app = start(a, { terminal: 'light', env: { TMDR_VERIFY_BANDS: '1', TMDR_PERF_LOG: log, ...slowPage({ wheel: 1, ms: 400 }) } });
+  const link = firstLink(await app.settle());
+  const said = lines(log, 'dirt').length;
+  // The hover makes the page paint, and a snapshot follows 100 ms later.
+  app.move(link.x, link.y);
+  await expect.poll(() => lines(log, 'dirt').length, { timeout: 2000, interval: 5 }).toBeGreaterThan(said);
+  app.wheel(500, 400, 'down', 2);
+  await expect.poll(() => lines(log, 'wheel-answer').length, { timeout: 3000 }).toBe(1);
+  expect(lines(log, 'frame').some((line) => field(line, 'snap') > 200), 'a snapshot that waited for the page').toBe(true);
+
+  // Off the text, so no hover changes the page.
+  app.move(990, 790);
+  await scrollAbout(app, log);
+  await app.settle();
+  expectBandsRight(log);
 });
 
 // The pointer goes from one paragraph to the next between the ticks, so the page keeps saying what a hover changed. Such
