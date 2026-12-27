@@ -79,8 +79,13 @@ importers:
       tmdr-native-darwin-arm64:
         specifier: workspace:^0.1.0
         version: link:packages/tmdr-native/npm/darwin-arm64
+      tmdr-native-linux-x64:
+        specifier: workspace:^0.1.0
+        version: link:packages/tmdr-native/npm/linux-x64
 
   packages/tmdr-native/npm/darwin-arm64: {}
+
+  packages/tmdr-native/npm/linux-x64: {}
 
 packages:
 

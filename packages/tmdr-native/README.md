@@ -30,9 +30,9 @@ packages/tmdr-native/build/tmdr --skill
 ```
 
 The options, the messages and the exit codes are the same as the Node CLI's (`tmdr -h`), except `--renderer`, which the
-npm package's launcher reads and removes. On macOS the binary needs nothing else at run time. The engine, Mermaid, the
-lexer and the agent guidelines are inside it, and `otool -L` lists only system libraries and frameworks. It runs with a
-small environment, for example
+npm package's launcher reads and removes. The engine, Mermaid, the lexer and the agent guidelines are inside the
+binary. On macOS it needs nothing else at run time, and `otool -L` lists only system libraries and frameworks. On Linux
+it needs WPE WebKit and bubblewrap. It runs with a small environment, for example
 `env -i PATH=/usr/bin:/bin HOME=$HOME TERM=xterm-kitty packages/tmdr-native/build/tmdr README.md`.
 
 It draws in terminals with the Kitty graphics protocol: Ghostty, kitty, WezTerm and Rex. Inside tmux it draws through
@@ -47,7 +47,7 @@ tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-
 | `crates/tmdr/` | The binary. It embeds the files of `gen/` and starts `tmdr-core` with the real system. |
 | `shim/` | `web.h` and `plat.h`, the C API of the system, and the C that every system shares. |
 | `shim/macos/` | WebKit and AppKit behind those two headers. |
-| `shim/linux/` | WPE WebKit behind them, without a window system. An experiment. |
+| `shim/linux/` | WPE WebKit behind them, without a window system. |
 | `npm/<system>/` | One npm package per system, such as `npm/darwin-arm64/` for `tmdr-native-darwin-arm64`, with its own version. Git has no binary. |
 | `gen/`, `build/`, `target/` | What the builds write. Not in git. |
 | `../../src/engine/` | The TypeScript that runs inside the binary. It is in the root's `src/` because it shares most of its code with the Pixel renderer. |
@@ -89,25 +89,29 @@ cargo test
   quitting. `--clean-env` runs the binary with only `PATH=/usr/bin:/bin`, `HOME`, `TERM` and the check's own debug
   settings.
 
-On every pull request, CI runs `cargo fmt`, the tests of `tmdr-core` and `cargo deny check` on Linux. When the pull request
-touches the renderer, it also packs the macOS binary and runs clippy, all the tests and the self-test on a Mac.
+On every pull request, CI runs `cargo fmt`, the tests of `tmdr-core` and `cargo deny check` on Linux. When the pull
+request touches the renderer, it also packs the binary and runs clippy, all the tests and the self-test, on a Mac and in
+a Debian container.
 
 ## Add a system
 
-For example `linux-x64`:
-
-1. Write its folder in `shim/` against `web.h` and `plat.h`. Linux has one.
+1. Write its folder in `shim/` against `web.h` and `plat.h`.
 2. Add its sources, flags and libraries to `crates/tmdr-sys/build.rs`, and its test for the main thread to
-   `crates/tmdr-sys/src/main_thread.rs`. `tmdr-core` and its traits stay as they are. Linux has both.
-3. Add its Rust target to `about.toml` and `deny.toml`. `x86_64-unknown-linux-gnu` is there.
-4. Add `npm/linux-x64/` with a `package.json` and a README, and the first bytes of its binary to
+   `crates/tmdr-sys/src/main_thread.rs`. `tmdr-core` and its traits stay as they are.
+3. Add its Rust target to `about.toml` and `deny.toml`.
+4. Add `npm/<platform>-<arch>/` with a `package.json` and a README, and how to tell its binary to
    `scripts/check-native-package.mjs`.
 5. Add it to `TARGETS` in `src/native-binary.ts`, to the root's `optionalDependencies` as `workspace:^<version>`, and to
    the matrix in `.github/workflows/native.yml`.
 
-To build on Linux, install WPE WebKit 2.54 or later with its headers, and bubblewrap (Arch:
-`pacman -S wpewebkit bubblewrap`, Debian unstable: `apt install libwpewebkit-2.0-dev libgles2 bubblewrap`). Then run
-`pnpm build:native:bin` in the root. DESIGN.md section 9 says how it works without Wayland or X11.
+To build on Linux, install a C compiler, WPE WebKit 2.54 or later with its headers, and bubblewrap. Then run
+`pnpm build:native:bin` in the root. `cargo test` and `pnpm test:native` also need `clang`. DESIGN.md section 9
+says how it works without Wayland or X11.
+
+```sh
+sudo pacman -S gcc wpewebkit bubblewrap                                        # Arch
+sudo apt install gcc libc6-dev libwpewebkit-2.0-dev libgles2 bubblewrap        # Debian unstable
+```
 
 ## Package and publish
 
@@ -124,11 +128,12 @@ The native packages are released apart from terminal-markdown-render. A changese
 releases only that package, and the range `^0.1.0` in the main package takes every 0.1.x of it, so its users get the fix
 when they next install. A new minor version needs a release of the main package too.
 
-The release workflow builds the binary on a macOS runner when a native package has a version that npm does not have. Every
-other release skips that job. It built and staged the first release of `tmdr-native-darwin-arm64`.
+The release workflow builds every system's binary when a native package has a version that npm does not have, the Linux
+one in a Debian container. Every other release skips these jobs. The macOS job built the first release of
+`tmdr-native-darwin-arm64`. The Linux job has not run on GitHub yet.
 
 A failed build, clippy, Rust test or `--bridge-selftest` stops the release. A failed `pnpm test:native` does not, because
-those tests depend on the runner's speed. Run them on a Mac before a release.
+those tests depend on the runner's speed. Run them on a Mac and on Linux before a release.
 
 Before the first release that includes a new native package, run `scripts/release.sh setup` once. It creates the package on
 npm. Until then the release stops before it publishes anything, so terminal-markdown-render cannot go out naming a package
@@ -171,7 +176,8 @@ Each npm package has the licence of tmdr, `THIRD-PARTY-NOTICES.md` for the npm p
 - In kitty, `--split` puts the pane on the asked side only when `enabled_layouts` has `splits`, as it does by default.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
-- Only macOS is released. On Linux the program builds and passes its tests on Arch. DESIGN.md section 9 has the details.
+- Linux needs WPE WebKit 2.54 or later from the system. Arch and Debian unstable have it. Debian 13 has 2.48, and Ubuntu
+  26.04 and Fedora 45 do not package it. DESIGN.md section 9 has the details.
 
 ## Known problems
 

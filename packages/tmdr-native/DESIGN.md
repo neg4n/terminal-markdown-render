@@ -282,10 +282,13 @@ replaces the Node process. Otherwise Node stays as the parent and passes signals
 
 ## 9. Linux
 
-An experiment that no npm package has. On x64 it builds, and passes `cargo test` and `pnpm test:native`, on Arch with WPE
-WebKit 2.54.6. That was in a container where WebKit's own sandbox was off. The Blood version also passed the self-test on
-Debian unstable, where the Rust version has not run yet. CI runs only the tests of `tmdr-core` on Linux. Debian 13 has WPE
-WebKit 2.48, which is too old, and Ubuntu and Fedora do not package it.
+An experiment, for x64 with glibc. On Debian unstable with WPE WebKit 2.54.6 it builds and passes `cargo test`, the
+self-test and `pnpm test:native`, in a container and with WebKit's own sandbox on. The binary built there also passes
+the self-test and `pnpm test:native` on Arch. Debian 13 has WPE WebKit 2.48, which is too old, and Ubuntu 26.04 and
+Fedora 45 do not package it.
+
+Docker's defaults do not let bubblewrap start in a container. It needs the capabilities `SYS_ADMIN` and `NET_ADMIN`, and
+seccomp and `systempaths` set to `unconfined`. `.github/workflows/native.yml` has the options, with AppArmor off too.
 
 `crates/tmdr-sys/build.rs` names the folders of the headers. They are right for x64. Debian on arm64 has glib's in another
 one.
