@@ -1,25 +1,22 @@
-# Markdown preview block for Rex
+# Rex blocks
 
-[Rex](https://superlogical.com/rex) 1.1 has blocks that a plugin draws. With this plugin, Rex opens Markdown files in a preview block: the same page and keys as `tmdr file.md`, without a command to type.
+The [Rex plugin](../README.md#rex) adds a block of the type `com.neg4n.tmdr.preview`. It shows the same page as `tmdr file.md`, with the same keys. This page covers what you can do with the block from a script. The README has the setup.
 
-This is an experiment. It needs Rex 1.1.0-preview.4 or later, and only that version was tried.
+The block is an experiment, tried only with Rex 1.1.0-preview.4.
 
-## Set it up
-
-1. Run `tmdr --rex`. It prints an entry for Rex's `init.lua` and changes no file.
-2. Paste the entry into `init.lua`, then run `rex config reload`.
-
-The entry holds the full paths of Node and of `terminal-markdown-render`. If one of them moves, for example after a Node upgrade, run `tmdr --rex` again and replace the entry. If `TMDR_RENDERER=native` is set, run `tmdr --renderer pixel --rex`.
-
-## Open a file
-
-Open a `.md` file in Rex's file browser, or make a block yourself:
+## Open a block
 
 ```sh
 rex block new com.neg4n.tmdr.preview '{"path":"/path/to/README.md"}'
 ```
 
 The path must be absolute. Without a path the block waits for a file. `q` closes the block. When Rex or the plugin restarts, the block comes back at the same file and line. After a crash it can come back at an earlier line.
+
+The plugin's action opens a block too, and takes the direction of the split:
+
+```sh
+rex do terminal_markdown_render path=/path/to/README.md split=down
+```
 
 ## Control it from a script
 
@@ -54,5 +51,10 @@ rex events -s SESSION --json | grep --line-buffered '"scrolled"'
 - Each block runs its own Chromium, so it uses as much memory as a preview in a pane of its own.
 - Rex does not document its plugin protocol, so an update of Rex can break the block.
 - Blocks do not use the native renderer yet.
+- The action works in sessions of the machine that Rex runs on, not in sessions of another host.
 
-To remove the block, close the open ones, delete the entry from `init.lua` and run `rex config reload`.
+## When no block appears
+
+`rex server logs` has the reason, on lines with `plugin=tmdr`. If `terminal-markdown-render` was installed after Rex loaded its config, run `rex config reload`.
+
+To remove the plugin, close its blocks, delete its lines from `init.lua` and run `rex config reload`.

@@ -92,8 +92,6 @@ The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, 
 
 It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
-Rex 1.1 can also show a preview as a block of its own, opened from its file browser. This is an experiment, and [docs/rex.md](docs/rex.md) has the setup.
-
 To run from a checkout:
 
 ```sh
@@ -172,6 +170,39 @@ vim.pack.add({ "https://github.com/neg4n/terminal-markdown-render" })
 | `sync` | `true` | Sync scrolling with the previews |
 
 Pass options with `require("terminal-markdown-render").setup({ split = "down" })`. The plugin needs `terminal-markdown-render` 0.2.0 or newer.
+
+## Rex
+
+The repository is also a plugin for [Rex][rex] 1.1. It shows Markdown files in a block, which is a pane that Rex opens, moves and restores itself. This is an experiment. It needs Rex 1.1.0-preview.4 or newer and `terminal-markdown-render` 1.4.0 or newer, [installed globally](#install).
+
+```sh
+git clone --depth 1 https://github.com/neg4n/terminal-markdown-render ~/.config/rex/plugins/terminal-markdown-render
+```
+
+```lua
+-- ~/.config/rex/init.lua
+require("plugins.terminal-markdown-render.rex").setup()
+rex.bind("shift+cmd+m", "terminal_markdown_render")
+```
+
+Run `rex config reload` to load it. There are three ways to open a file:
+
+- `shift+cmd+m`, or whichever key you bind, lists the Markdown files in the focused pane's folder and opens the one you pick.
+- **Preview Markdown File** in Rex's command palette does the same.
+- Opening a `.md` file in Rex's file browser shows it in a block.
+
+| Option | Default | What it sets |
+| --- | --- | --- |
+| `cmd` | `{ "terminal-markdown-render" }`, found on your login shell's `PATH` | How to run the previewer |
+| `split` | `"right"` | Where the block opens: `right`, `left`, `down` or `up` |
+
+Pass options with `setup({ split = "down" })`. A key can also carry its own file or direction:
+
+```lua
+rex.bind("ctrl+cmd+m", "terminal_markdown_render", { path = "/path/to/notes.md", split = "down" })
+```
+
+[Rex blocks](docs/rex.md) covers opening and scrolling a block from a script, its events and its limits.
 
 ## Connect another editor
 
