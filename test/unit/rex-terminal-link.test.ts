@@ -156,6 +156,41 @@ it("stops reading the app while Rex does not read, and goes on after", async () 
   await link.closed;
 });
 
+it("stops reading Rex while the app does not read, and goes on after", async () => {
+  const { link, rex } = await connected();
+  const { stream, app } = await appTerminal();
+  link.attach(stream);
+  const typed = Buffer.alloc(8_000_000, 0x63);
+  rex.write(frame(1, typed));
+  rex.write(resize(90));
+  await expect.poll(() => rex.writableLength).toBeGreaterThan(0);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(link.size.columns).toBe(80);
+  let got = 0;
+  app.on("data", (bytes: Buffer) => (got += bytes.length));
+  await expect.poll(() => got, { timeout: 5000 }).toBe(typed.length);
+  await expect.poll(() => link.size.columns).toBe(90);
+  link.finish({ kind: "stopped" });
+  rex.resume();
+  await link.closed;
+});
+
+it("reads Rex again when the app that did not read is gone", async () => {
+  const { link, rex } = await connected();
+  const { stream } = await appTerminal();
+  link.attach(stream);
+  rex.write(frame(1, Buffer.alloc(8_000_000)));
+  rex.write(resize(91));
+  await expect.poll(() => rex.writableLength).toBeGreaterThan(0);
+  // Until every buffer on the way is full, the link still reads.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  stream.destroy();
+  await expect.poll(() => link.size.columns, { timeout: 5000 }).toBe(91);
+  link.finish({ kind: "stopped" });
+  rex.resume();
+  await link.closed;
+});
+
 it("reads the app to its end when Rex went away without reading", async () => {
   const { link } = await connected();
   const { stream, app } = await appTerminal();

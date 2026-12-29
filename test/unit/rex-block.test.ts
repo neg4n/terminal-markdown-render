@@ -169,6 +169,14 @@ describe("open", () => {
     }
   });
 
+  it("gives a block its first file before its terminal opens, as the file browser does", () => {
+    const made = block(null);
+    made.call({ method: "open", file: B });
+    open(made);
+    expect(preview().spec.at).toEqual(at(B));
+    expect(kinds()).toEqual(["checkpoint"]);
+  });
+
   it("keeps the file for later while no terminal is open", () => {
     const made = idle();
     expect(made.call({ method: "open", file: B })).toEqual({ kind: "done" });
