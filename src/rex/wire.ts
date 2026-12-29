@@ -121,6 +121,8 @@ export function parse(line: string): FromRex {
     return { kind: "unreadable", why: "a line that is not JSON" };
   }
   if (!isMembers(message) || typeof message.type !== "string") return { kind: "ignored" };
+  // It carries the id of a request that Rex gave up on. That request was answered when it was read.
+  if (message.type === "cancel") return { kind: "ignored" };
   try {
     if (typeof message.id === "number") return { kind: "request", id: message.id, body: request(message.type, message) };
     return notification(message.type, message);
@@ -141,7 +143,8 @@ function notification(type: string, message: Members): FromRex {
     case "block.event":
       return { kind: "event", block: block(message), seq: whole(message, "seq") };
     case "shutdown":
-      return { kind: "shutdown", graceMs: whole(message, "grace_ms") };
+      // Rex leaves out a grace of 0.
+      return { kind: "shutdown", graceMs: message.grace_ms === undefined ? 0 : whole(message, "grace_ms") };
     default:
       return { kind: "ignored" };
   }
