@@ -10,7 +10,7 @@ The block is an experiment, tried only with Rex 1.1.0-preview.4.
 rex block new com.neg4n.tmdr.preview '{"path":"/path/to/README.md"}'
 ```
 
-The path must be absolute. Without a path the block waits for a file. `q` closes the block. When Rex or the plugin restarts, the block comes back at the same file and line. After a crash it can come back at an earlier line.
+The path must be absolute. Without a path the block waits until a script calls `open`. `q` closes a block that shows a file. When Rex or the plugin restarts, the block comes back at the same file and line. After a crash it can come back at an earlier line.
 
 The plugin's action opens a block too, and takes the direction of the split:
 
@@ -22,7 +22,7 @@ rex do terminal_markdown_render path=/path/to/README.md split=down
 
 `rex block new` prints the block's id. Replace `BLOCK` with it.
 
-`open` shows another file in the block. It answers `{"declined":true}` for anything that is not a file.
+`open` shows another file in the block. It answers `{"declined":true}` when `kind` is not `file` or the path is not absolute. It does not check that the file exists.
 
 ```sh
 rex block call -b BLOCK open '{"items":[{"kind":"file","path":"/path/to/notes.md"}]}'
@@ -34,7 +34,7 @@ rex block call -b BLOCK open '{"items":[{"kind":"file","path":"/path/to/notes.md
 rex block call -b BLOCK scroll_to_line '{"line":120}'
 ```
 
-`where` answers with the file and the line at the top, such as `{"file":"/path/to/notes.md","line":120}`, or `{"file":null}` when no file is open.
+`where` answers with the file and the line at the top, such as `{"file":"/path/to/notes.md","line":120}`, or `{"file":null}` when no file is open. After `scroll_to_line` it is the line you asked for, until the reader scrolls.
 
 ```sh
 rex block call -b BLOCK where
