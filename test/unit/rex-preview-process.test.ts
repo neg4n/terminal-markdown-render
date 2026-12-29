@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import { launcherLog } from "../../src/pixel-launcher";
 import { launchPreview, removeStaleDirectories } from "../../src/rex/preview-process";
@@ -79,6 +79,10 @@ afterAll(async () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
+// A busy machine can take more than the default second to start a process.
+vi.setConfig({ testTimeout: 20_000 });
+const eventually = <Value>(read: () => Value) => expect.poll(read, { timeout: 10_000 });
+
 const FILE = "/docs/a.md" as FilePath;
 const SIZE: TerminalSize = { columns: 80, rows: 24, cellWidth: 8, cellHeight: 16 };
 const report = (columns: number): string => `\x1b[48;24;${columns};384;${columns * 8}t`;
@@ -127,7 +131,7 @@ function launch({ line = 1, env = {} }: { line?: number; env?: NodeJS.ProcessEnv
   };
 }
 
-const connected = (app: Launched): Promise<unknown> => expect.poll(() => app.said("argv").length).toBe(1);
+const connected = (app: Launched): Promise<unknown> => eventually(() => app.said("argv").length).toBe(1);
 
 describe("starting", () => {
   it("runs the app on the file with a terminal that is a socket, and with nothing of another launch", async () => {
@@ -171,11 +175,11 @@ describe("the size", () => {
     const app = launch();
     app.preview.resize({ ...SIZE, columns: 100 });
     const got = (): string => app.said("got").map((what) => what.got).join("");
-    await expect.poll(got).toBe(report(100));
+    await eventually(got).toBe(report(100));
     app.preview.resize({ ...SIZE, columns: 120 });
-    await expect.poll(got).toBe(report(100) + report(120));
+    await eventually(got).toBe(report(100) + report(120));
     app.preview.resize({ ...SIZE, columns: 120 });
-    await expect.poll(got).toBe(report(100) + report(120) + report(119) + report(120));
+    await eventually(got).toBe(report(100) + report(120) + report(119) + report(120));
     app.preview.stop();
     await app.preview.exited;
   });
@@ -184,14 +188,14 @@ describe("the size", () => {
 describe("the place on the page", () => {
   it("goes to the line it starts at, then follows the reader", async () => {
     const app = launch({ line: 40 });
-    await expect.poll(() => app.said("position")).toEqual([{ position: { file: FILE, line: 40 } }]);
+    await eventually(() => app.said("position")).toEqual([{ position: { file: FILE, line: 40 } }]);
     expect(app.shown).toEqual([{ file: FILE, line: 40 }]);
     app.type("scroll 57\n");
-    await expect.poll(() => app.scrolled).toEqual([{ file: FILE, line: 57 }]);
+    await eventually(() => app.scrolled).toEqual([{ file: FILE, line: 57 }]);
     app.type("open /docs/b.md\n");
-    await expect.poll(() => app.shown.at(-1)).toEqual({ file: "/docs/b.md", line: 1 });
+    await eventually(() => app.shown.at(-1)).toEqual({ file: "/docs/b.md", line: 1 });
     app.preview.scrollTo(9);
-    await expect.poll(() => app.said("position").at(-1)).toEqual({ position: { file: "/docs/b.md", line: 9 } });
+    await eventually(() => app.said("position").at(-1)).toEqual({ position: { file: "/docs/b.md", line: 9 } });
     app.preview.stop();
     await app.preview.exited;
   });
@@ -202,17 +206,17 @@ describe("the place on the page", () => {
     app.preview.scrollTo(50);
     app.preview.scrollTo(60);
     app.type("serve\n");
-    await expect.poll(() => app.said("position")).toEqual([{ position: { file: FILE, line: 60 } }]);
+    await eventually(() => app.said("position")).toEqual([{ position: { file: FILE, line: 60 } }]);
     app.preview.stop();
     await app.preview.exited;
   });
 
   it("is each preview's own", async () => {
     const [one, two] = [launch(), launch()];
-    await expect.poll(() => [one.shown.length, two.shown.length]).toEqual([1, 1]);
+    await eventually(() => [one.shown.length, two.shown.length]).toEqual([1, 1]);
     one.type("scroll 11\n");
     two.type("scroll 22\n");
-    await expect.poll(() => [one.scrolled, two.scrolled]).toEqual([[{ file: FILE, line: 11 }], [{ file: FILE, line: 22 }]]);
+    await eventually(() => [one.scrolled, two.scrolled]).toEqual([[{ file: FILE, line: 11 }], [{ file: FILE, line: 22 }]]);
     for (const { preview } of [one, two]) preview.stop();
     await Promise.all([one.preview.exited, two.preview.exited]);
   });
