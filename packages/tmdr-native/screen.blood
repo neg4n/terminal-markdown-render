@@ -10,6 +10,8 @@ pub const TRAILING_MS: f64 = 100.0
 pub const PARENT_CHECK_MS: f64 = 1000.0
 /// A hold that no page.present ends lets frames through after this long, so the pane never freezes.
 pub const HOLD_MAX_MS: f64 = 3000.0
+/// A new Rex pane has a stand-in size until a window takes it: the first frame waits this long for its own.
+pub const SIZE_WAIT_MS: f64 = 600.0
 /// A sequence cut off for this long is what was typed (a lone ESC).
 pub const INPUT_SETTLE_MS: f64 = 50.0
 
@@ -49,6 +51,10 @@ pub struct Screen {
     pub held_since: f64
     /// The page sent its first dirt: before that there is nothing worth a frame.
     pub painted: bool
+    /// The pane has the size Rex gives it before a window takes it, and since when a frame has waited for its own
+    /// (0: none has).
+    pub stand_in: bool
+    pub size_wait_since: f64
     /// The root scroller's offset as the page last said it (or as the wheel ticks sent will leave it), and where it
     /// was when the last snapshot was asked for.
     pub sx: f64
@@ -128,6 +134,8 @@ pub fn Screen.inactive() -> Screen {
         held: false
         held_since: 0.0
         painted: false
+        stand_in: false
+        size_wait_since: 0.0
         sx: 0.0
         sy: 0.0
         snap_sx: -1.0
@@ -204,6 +212,8 @@ pub fn App.start_screen(mut app: App) -> i32 needs { Web, Plat, std.sys.Env } {
     let _ = Web.watch_fd(app.screen.term.fd, TTY_TOKEN)
     for signo in [SIGTERM, SIGHUP, SIGINT, SIGWINCH] { let _ = Plat.watch_signal(signo, signo.to_u32()) }
     app.apply_size()
+    let size = app.screen.term.size
+    app.screen.stand_in = std.sys.Env.var_non_empty("REX_BLOCK") is .Some(_) && size.cols == 80 && size.rows == 24 && size.px_w == 640 && size.px_h == 384
     0
 }
 
@@ -222,6 +232,7 @@ pub fn App.apply_size(mut app: App) needs { Web } {
     let px_h = app.screen.term.pixels_high()
     if px_w == 0 || px_h == 0 { return }
     if px_w == app.screen.pane_w && px_h == app.screen.pane_h { return }
+    app.screen.stand_in = false
     app.screen.pane_w = px_w
     app.screen.pane_h = px_h
     let css_w = (px_w.to_f64() / app.screen.scale).floor().to_u32()
@@ -607,6 +618,8 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
         app.screen.change = true
         return
     }
+    // The view answers before its document is there; what it says is not the page's.
+    if !app.screen.painted { return }
     let actual = json_field_f64(json, "sy", 0.0)
     let last = app.screen.wheel_pending == 0
     let predicted = expected == expected
@@ -626,7 +639,6 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
         app.screen.predict_ok = true
         app.page_state(json, last)
     }
-    app.screen.painted = true
     app.screen.trailing = true
     app.screen.last_dirt = Web.now_ms()
 }
@@ -663,6 +675,11 @@ pub fn App.screen_tick(mut app: App, now: f64) needs { Web, Plat, Assets, std.sy
     app.take_ahead(now)
 }
 
+/// A frame is due and the pane may still get its own size.
+pub fn App.waits_for_size(app: App, now: f64) -> bool {
+    app.screen.stand_in && app.screen.size_wait_since > 0.0 && now - app.screen.size_wait_since < SIZE_WAIT_MS
+}
+
 /// Milliseconds until the screen needs a turn.
 pub fn App.screen_deadline(app: App, now: f64) -> f64 {
     if !app.screen.active { return 1000.0 }
@@ -670,6 +687,7 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
     if !app.screen.term.input.is_empty() { wait = std.f64.min(wait, INPUT_SETTLE_MS) }
     if app.screen.term.probe == .Waiting { wait = std.f64.min(wait, PROBE_TIMEOUT_MS - (now - app.screen.term.probe_started)) }
     if app.screen.held { wait = std.f64.min(wait, HOLD_MAX_MS - (now - app.screen.held_since) + 1.0) }
+    if app.waits_for_size(now) { return std.f64.max(std.f64.min(wait, SIZE_WAIT_MS - (now - app.screen.size_wait_since)), 0.0) }
     if app.screen.ahead.wake > now { wait = std.f64.min(wait, app.screen.ahead.wake - now) }
     // No frame goes before the last one's ack, which wakes the loop by itself, or its timeout.
     if app.screen.presenter.ack != 0 {

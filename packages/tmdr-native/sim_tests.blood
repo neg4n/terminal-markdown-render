@@ -9,6 +9,7 @@ namespace tmdr
 const PANE_W: u32 = 4
 const PANE_H: u32 = 160
 const CELL_H: u32 = 16
+const OWN_SIZE: Winsize = Winsize { cols: 2, rows: PANE_H / CELL_H, px_w: PANE_W, px_h: PANE_H }
 /// The page's length, and what an edit can cut it to.
 const LONG: i64 = 2000
 const SHORT: i64 = 400
@@ -66,6 +67,9 @@ priv struct Sim {
     placed: Vec<Placed>
     cursor: u32
     frames: u64
+    /// The size the terminal says it has, and its background colour ("": it does not tell).
+    size: Winsize
+    background: str
     /// The page did not scroll as the runtime had to expect, and no frame has shown that yet.
     surprise: bool
     /// The last frame's rows did not belong together.
@@ -97,6 +101,8 @@ priv fn Sim.new(costs: Vec<f64>, ack_ms: f64) -> Sim {
         placed: []
         cursor: 0
         frames: 0
+        size: OWN_SIZE
+        background: ""
         surprise: false
         torn: false
         wrong: []
@@ -321,6 +327,7 @@ priv fn Sim.receive(mut s: Sim, buf: [u8]) {
         } else if c == '_' || c == ']' {
             while buf[end] != 0x1b { end += 1 }
             if c == '_' { s.graphics(std.text.from_utf8_lossy(buf[start + 1..end])) }
+            if c == ']' && !s.background.is_empty() && std.text.from_utf8_lossy(buf[start..end]) == "11;?" { s.reply("\u{1b}]11;${s.background}\u{1b}\\") }
             i = end + 2
         } else {
             i += 2
@@ -474,7 +481,7 @@ layer SimPlat(sim: std.sync.Mutex<Sim>): Plat {
     fn tty_raw(fd: i32) -> i32 { 0 }
     fn tty_restore(fd: i32) {}
     fn tty_size(fd: i32, mut out: Winsize) -> i32 {
-        out = Winsize { cols: 2, rows: PANE_H / CELL_H, px_w: PANE_W, px_h: PANE_H }
+        out = sim.with { mut s => s.size }
         0
     }
     fn isatty(fd: i32) -> i32 { 0 }
@@ -673,4 +680,75 @@ test "whatever is done, and however slow the page is, every frame is one piece o
         let wrong = play(acts, costs, ack_ms)
         if !wrong.is_empty() { std.test.fail_msg("round $round: ${wrong[0]}\nacts $acts\ncosts $costs, ack $ack_ms ms") }
     }
+}
+
+/// A preview in a Rex pane that has started and shows nothing yet.
+priv fn started() -> App needs { Web, Plat, std.sys.Env, std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("REX_BLOCK", "block:1")
+    let app = App.new(.Preview, "/a.md")
+    assert app.start_screen() == 0
+    app.page = PAGE
+    app
+}
+
+priv fn frames_of(sim: std.sync.Mutex<Sim>) -> u64 { sim.with { mut s => s.frames } }
+
+priv fn wheel_before_the_page(sim: std.sync.Mutex<Sim>) {
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = started()
+        for _ in 0..10 {
+            sim.with { mut s => s.turn_wheel(1, 1) }
+            pass(mut app, sim, 30.0)
+        }
+        assert frames_of(sim) == 0
+        sim.with { mut s => s.paint(s.now, true, 0, 0) }
+        pass(mut app, sim, 400.0)
+        assert frames_of(sim) > 0
+    }
+}
+
+// The view is an empty white page until the document is in it.
+test "a wheel tick before the page has painted shows nothing" {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    wheel_before_the_page(sim)
+    let _ = sim.into_inner()
+}
+
+/// What Rex gives a pane that no window has taken yet.
+const STAND_IN: Winsize = Winsize { cols: 80, rows: 24, px_w: 640, px_h: 384 }
+
+priv fn sized_after(sim: std.sync.Mutex<Sim>, ms: f64) {
+    sim.with { mut s => { s.size = STAND_IN } }
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = started()
+        sim.with { mut s => s.paint(s.now, true, 0, 0) }
+        pass(mut app, sim, ms)
+        assert frames_of(sim) == 0
+        sim.with { mut s => { s.size = OWN_SIZE } }
+        app.terminal_resized()
+        pass(mut app, sim, 60.0)
+        assert frames_of(sim) > 0
+    }
+}
+
+test "the first frame in a new Rex pane waits for the pane's own size" {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    sized_after(sim, 400.0)
+    let _ = sim.into_inner()
+}
+
+priv fn never_sized(sim: std.sync.Mutex<Sim>) {
+    sim.with { mut s => { s.size = STAND_IN } }
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = started()
+        sim.with { mut s => s.paint(s.now, true, 0, 0) }
+        pass(mut app, sim, SIZE_WAIT_MS + 100.0)
+        assert frames_of(sim) > 0
+    }
+}
+
+test "a Rex pane that keeps its first size is shown all the same" {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    never_sized(sim)
+    let _ = sim.into_inner()
 }
