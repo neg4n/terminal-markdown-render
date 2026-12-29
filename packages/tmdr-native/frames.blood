@@ -67,7 +67,9 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
         app.present_page()
     }
     if app.page == 0 || app.screen.held || app.screen.term.probe != .Supported || app.exit is .Some(_) { return }
-    if app.screen.px_w == 0 { return }
+    if app.screen.px_w == 0 || !app.screen.painted { return }
+    if app.screen.stand_in && app.screen.size_wait_since == 0.0 { app.screen.size_wait_since = now }
+    if app.waits_for_size(now) { return }
     if app.screen.presenter.busy(now) { return }
     let late = app.screen.trailing && now - app.screen.last_dirt >= TRAILING_MS
     let lost = app.screen.presenter.lost

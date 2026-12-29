@@ -620,7 +620,7 @@ A page that shows a cached or prepared row differently from what the terminal ho
 4. The page's request arrives as `Request{task, url}` before the engine is up; it waits in `App.held`.
 5. The engine page loads `engine.js` (45 ms to evaluate, measured), runs `main.ts`, calls `ready`. Blood answers with `{file, pid, colors}` (after the probe, if that is later), then replays `held`.
 6. `serve` → `preview.serve(target)` → `serve.html` → `Web.respond`. First render 27 ms cold (measured).
-7. The page commits. `page.js` posts `ready` → `Tell.PageReady` → `preview.parsed`. It posts `dirt` → first snapshot → flatten upload → the terminal shows the page.
+7. The page commits. `page.js` posts `ready` → `Tell.PageReady` → `preview.parsed`. It posts `dirt` → first snapshot → flatten upload → the terminal shows the page. No frame goes out before that `dirt`, whatever the input: until then the view is an empty white page. In Rex a new pane says it has 80×24 cells of 8×16 pixels until a window takes it, so the first frame waits up to `SIZE_WAIT_MS` for the pane's own size.
 8. `likelyNeeds(source)` starts the lexer and Mermaid workers only when the document has code or diagrams, as `warmFor` does today; their results arrive as follow-up patches.
 
 Expected first frame: about 125 ms (process launch) + 45 + 27 + load + 6 + 12 ≈ 230–280 ms. The engine view is the critical path.
