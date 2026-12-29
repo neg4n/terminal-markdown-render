@@ -176,8 +176,17 @@ describe("a snapshot", () => {
     await rex.ask(create("block:1", "/docs/a.md"));
     await rex.ask(callOf("block:1", "scroll_to_line", { line: 33 }));
     await rex.ask({ type: "block.snapshot", block_id: "block:1", dir });
-    await rex.ask(restore(dir));
+    // The file the block was made with is not the one it showed last.
+    await rex.ask(restore(dir, { path: "/docs/first.md" }));
     expect(await rex.ask(callOf("block:2", "where"))).toMatchObject({ result: { file: "/docs/a.md", line: 33 } });
+  });
+
+  it("of a block with no file brings back a block with no file", async () => {
+    const dir = fs.mkdtempSync(path.join(directory, "snapshot-"));
+    await rex.ask(create("block:1"));
+    expect(await rex.ask({ type: "block.snapshot", block_id: "block:1", dir })).not.toHaveProperty("error");
+    await rex.ask(restore(dir));
+    expect((await rex.ask(callOf("block:2", "where"))).result).toEqual({ file: null });
   });
 
   it("that is missing or damaged gives the file from the options, or none", async () => {
@@ -191,6 +200,23 @@ describe("a snapshot", () => {
       expect(await where({ path: "/docs/b.md" })).toEqual({ file: "/docs/b.md", line: 1 });
       expect(await where()).toEqual({ file: null });
     }
+  });
+});
+
+describe("a terminal that Rex ends", () => {
+  const closed = (sent: any): boolean => sent.type === "data.closed" && sent.stream_id === 1;
+
+  it.each([
+    ["with its block", { type: "block.close", block_id: "block:1", id: 90 }],
+    ["alone", { type: "data.cancel", block_id: "block:1", stream_id: 1, cause: "other" }],
+  ])("%s stops the app and is reported once", async (_how, message) => {
+    await rex.ask(create("block:1", "/docs/a.md"));
+    await rex.ask({ ...TERMINAL, block_id: "block:1" });
+    rex.say(message);
+    await rex.find(closed);
+    expect(rex.apps[0]?.stopped).toBe(true);
+    await rex.ask({ type: "ping" });
+    expect(rex.written.filter(closed)).toHaveLength(1);
   });
 });
 
