@@ -55,6 +55,4 @@ rex events -s SESSION --json | grep --line-buffered '"scrolled"'
 - Rex does not document its plugin protocol, so an update of Rex can break the block.
 - Blocks do not use the native renderer yet.
 
-## Remove it
-
-Close the preview blocks, delete the entry from `init.lua` and run `rex config reload`.
+To remove the block, close the open ones, delete the entry from `init.lua` and run `rex config reload`.
