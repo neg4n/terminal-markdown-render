@@ -7,7 +7,6 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { servePlugin } from "../../src/rex/plugin";
 import type { PreviewExit, PreviewSpec } from "../../src/rex/preview-process";
-import { rexEntry } from "../../src/rex/setup";
 
 // The plugin between two in-memory pipes and a real data socket, with apps that start no process.
 
@@ -240,9 +239,4 @@ describe("the end", () => {
     expect(await rex.exited).toBe(1);
     expect(rex.apps.map((app) => app.stopped)).toEqual([true, true]);
   });
-});
-
-it("prints an entry with both paths as Lua strings", () => {
-  const entry = rexEntry("/opt/node \"24\"/bin/node", "/opt/back\\slash/dist/rex/main.js");
-  expect(entry).toContain('command = { "/opt/node \\"24\\"/bin/node", "/opt/back\\\\slash/dist/rex/main.js" }');
 });

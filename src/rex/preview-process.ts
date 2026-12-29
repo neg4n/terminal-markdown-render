@@ -78,7 +78,7 @@ export const startPixelPreview: StartPreview = (spec, events) => {
 
 function startProblem(env: NodeJS.ProcessEnv): string | null {
   if (!runtimeInstalled(pixelDirectory(), env)) {
-    return "the Electron build that draws the preview is missing. Install terminal-markdown-render again.";
+    return "the Electron build that draws the preview is missing. Preview a file with terminal-markdown-render in a terminal once, which downloads it.";
   }
   return process.platform === "linux" ? sandboxProblem(env) : null;
 }
