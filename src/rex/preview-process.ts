@@ -306,11 +306,18 @@ export function removeStaleDirectories(): void {
     for (const name of entries(parent)) {
       const pid = DIRECTORY.exec(name)?.[1];
       if (pid === undefined || isAlive(Number(pid))) continue;
+      const directory = path.join(parent, name);
       try {
-        fs.rmSync(path.join(parent, name), { recursive: true, force: true });
+        if (isPrivate(fs.lstatSync(directory))) fs.rmSync(directory, { recursive: true, force: true });
       } catch {}
     }
   }
+}
+
+// As mkdtemp makes it. In a directory that others can write to, they could swap an entry for a link to this user's files
+// while Node 22 deletes, and it would delete those.
+function isPrivate(stats: fs.Stats): boolean {
+  return stats.isDirectory() && stats.uid === process.getuid?.() && (stats.mode & 0o077) === 0;
 }
 
 function entries(directory: string): string[] {
