@@ -242,6 +242,14 @@ describe("the end", () => {
     expect(exit).toMatchObject({ message: expect.stringContaining(launcherLog({ XDG_STATE_HOME: state })) });
   });
 
+  it("is asked for first, so that the app can leave the terminal as it was", async () => {
+    const app = launch();
+    await connected(app);
+    app.preview.stop(60_000);
+    // A killed app would have failed.
+    expect(await app.preview.exited).toEqual({ kind: "quit" });
+  });
+
   it("is forced on an app that ignores SIGTERM", async () => {
     const app = launch({ env: { STUB_STUBBORN: "1" } });
     await connected(app);
@@ -256,16 +264,26 @@ describe("the end", () => {
 
 test("directories of dead plugins are removed, and no others", () => {
   const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-  const make = (name: string): string => {
+  const make = (name: string, mode = 0o700): string => {
     fs.mkdirSync(path.join(temporary, name, "profile"), { recursive: true });
+    fs.chmodSync(path.join(temporary, name), mode);
     return name;
   };
   const gone = make(`tmdr-rex-${dead}-abcdef`);
-  const kept = [make(`tmdr-rex-${process.pid}-abcdef`), make("tmdr-profile-abcdef")];
+  const linked = `tmdr-rex-${dead}-linked`;
+  const kept = [
+    make(`tmdr-rex-${process.pid}-abcdef`),
+    make("tmdr-profile-abcdef"),
+    // Another user can plant these.
+    make(`tmdr-rex-${dead}-shared`, 0o777),
+    linked,
+  ];
+  fs.symlinkSync(path.join(temporary, "tmdr-profile-abcdef"), path.join(temporary, linked));
   removeStaleDirectories();
   const left = fs.readdirSync(temporary);
   expect(left).not.toContain(gone);
   expect(left).toEqual(expect.arrayContaining(kept));
+  expect(fs.existsSync(path.join(temporary, "tmdr-profile-abcdef", "profile"))).toBe(true);
   for (const name of kept) fs.rmSync(path.join(temporary, name), { recursive: true });
 });
 
