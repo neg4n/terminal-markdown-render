@@ -185,7 +185,7 @@ require("plugins.terminal-markdown-render.rex").setup()
 rex.bind("shift+cmd+m", "terminal_markdown_render")
 ```
 
-Run `rex config reload` to load it. There are three ways to open a file:
+Preview one file in a terminal first, with `terminal-markdown-render README.md`. That run sets up what a block cannot ask you for, such as a missing download. Then run `rex config reload`. There are three ways to open a file:
 
 - `shift+cmd+m`, or whichever key you bind, lists the Markdown files in the focused pane's folder and opens the one you pick.
 - **Preview Markdown File** in Rex's command palette does the same.
