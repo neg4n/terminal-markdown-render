@@ -40,6 +40,7 @@ describe("messages from Rex", () => {
     expect(parse(recorded.cancel)).toEqual({ kind: "cancel", block: BLOCK, stream: 4 });
     expect(parse(recorded.event)).toEqual({ kind: "event", block: BLOCK, seq: 3 });
     expect(parse(recorded.shutdown)).toEqual({ kind: "shutdown", graceMs: 5000 });
+    expect(parse('{"type":"shutdown"}')).toEqual({ kind: "shutdown", graceMs: 0 });
     expect(request(recorded.terminal)).toMatchObject({
       kind: "terminal",
       terminal: {
@@ -81,7 +82,8 @@ describe("messages from Rex", () => {
       expect(parse(line)).toEqual({ kind: "ignored" });
     }
     expect(parse("not json")).toMatchObject({ kind: "unreadable" });
-    expect(parse('{"type":"shutdown"}')).toMatchObject({ kind: "unreadable" });
+    expect(parse('{"type":"cancel","id":18,"cause":"abandoned"}')).toEqual({ kind: "ignored" });
+    expect(parse('{"type":"shutdown","grace_ms":"soon"}')).toMatchObject({ kind: "unreadable" });
     fc.assert(fc.property(fc.json(), (line) => void parse(line)));
   });
 });
@@ -112,7 +114,7 @@ describe("messages to Rex", () => {
   });
 
   it("offers a block that opens Markdown and needs no path", () => {
-    const welcome = sent({ kind: "welcome", revision: 69, version: "1.2.3" });
+    const welcome: any = sent({ kind: "welcome", revision: 69, version: "1.2.3" });
     expect(welcome).toMatchObject({
       type: "welcome",
       api_revision: 69,
@@ -120,6 +122,13 @@ describe("messages to Rex", () => {
       creators: [{ name: "com.neg4n.tmdr", flavors: [{ name: "preview", ui: ["terminal"], open: [{ types: ["text/markdown"] }] }] }],
     });
     expect(JSON.stringify(welcome)).not.toContain('"required":["path"]');
+    const [{ description, api, flavors }] = welcome.creators;
+    expect(Object.keys(api.methods)).toEqual(["open", "scroll_to_line", "where"]);
+    expect(Object.keys(api.events)).toEqual(["scrolled"]);
+    // The file browser leaves out index for a single file.
+    expect(api.methods.open.input_schema.required).toEqual(["items"]);
+    // Rex drops a creator without a description.
+    for (const text of [description, flavors[0].description, flavors[0].title]) expect(text).not.toBe("");
   });
 
   it("numbers what a block does, and says how a terminal ended", () => {
