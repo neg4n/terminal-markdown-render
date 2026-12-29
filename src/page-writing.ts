@@ -10,6 +10,7 @@ export type Writing = "html" | "slug" | "text";
 export interface PreparedCode {
   painted: ReadonlyMap<Tokens.Code, string>;
   images: ReadonlyMap<Tokens.Code, string>;
+  drawing: ReadonlySet<Tokens.Code>;
 }
 
 export class PageWriting {

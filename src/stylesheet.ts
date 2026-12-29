@@ -63,6 +63,7 @@ export function stylesheet(colors: PageColors): string {
   pre { background: ${field}; padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
   .code-block { position: relative; margin: 0 0 1em; } .code-block > pre { margin: 0; }
+  .drawing code { animation: undrawn 0s 1s both; } @keyframes undrawn { from { visibility: hidden; } }
   .copy[href] { position: absolute; top: 6px; right: 6px; display: flex; padding: 6px; border: 1px solid ${hairline}; border-radius: 6px; background: ${field}; color: ${muted}; opacity: 0; }
   .copy[href]:hover { color: ${fg}; text-decoration: none; }
   .copy svg { fill: currentColor; } .copy .copied-icon, .copy.copied .copy-icon { display: none; }
