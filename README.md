@@ -92,6 +92,8 @@ The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, 
 
 It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
+Rex 1.1 can also show a preview as a block of its own, opened from its file browser. This is an experiment, and [docs/rex.md](docs/rex.md) has the setup.
+
 To run from a checkout:
 
 ```sh
