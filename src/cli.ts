@@ -18,12 +18,14 @@ import type { Direction } from "@zenbu-labs/pixel/terminal";
 import { CLI_PID_ENV } from "./alive";
 import { fileProblem, placement } from "./args";
 import { NO_GRAPHICS_EXIT, NO_PASSTHROUGH_EXIT } from "./graphics-probe";
+import { rexEntry } from "./rex/setup";
 import { ensureRuntime } from "./runtime";
 import { previewShared } from "./shared-preview";
 import { forwardSignals } from "./signals";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
        terminal-markdown-render --skill
+       terminal-markdown-render --rex
 
 Previews a Markdown file in this terminal pane. With --split, or when stdout is
 not a terminal, the preview opens in a new pane next to this one.
@@ -39,6 +41,9 @@ the outline's filter field, q types.
 --renderer native draws with macOS's own WebKit instead of Electron. It is an
 experiment, for Apple silicon Macs with macOS 15 or later. TMDR_RENDERER=native
 does the same.
+
+--rex prints the init.lua entry that adds a Markdown preview block to Rex 1.1.
+It is an experiment.
 `;
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
@@ -60,6 +65,12 @@ async function main(): Promise<void> {
   const commandLine = parseCommandLine(process.argv.slice(2));
   if (commandLine.values.skill) {
     process.stdout.write(fs.readFileSync(SKILL));
+    return;
+  }
+  if (commandLine.values.rex) {
+    // A block has no terminal to ask in, so the download happens here.
+    if (!(await ensureRuntime())) process.exit(1);
+    process.stdout.write(rexEntry(process.execPath));
     return;
   }
   const options = parseOptions(commandLine);
@@ -113,6 +124,7 @@ function parseCommandLine(argv: string[]) {
         size: { type: "string" },
         help: { type: "boolean", short: "h" },
         skill: { type: "boolean" },
+        rex: { type: "boolean" },
       },
     });
   } catch (error) {
