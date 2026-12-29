@@ -165,14 +165,14 @@ async function toHtml(
   signal?.throwIfAborted();
   const { painted, highlighting } = await highlightBlocks(codeBlocks, painters, signal, highlightMs);
   signal?.throwIfAborted();
-  const { images, drawings } = drawDiagrams(diagrams, painters, signal);
+  const { images, drawing, drawings } = drawDiagrams(diagrams, painters, signal);
   const undrawn = new Set(drawings);
   for (const drawing of drawings) void drawing.then(() => undrawn.delete(drawing));
   const drawn = Promise.all(drawings);
   await (diagramMs === Infinity ? drawn : settlesWithin(drawn, diagramMs));
   signal?.throwIfAborted();
   const later = [...(highlighting ? [highlighting] : []), ...undrawn];
-  const page = new PageWriting({ use: painters.use, code: { painted, images }, citations });
+  const page = new PageWriting({ use: painters.use, code: { painted, images, drawing }, citations });
   const { blocks: sources, endLine } = sourceBlocks(tokens);
   const { blocks, notes, balanced, headings } = markdown.write(sources, section, page);
   if (balanced) {
@@ -197,15 +197,16 @@ function drawDiagrams(
   tokens: Tokens.Code[],
   painters: BlockPainters,
   signal: AbortSignal | undefined,
-): { images: PreparedCode["images"]; drawings: Promise<boolean>[] } {
+): Pick<PreparedCode, "images" | "drawing"> & { drawings: Promise<boolean>[] } {
   const images = new Map<Tokens.Code, string>();
+  const waiting = new Set(tokens);
   let previous: Promise<unknown> = Promise.resolve();
   const drawings = tokens.map((token) => {
     const drawing = previous.then(() => (signal?.aborted ? false : drawDiagram(token, images, painters)));
-    previous = drawing;
+    previous = drawing.then(() => waiting.delete(token));
     return drawing;
   });
-  return { images, drawings };
+  return { images, drawing: waiting, drawings };
 }
 
 async function drawDiagram(

@@ -106,7 +106,8 @@ export function createMarkdown(formulaBudget: number, renders: Renders): Markdow
         const written = painted === undefined ? token : { ...token, text: painted, escaped: true };
         const plainPre = Renderer.prototype.code.call(this, { ...written, lang: "" }).replace(/\n$/, "");
         const pre = word ? plainPre.replace(/^<pre><code>/, `<pre><code class="language-${escapeHtml(word)}">`) : plainPre;
-        return `<div class="code-block">${pre}${copyButton(page.codeBlocks)}</div>\n`;
+        const block = page.code.drawing.has(token) ? "code-block drawing" : "code-block";
+        return `<div class="${block}">${pre}${copyButton(page.codeBlocks)}</div>\n`;
       },
     },
   });
