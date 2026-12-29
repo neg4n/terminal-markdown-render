@@ -51,7 +51,7 @@ rex events -s SESSION --json | grep --line-buffered '"scrolled"'
 
 ## Limits
 
-- Each block runs its own Chromium, which takes about 900 MB of memory.
+- Each block runs its own Chromium, so it uses as much memory as a preview in a pane of its own.
 - Rex does not document its plugin protocol, so an update of Rex can break the block.
 - Blocks do not use the native renderer yet.
 
