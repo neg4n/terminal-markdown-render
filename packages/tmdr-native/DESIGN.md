@@ -677,6 +677,8 @@ Navigations Blood started itself (`page.load`, `page.reload`, `page.goTo`) are a
 
 `CSI ?997;1|2n` or an OSC 10/11/4 reply that differs → `Input.ColorsChanged` → `Tell.Colors` → engine: `scheme.set(colorScheme(bg))` → `Web.set_dark` (drives `prefers-color-scheme`, `#gh-dark-mode-only` and `<picture>`), `preview.coloursChanged()` → reload → `serve` with the new stylesheet.
 
+Rex reports only a change between light and dark. When one dark theme replaces another, nothing arrives, so the terminal gaining focus asks for the colours too.
+
 ### 7.9 Resize
 
 `Input.Resized{geometry}` (in-band, or WINCH + `TIOCGWINSZ`) → `Web.resize(page)` → `presenter.resize` (new buffers, all images deleted) → mark dirty → a flatten frame. Only the latest size of a burst is applied.

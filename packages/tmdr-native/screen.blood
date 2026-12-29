@@ -410,14 +410,7 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
             }
         }
         .KittyFlags { .. } => { app.screen.term.kitty_keys = true }
-        .SchemeChanged { .. } => {
-            if !app.screen.term.colors_round {
-                app.screen.term.colors_round = true
-                app.screen.term.reported = Colors.unreported()
-                app.screen.term.asked_at = Web.now_ms()
-                let _ = app.screen.term.write("${color_queries()}\u{1b}[c")
-            }
-        }
+        .SchemeChanged { .. } => app.ask_colors()
         .InbandSize { rows, cols, px_h, px_w } => {
             app.screen.term.size = Winsize { cols, rows, px_w, px_h }
             app.apply_size()
@@ -443,8 +436,19 @@ priv fn App.on_input(mut app: App, move input: Input) needs { Web, Plat, Assets,
             if !gained && app.page != 0 {
                 Web.pointer(app.page, WebPointer { kind: POINTER_LEAVE, button: 0, clicks: 0, mods: 0, x: -1.0, y: -1.0 })
             }
+            // No report comes when one dark theme replaces another, and a theme is mostly picked outside the pane.
+            if gained { app.ask_colors() }
         }
     }
+}
+
+/// Starts a colour round, unless one is under way.
+priv fn App.ask_colors(mut app: App) needs { Web, Plat } {
+    if app.screen.term.colors_round { return }
+    app.screen.term.colors_round = true
+    app.screen.term.reported = Colors.unreported()
+    app.screen.term.asked_at = Web.now_ms()
+    let _ = app.screen.term.write("${color_queries()}\u{1b}[c")
 }
 
 /// DA1 ends a round of queries: the probe at start (outside tmux), and each colour round.

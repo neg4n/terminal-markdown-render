@@ -752,3 +752,25 @@ test "a Rex pane that keeps its first size is shown all the same" {
     never_sized(sim)
     let _ = sim.into_inner()
 }
+
+priv fn another_dark_theme(sim: std.sync.Mutex<Sim>) {
+    sim.with { mut s => { s.background = "rgb:1414/1414/1414" } }
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = started()
+        pass(mut app, sim, 100.0)
+        assert app.colors.background == "#141414"
+        sim.with { mut s => {
+            s.background = "rgb:0b0b/1f1f/2e2e"
+            s.typed.push(Typed { at: s.now, text: "\u{1b}[I" })
+        } }
+        pass(mut app, sim, 100.0)
+        assert app.colors.background == "#0b1f2e"
+    }
+}
+
+// Terminals report a change between light and dark, and say nothing when one dark theme replaces another.
+test "focus asks for the colours again" {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    another_dark_theme(sim)
+    let _ = sim.into_inner()
+}
