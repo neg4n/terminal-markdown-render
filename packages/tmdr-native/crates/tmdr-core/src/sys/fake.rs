@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, ErrorKind};
 
 use super::*;
 
@@ -20,6 +21,14 @@ pub struct Fake {
     pub writes: RefCell<VecDeque<Result<usize, Errno>>>,
     /// How many `write_all`s fail before one succeeds.
     pub stuck_writes: Cell<u32>,
+    /// How the programs that are run end, in order. A run after the last of them panics.
+    pub runs: RefCell<VecDeque<Result<Output, ErrorKind>>>,
+    /// The files that may be executed.
+    pub executables: Vec<&'static str>,
+    /// What the terminal on stdin and stdout replies to a question. None when they are no terminal.
+    pub terminal_reply: Option<&'static str>,
+    /// No folder can be made and no path written to.
+    pub read_only: bool,
 }
 
 impl Fake {
@@ -153,28 +162,59 @@ impl Plat for Fake {
         42
     }
 
+    fn isatty(&self, _: Fd) -> bool {
+        self.terminal_reply.is_some()
+    }
+
+    fn tty_ask(&self, input: Fd, output: Fd, query: &str, end: u8, timeout_ms: u32) -> Result<Vec<u8>, Errno> {
+        self.called(format!("tty_ask {} {} {query} {} {timeout_ms}", input.0, output.0, char::from(end)));
+        Ok(self.terminal_reply.unwrap_or_default().into())
+    }
+
+    fn realpath(&self, path: &str) -> Result<String, Errno> {
+        Ok(format!("/real/{path}"))
+    }
+
+    fn executable(&self, path: &str) -> bool {
+        self.executables.contains(&path)
+    }
+
+    fn mkdtemp(&self, prefix: &str) -> Result<String, Errno> {
+        self.called(format!("mkdtemp {prefix}"));
+        if self.read_only { Err(Errno(13)) } else { Ok(format!("{prefix}abc123")) }
+    }
+
+    fn rmdir(&self, path: &str) -> Result<(), Errno> {
+        self.called(format!("rmdir {path}"));
+        Ok(())
+    }
+
+    fn write_path(&self, path: &str, data: &[u8]) -> Result<(), Errno> {
+        self.called(format!("write_path {path} {}", String::from_utf8_lossy(data)));
+        if self.read_only { Err(Errno(13)) } else { Ok(()) }
+    }
+
+    fn hostname(&self) -> Result<String, Errno> {
+        Ok("host.local".to_owned())
+    }
+
+    fn sleep_ms(&self, ms: u32) {
+        self.called(format!("sleep_ms {ms}"));
+    }
+
     unused! {
         fn clipboard_write(&self, _: &str) -> Result<(), Errno>;
         fn open_url(&self, _: &str) -> Result<(), Errno>;
         fn reveal(&self, _: &str) -> Result<(), Errno>;
         fn display_scale(&self) -> f64;
         fn watch_signal(&self, _: i32) -> Result<(), Errno>;
-        fn isatty(&self, _: Fd) -> bool;
-        fn tty_ask(&self, _: Fd, _: Fd, _: &str, _: u8, _: u32) -> Result<Vec<u8>, Errno>;
         fn write_ended_by(&self) -> Option<i32>;
-        fn realpath(&self, _: &str) -> Result<String, Errno>;
         fn readdir(&self, _: &str) -> Result<Vec<String>, Errno>;
         fn mkdir_all(&self, _: &str, _: u32) -> Result<(), Errno>;
-        fn rmdir(&self, _: &str) -> Result<(), Errno>;
-        fn executable(&self, _: &str) -> bool;
-        fn mkdtemp(&self, _: &str) -> Result<String, Errno>;
-        fn write_path(&self, _: &str, _: &[u8]) -> Result<(), Errno>;
         fn log_open(&self, _: &str) -> Option<Fd>;
         fn unix_connect(&self, _: &str) -> Result<Fd, Errno>;
         fn ppid(&self) -> i32;
         fn alive(&self, _: i32) -> bool;
-        fn hostname(&self) -> Result<String, Errno>;
-        fn sleep_ms(&self, _: u32);
         fn cpu_ms(&self) -> f64;
         fn row_hashes(&self, _: &[u8], _: u32, _: &mut [u64]);
         fn row_hashes_split(&self, _: &[u8], _: u32, _: u32, _: u32, _: &mut [u64], _: &mut [u64]);
@@ -232,15 +272,26 @@ impl Env for Fake {
 }
 
 impl Assets for Fake {
-    unused! {
-        fn text(&self, _: Asset) -> &'static str;
+    fn text(&self, asset: Asset) -> &'static str {
+        match asset {
+            Asset::GhosttyScript => "the ghostty script",
+            Asset::ItermList => "the iterm list",
+            Asset::ItermSplit => "the iterm split",
+            other => unimplemented!("{other:?}"),
+        }
     }
 }
 
 impl Process for Fake {
+    fn run(&self, bin: &str, args: &[&str], input: Option<&str>, timeout_ms: u32) -> io::Result<Output> {
+        let call = format!("run {bin} {args:?} {input:?} {timeout_ms}");
+        self.called(call.clone());
+        let run = self.runs.borrow_mut().pop_front();
+        run.unwrap_or_else(|| panic!("no answer left for {call}")).map_err(io::Error::from)
+    }
+
     unused! {
-        fn run(&self, _: &str, _: &[&str], _: Option<&str>, _: u32) -> std::io::Result<Output>;
-        fn self_path(&self) -> std::io::Result<String>;
+        fn self_path(&self) -> io::Result<String>;
     }
 }
 
