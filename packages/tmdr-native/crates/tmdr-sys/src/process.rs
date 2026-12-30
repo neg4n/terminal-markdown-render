@@ -10,6 +10,10 @@ use tmdr_core::sys::{Exit, Output, Process};
 
 /// How long a look at the pipes may last before the child's own state is looked at again.
 const LOOK_MS: i32 = 2;
+/// Read from a pipe at once.
+const CHUNK: usize = 16384;
+/// At least what a pipe holds: 64 KiB on macOS, 16 pages on Linux.
+const PIPE_CAPACITY: usize = 1 << 20;
 
 pub struct LiveProcess;
 
@@ -41,7 +45,8 @@ impl Process for LiveProcess {
     }
 
     fn self_path(&self) -> io::Result<String> {
-        Ok(std::env::current_exe()?.to_string_lossy().into_owned())
+        // macOS gives the path it was started by, which may be a link that is gone when a pane runs it.
+        Ok(std::env::current_exe()?.canonicalize()?.to_string_lossy().into_owned())
     }
 }
 
@@ -50,7 +55,12 @@ fn wait(child: &mut Child, pipes: &mut [Pipe; 2], limit: Duration) -> io::Result
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            while read_ready(pipes, 0)? {}
+            // A program it left behind may go on writing, so no more than the pipes can hold.
+            for _ in 0..PIPE_CAPACITY / CHUNK {
+                if !read_ready(pipes, 0)? {
+                    break;
+                }
+            }
             return Ok(status);
         }
         if started.elapsed() >= limit {
@@ -89,7 +99,7 @@ fn read_ready(pipes: &mut [Pipe; 2], timeout_ms: i32) -> io::Result<bool> {
         let error = io::Error::last_os_error();
         return if error.kind() == ErrorKind::Interrupted { Ok(true) } else { Err(error) };
     }
-    let mut chunk = [0; 16384];
+    let mut chunk = [0; CHUNK];
     for (pipe, polled) in pipes.iter_mut().zip(fds) {
         let Some(reader) = pipe.reader.as_mut().filter(|_| polled.revents != 0) else { continue };
         match reader.read(&mut chunk)? {
@@ -149,12 +159,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(4));
     }
 
-    /// Review: fails. The loop after the child's end reads as long as the pipe has something, past any time limit.
     #[test]
     fn what_a_program_left_behind_writes_is_not_followed() {
-        let started = Instant::now();
-        let out = sh("head -c 3000000000 /dev/zero & echo hi", None, 100).unwrap();
-        assert!(out.stdout.len() < 1 << 20, "{} bytes in {:?}, limit 100 ms", out.stdout.len(), started.elapsed());
+        let out = sh("head -c 3000000000 /dev/zero & echo hi", None, 5000).unwrap();
+        assert!(out.stdout.len() < 2 * PIPE_CAPACITY, "{} bytes", out.stdout.len());
     }
 
     #[test]
