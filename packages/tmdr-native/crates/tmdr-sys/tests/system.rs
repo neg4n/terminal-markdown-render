@@ -15,6 +15,7 @@ fn main() {
     let tmp = std::env::temp_dir();
     let dir = plat.mkdtemp(&format!("{}/tmdr-sys-", tmp.display())).unwrap();
     files(&plat, &dir);
+    macos_numbers(&plat, &dir);
     sockets(&plat, &dir);
     row_hashes(&plat);
     shared_memory(&plat);
@@ -59,6 +60,26 @@ fn files(plat: &LivePlat, dir: &str) {
     let temp = plat.temp_put(b"pixels").unwrap();
     assert_eq!(std::fs::read(&temp).unwrap(), b"pixels");
     plat.unlink(&temp).unwrap();
+}
+
+/// Errors that have another number on Linux come in macOS's.
+fn macos_numbers(plat: &LivePlat, dir: &str) {
+    let sub = format!("{dir}/full");
+    let link = format!("{sub}/loop");
+    plat.mkdir_all(&sub, 0o700).unwrap();
+    std::os::unix::fs::symlink("loop", &link).unwrap();
+    assert_eq!(plat.stat(&link, true), Err(Errno(62)));
+    assert_eq!(plat.rmdir(&sub), Err(Errno(66)));
+    assert_eq!(plat.stat(&format!("{dir}/{}", "n".repeat(300)), true), Err(Errno(63)));
+    plat.unlink(&link).unwrap();
+    plat.rmdir(&sub).unwrap();
+
+    let path = format!("{dir}/gone");
+    let listener = plat.unix_listen(&path).unwrap();
+    assert_eq!(plat.unix_listen(&path), Err(Errno(48)));
+    plat.close(listener);
+    assert_eq!(plat.unix_connect(&path), Err(Errno(61)));
+    plat.unlink(&path).unwrap();
 }
 
 fn sockets(plat: &LivePlat, dir: &str) {
