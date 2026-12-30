@@ -69,12 +69,12 @@ No other dependency than those in `Cargo.toml` without asking first.
 | `bridge.blood`      | `engine/bridge.rs`                                | ported     |         | done, 1             |
 | `hostfs.blood`      | `hostfs.rs`                                       | ported     |         | done, 1             |
 | `syncsock.blood`    | `syncsock.rs`                                     | ported     |         | none                |
-| `bands.blood`       | `frames/bands.rs`                                 | signatures | B       | 11                  |
-| `present.blood`     | `frames/present.rs`                               | signatures | B       | 2                   |
-| `frames.blood`      | `frames/frame.rs`                                 | signatures | B       | through the simulator |
-| `ahead.blood`       | `frames/ahead.rs`                                 | signatures | B       | through the simulator |
-| `screen.blood`      | `screen.rs`                                       | signatures | B       | through the simulator |
-| `sim_tests.blood`   | `sim_tests.rs`                                    | empty      | B       | 14                  |
+| `bands.blood`       | `frames/bands.rs`                                 | ported     |         | done, 11            |
+| `present.blood`     | `frames/present.rs`                               | ported     |         | done, 2             |
+| `frames.blood`      | `frames/frame.rs`                                 | ported     |         | through the simulator |
+| `ahead.blood`       | `frames/ahead.rs`                                 | ported     |         | through the simulator |
+| `screen.blood`      | `screen.rs`                                       | ported     |         | through the simulator |
+| `sim_tests.blood`   | `sim_tests.rs`                                    | ported     |         | done, 14, ignored until D |
 | `split.blood`       | `split/mod.rs`                                    | ported     |         | done, 4             |
 | `split_cli.blood`   | `split/cli.rs`                                    | ported     |         | none                |
 | `split_script.blood`| `split/script.rs`                                 | ported     |         | done, 4             |
@@ -84,7 +84,7 @@ No other dependency than those in `Cargo.toml` without asking first.
 | `smoke.blood`       | `smoke.rs`                                        | signatures | D       | none                |
 | `selftest.blood`    | `engine/selftest.rs`                              | signatures | D       | 1                   |
 
-That makes the 55 Blood tests: 8 are ported, 47 are left.
+That makes the 56 Blood tests: 54 are ported, 14 of them ignored until D, and 2 are left.
 
 ## Work packages
 
@@ -151,7 +151,6 @@ README.md, DESIGN.md and AGENTS.md.
 ## Differences from Blood on purpose
 
 - A JSON text that is cut off is refused as a whole. Blood's reader finds a key that comes before the cut.
-- Where Blood stops the program because a string is cut inside a character, Rust goes on (see the next section).
 - When an entry left a Blood `Map`, the last one takes its place. So after an editor hung up or a watch was removed,
   Blood goes over the others in that order; Rust always goes by id.
 - A Rust panic prints its message before the crash handler gives the terminal back.
@@ -162,9 +161,6 @@ Ported as it is unless the last column says otherwise.
 
 | Where | What | In Rust |
 | ----- | ---- | ------- |
-| `screen.blood` `show_title` | Copies the title one byte at a time, so a file name that is not ASCII stops the program | cannot happen: goes by character |
-| `cli.blood` `parse_command_line` | `-é` stops the program instead of saying "Unknown option" | gives the message |
-| `app.blood` `flush_engine`, `describe` | The debug output cuts JSON at byte 200 or 300, which stops the program inside a character | `text::head` |
 | `cli.blood` | A bad `--split` or `--size` value is only noticed once the file is found | the same |
 | `input.blood` `decode_one` | Alt with a key that starts with ESC, as `ESC ESC [ A`, is read as ctrl+alt+`{`, `[` and `A` | the same |
 | `input.blood` `decode_one` | Alt+`[`, `]`, `_`, `P` or `O` from a terminal without Kitty keys waits for more even when nothing follows, and takes the next keys with it | the same |
@@ -178,3 +174,5 @@ Ported as it is unless the last column says otherwise.
 | `split.blood` `js_number` | A whole number from 2^63 up to 1e21 reads as 9223372036854775807 | the same |
 | `split_cli.blood` `cmux_ids`, `split_cmux` | An id that is the text `"0"`, `"false"` or `"NaN"` counts as missing | the same |
 | `split_script.blood` `ghostty_current` | When the script fails after this pane was marked, the pane keeps the marker as its directory and the folder stays; pixel puts both right | the same |
+| `frames.blood` `diff_frame` | The `frame` line of the performance log says `uploads=1` also when no rows went up | the same |
+| `frames.blood` `scroll_frame` | A scroll that needs too many bands drops its new image from the model, and leaves the copy of its pixels that `TMDR_VERIFY_BANDS` and `TMDR_DEBUG_FRAMES` keep | the same |
