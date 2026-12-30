@@ -611,6 +611,11 @@ impl Stage {
     }
 }
 
+/// A system that takes what goes to shared memory, for tests of a part that writes frames.
+pub fn any_plat() -> impl Plat {
+    Stage::new(Sim::new(Clip::None, &[1.0], 3.0))
+}
+
 impl Web for Stage {
     fn start(&self) -> Result<(), WebStartFailed> {
         Ok(())

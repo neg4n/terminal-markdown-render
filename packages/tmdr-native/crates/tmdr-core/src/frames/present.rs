@@ -477,3 +477,169 @@ impl Presenter {
         places
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use flate2::read::ZlibDecoder;
+
+    use super::super::bands::{Band, PlaceId};
+    use super::*;
+    use crate::sim_tests::any_plat;
+
+    #[test]
+    fn placeholder_cells() {
+        assert_eq!(PLACEHOLDER_MARKS.len(), 297);
+        assert_eq!(PLACEHOLDER_MARKS[0], '\u{0305}');
+        assert_eq!(PLACEHOLDER_MARKS[1], '\u{030D}');
+        assert_eq!(PLACEHOLDER_MARKS[296], '\u{1D244}');
+        let grid = placeholder_grid(ImageId(42), 3, 2);
+        assert_eq!(
+            grid,
+            "\x1b[38;5;42m\x1b[1;1H\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{10EEEE}\x1b[2;1H\u{10EEEE}\u{030D}\u{0305}\u{10EEEE}\u{10EEEE}\x1b[39m"
+        );
+        assert_eq!(cell_image_id(0), ImageId(16));
+        assert_eq!(cell_image_id(239), ImageId(255));
+        assert_eq!(cell_image_id(240), ImageId(16));
+    }
+
+    #[test]
+    fn an_ack_that_does_not_come_the_frame_once_more_then_nothing_and_longer_waits() {
+        let mut p = Presenter { ack: Some(ImageId(ACK_BASE + 1)), ..Presenter::default() };
+        assert!(p.busy(ACK_TIMEOUT_MS));
+        assert!(!p.busy(ACK_TIMEOUT_MS + 1.0));
+        assert!(p.lost);
+        assert_eq!(p.misses, 1);
+        // The frame sent again waits twice as long, and its miss loses nothing more.
+        p.lost = false;
+        p.resent = true;
+        p.ack = Some(ImageId(ACK_BASE + 2));
+        p.ack_since = 2000.0;
+        assert!(p.busy(2000.0 + 2.0 * ACK_TIMEOUT_MS));
+        assert!(!p.busy(2001.0 + 2.0 * ACK_TIMEOUT_MS));
+        assert!(!p.lost);
+        assert_eq!(p.misses, 2);
+        p.ack = Some(ImageId(ACK_BASE + 3));
+        p.ack_since = 0.0;
+        assert!(!p.busy(100000.0));
+        p.ack = Some(ImageId(ACK_BASE + 4));
+        assert!(!p.busy(100000.0));
+        assert_eq!(p.misses, ACK_MAX_MISSES);
+        assert_eq!(p.ack_timeout(), 8.0 * ACK_TIMEOUT_MS);
+    }
+
+    /// The pixels of an inline payload.
+    fn inflate(payload: &str) -> Vec<u8> {
+        let packed = STANDARD.decode(payload).expect("base64");
+        let mut rgba = Vec::new();
+        ZlibDecoder::new(&packed[..]).read_to_end(&mut rgba).expect("a whole zlib stream");
+        rgba
+    }
+
+    /// The `m` keys and payloads of an inline upload under `head`.
+    fn chunks<'a>(sent: &'a str, head: &str) -> Vec<(&'a str, &'a str)> {
+        let first = sent.strip_prefix(&format!("\x1b_G{head},t=d,o=z,")).expect("the head first");
+        let rest = first.strip_suffix("\x1b\\").expect("a whole command").split("\x1b\\\x1b_G");
+        rest.map(|command| command.split_once(';').expect("a payload")).collect()
+    }
+
+    // Both the Blood program and this one deflate at level 1, but with different code (Blood's library, zlib-rs),
+    // so the bytes sent may differ. The pixels may not.
+    #[test]
+    fn an_inline_upload_has_the_pixels_of_bloods_whatever_its_bytes_are() {
+        const BLOOD: &str = "eAEtw4cJgDAAALDi/z+53W7tPaWQQMpQhLyytrG1s3dwdHJ2cXVz9/D08vbx9fM3mgBmoiZZ";
+        let rgba = inflate(BLOOD);
+        assert_eq!(rgba.len(), 2 * 24 * 4);
+        let mut out = String::new();
+        let image = Pixels { rgba: &rgba, w: 2, h: 24 };
+        let made = Presenter::default().transmit(&any_plat(), image, "a=t", Medium::Direct, &mut out);
+        assert_eq!(made, Upload::default());
+        let sent = chunks(&out, "a=t");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "m=0");
+        assert_eq!(inflate(sent[0].1), rgba);
+    }
+
+    #[test]
+    fn a_long_inline_upload_goes_in_chunks() {
+        // Noise, which does not get shorter.
+        let mut state = 1u32;
+        let noise = std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        });
+        let rgba: Vec<u8> = noise.take(64 * 64 * 4).collect();
+        let mut out = String::new();
+        let image = Pixels { rgba: &rgba, w: 64, h: 64 };
+        Presenter::default().transmit(&any_plat(), image, "a=t", Medium::Direct, &mut out);
+        let sent = chunks(&out, "a=t");
+        let (last, before) = sent.split_last().expect("a chunk");
+        assert!(before.len() >= 5);
+        assert!(before.iter().all(|(more, chunk)| *more == "m=1" && chunk.len() == DIRECT_CHUNK));
+        assert_eq!(last.0, "m=0");
+        let payload: String = sent.iter().map(|(_, chunk)| *chunk).collect();
+        assert_eq!(inflate(&payload), rgba);
+    }
+
+    // The next two are what the Blood program wrote for the same frames.
+    #[test]
+    fn a_flat_frame_replaces_the_last_image() {
+        let mut p = Presenter {
+            rgba: vec![0; 4 * 96 * 4],
+            image: Some(ImageId(2)),
+            uploads: 6,
+            next_ack: 6,
+            ..Presenter::default()
+        };
+        let mut out = String::new();
+        let frame = FlatFrame { w: 4, h: 96, cols: 2, rows: 6, medium: Medium::Shm, resend: false };
+        p.frame(&any_plat(), frame, 10.0, &mut out);
+        assert_eq!(
+            out,
+            "\x1b[?2026h\x1b[H\x1b_Ga=T,f=32,s=4,v=96,i=1,p=1,C=1,q=1,t=s,S=1536;L3RtZHItNDItNw==\x1b\\\
+             \x1b_Ga=d,d=I,i=2,q=2\x1b\\\x1b_Ga=q,i=5007,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[?2026l"
+        );
+        assert_eq!(p.image, Some(ImageId(1)));
+        assert_eq!((p.ack, p.ack_since, p.frames), (Some(ImageId(5007)), 10.0, 1));
+        assert_eq!(p.sent, Upload { name: "/tmdr-42-7".to_owned(), shm: true });
+    }
+
+    #[test]
+    fn a_frame_of_bands_uploads_moves_and_covers_them() {
+        let mut p = Presenter { uploads: 10, next_ack: 12, ..Presenter::default() };
+        let rgba = vec![0; 4 * 160 * 4];
+        let band = Band { img: ImageId(20013), place: PlaceId(8), src: 0, dst: 0, h: 160 };
+        let frame = BandFrame {
+            id: Some(band.img),
+            image: Pixels { rgba: &rgba, w: 4, h: 160 },
+            cmds: &[Cmd::Unplace { img: ImageId(20008), place: PlaceId(7) }, Cmd::Place { band }],
+            sprite: Sprite { id: Some(ImageId(20012)), x0: 1, x1: 3, y0: 30, y1: 54, hash: 0 },
+            sprite_new: true,
+            sprite_rgba: &rgba[..2 * 24 * 4],
+            sprite_free: Some(ImageId(20007)),
+            cell_w: 2,
+            cell_h: 16,
+            medium: Medium::Shm,
+            resend: false,
+        };
+        let mut out = String::new();
+        assert_eq!(p.band_frame(&any_plat(), frame, 10.0, &mut out), 2);
+        let (before, rest) = out.split_once("o=z,m=0;").expect("the sprite goes inline");
+        let (_, after) = rest.split_once("\x1b\\").expect("a whole command");
+        assert_eq!(
+            before,
+            "\x1b[?2026h\x1b_Ga=t,f=32,s=4,v=160,i=20013,q=1,t=s,S=2560;L3RtZHItNDItMTE=\x1b\\\
+             \x1b_Ga=d,d=i,i=20008,p=7,q=2\x1b\\\
+             \x1b[1;1H\x1b_Ga=p,i=20013,p=8,x=0,y=0,w=4,h=160,Y=0,C=1,q=2\x1b\\\
+             \x1b_Ga=t,f=32,s=2,v=24,i=20012,q=1,t=d,"
+        );
+        assert_eq!(
+            after,
+            "\x1b[2;1H\x1b_Ga=p,i=20012,p=1,X=1,Y=14,z=1,C=1,q=2\x1b\\\x1b_Ga=d,d=I,i=20007,q=2\x1b\\\
+             \x1b_Ga=q,i=5013,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[?2026l"
+        );
+    }
+}
