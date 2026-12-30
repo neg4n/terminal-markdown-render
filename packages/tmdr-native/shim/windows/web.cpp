@@ -1168,17 +1168,25 @@ static bool rows_of(const Pixels &from, size_t y, size_t w, size_t h, uint8_t *r
     return true;
 }
 
-static std::string capture_args(View *v, const WebRect *rect) {
-    std::string args = R"({"format":"png","optimizeForSpeed":true)";
-    if (rect->w) {
-        uint32_t h = rect->h;
-        if (rect->y >= 0 && (uint32_t)rect->y + h > v->size.css_h) h = (uint32_t)rect->y < v->size.css_h ? v->size.css_h - (uint32_t)rect->y : 0;
-        char clip[160];
-        // The clip is the document's, not the view's.
-        snprintf(clip, sizeof clip, R"(,"clip":{"x":%d,"y":%d,"width":%u,"height":%u,"scale":1})", rect->x, rect->y, rect->w, h);
-        args += clip;
-    }
-    return args + "}";
+// Takes a PNG of `rect` of what the view shows; empty when that fails. Scripts sent before it have run.
+static void capture(uint32_t vid, const WebRect &rect, std::function<void(std::vector<uint8_t>)> then) {
+    View *v = view_of(vid);
+    if (!v) return then({});
+    auto shot = [then](bool ok, const wchar_t *json) { then(ok ? image_of(json) : std::vector<uint8_t>()); };
+    if (!rect.w) return cdp(v, L"Page.captureScreenshot", R"({"format":"png","optimizeForSpeed":true})", shot);
+    uint32_t top = rect.y > 0 ? (uint32_t)rect.y : 0, h = rect.h;
+    if (top + h > v->size.css_h) h = top < v->size.css_h ? v->size.css_h - top : 0;
+    // The protocol wants the rectangle's place in the document.
+    cdp(v, L"Runtime.evaluate", R"({"returnByValue":true,"expression":"[visualViewport.pageLeft, visualViewport.pageTop]"})", [=](bool ok, const wchar_t *json) {
+        View *view = view_of(vid);
+        Json j = json_of(json);
+        const Json &at = j["result"]["value"];
+        if (!ok || !view || at.kids.size() != 2) return then({});
+        char args[256];
+        snprintf(args, sizeof args, R"({"format":"png","optimizeForSpeed":true,"clip":{"x":%.3f,"y":%.3f,"width":%u,"height":%u,"scale":1}})",
+                 at.kids[0].second.number + rect.x, at.kids[1].second.number + rect.y, rect.w, h);
+        cdp(view, L"Page.captureScreenshot", args, shot);
+    });
 }
 
 int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t cap, WebFrameInfo *out) {
@@ -1191,8 +1199,8 @@ int32_t web_snapshot(uint32_t vid, const WebRect *rect, uint8_t *rgba, size_t ca
         std::vector<uint8_t> image;
     };
     auto s = std::make_shared<Shot>();
-    cdp(v, L"Page.captureScreenshot", capture_args(v, rect), [s](bool ok, const wchar_t *json) {
-        if (ok) s->image = image_of(json);
+    capture(vid, *rect, [s](std::vector<uint8_t> image) {
+        s->image = std::move(image);
         s->done = true;
     });
     if (!win_run_until(s->done, 5000)) return -2;
@@ -1291,10 +1299,9 @@ static void peek_run(const std::shared_ptr<Peek> &k, const std::string &before, 
                 peek_taken(k);
             });
         };
-        View *v = view_of(k->vid);
-        if (!k->error.empty() || !v) return last();
-        cdp(v, L"Page.captureScreenshot", capture_args(v, &rect), [=](bool fine, const wchar_t *answer) {
-            if (fine) k->image = image_of(answer);
+        if (!k->error.empty()) return last();
+        capture(k->vid, rect, [=](std::vector<uint8_t> image) {
+            k->image = std::move(image);
             if (k->image.empty()) k->error = "no snapshot";
             last();
         });
