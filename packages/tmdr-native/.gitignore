@@ -1,6 +1,5 @@
 build
 gen
-.blood
 npm/*/tmdr
 npm/*/LICENSE
 npm/*/THIRD-PARTY-NOTICES.md

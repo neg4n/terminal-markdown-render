@@ -27,15 +27,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 
-[profile.dev.package.tmdr]
-# Only `main` lives there. With debug info, kache gives the binary a .dSYM and cargo links to it, and `blood test`
-# refuses a package folder that holds a symbolic link. Can go with the Blood files.
-debug = false
-
 [profile.release]
 # The crash handler of shim/posix.c gives the terminal back on SIGABRT.
 panic = "abort"
-# Arithmetic that overflows stops the program, as it does in the Blood build.
+# Arithmetic that overflows stops the program.
 overflow-checks = true
 lto = "thin"
 codegen-units = 1
