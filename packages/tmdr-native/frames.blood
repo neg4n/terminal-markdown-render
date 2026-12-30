@@ -7,6 +7,8 @@
 ///   that changed go up, as one image. The snapshot is of the whole pane, or of the rows the page says changed when it
 ///   knows them (a "part" frame: hover, a popover, a scroller inside the page). The trailing snapshot 100 ms after the last change is one too, and
 ///   corrects whatever a scroll frame trusted that was not so.
+/// - An animated image changes with no word from the page. While one plays on the screen and nothing else happens, its
+///   rows are a part frame at its own pace (film_waits).
 /// - Inside tmux (Unicode placeholders) and with TMDR_FLAT=1 every frame is one whole image (flat_frame).
 ///
 /// TMDR_VERIFY_BANDS=1 keeps a copy of every image, composes the bands after each diff frame and compares them with
@@ -55,6 +57,15 @@ pub fn App.reset_bands(mut app: App) {
     app.screen.sprite.hash = 0
 }
 
+/// The bytes that the images of an animated image may still grow by. Rows taken ahead leave them free, or every frame of
+/// it would push out a strip and every strip would be taken again.
+pub fn App.film_reserve(app: App) -> u64 {
+    let pane = CssRows { y0: app.screen.sy, y1: app.screen.sy + app.page_size.css_h.to_f64() }
+    let rows = app.screen.film.rows.shared(pane)
+    if rows.none() { return 0 }
+    (FILM_BANDS - 1) * app.screen.bands.w.to_u64() * 4 * ((rows.y1 - rows.y0) * app.whole_scale().to_f64()).ceil().to_u64()
+}
+
 pub fn App.cache_budget(app: App) -> u64 {
     CACHE_PANES * app.screen.bands.w.to_u64() * app.screen.bands.h.to_u64() * 4
 }
@@ -71,6 +82,7 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
     if app.screen.stand_in && app.screen.size_wait_since == 0.0 { app.screen.size_wait_since = now }
     if app.waits_for_size(now) { return }
     if app.screen.presenter.busy(now) { return }
+    app.screen.film.rest(now)
     let late = app.screen.trailing && now - app.screen.last_dirt >= TRAILING_MS
     let lost = app.screen.presenter.lost
     // A lost frame goes once more, unless the page changed since and the next frame is a new one anyway. The trailing
@@ -78,7 +90,13 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
     let resend = lost && !app.screen.dirty
     app.screen.presenter.lost = false
     let moved = app.screen.painted && (app.screen.sy != app.screen.snap_sy || app.screen.sx != app.screen.snap_sx)
-    if !app.screen.dirty && !late && !resend && !moved { return }
+    // Nothing asks for a frame: an animated image may show its next one.
+    let look = !app.screen.dirty && !late && !resend && !moved
+    if look && !(app.film_waits(now) && now >= app.screen.film.next) { return }
+    if look {
+        app.film_frame(now)
+        return
+    }
     if resend && app.debug { print_err("tmdr: no ack for the last frame, sending it again") }
     // A snapshot taken TRAILING_MS after the last dirt is the trailing one, whatever else asked for it.
     if late { app.screen.trailing = false }
@@ -102,6 +120,27 @@ pub fn App.frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys
     let rows: Option<Run> = .None
     if !late && !lost && !app.screen.change && !moved && app.offset_known() { rows = app.part_run() }
     app.diff_frame(now, kind, resend, rows)
+}
+
+/// Whether an animated image plays on the screen and nothing else is going on: the page was left alone for as long as a
+/// settle takes, and the terminal takes what it is sent.
+pub fn App.film_waits(app: App, now: f64) -> bool {
+    let s = app.screen
+    s.film.plays(now) && s.painted && !s.held && !s.dirty && !s.trailing && s.wheel_pending == 0 && s.presenter.misses == 0 && s.term.probe == .Supported
+}
+
+/// A frame of the rows of the animated images, sent if they changed. Rows of the image that the terminal keeps for a
+/// scroll stay, as an older frame of it: the settle after the scroll puts them right.
+priv fn App.film_frame(mut app: App, now: f64) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
+    app.screen.film.looked = now
+    if app.screen.presenter.cells || app.screen.flat {
+        app.flat_frame(now, false, false)
+    } else {
+        let rows = app.screen.film.rows
+        app.screen.part_pane = CssRows { y0: rows.y0 - app.screen.sy, y1: rows.y1 - app.screen.sy }
+        app.diff_frame(now, "film", false, app.part_run())
+    }
+    if app.screen.presenter.ack != 0 { app.screen.film.changed = now } else { app.screen.film.rest(Web.now_ms()) }
 }
 
 /// The pane rows that changed, when that is known and the frame can be made of them alone: whole CSS pixels, the
@@ -244,6 +283,12 @@ priv fn App.scroll_frame(mut app: App, now: f64) -> bool needs { Web, Plat, std.
     true
 }
 
+/// What of a snapshot goes up.
+priv fn App.plan_rows(app: App, kind: str, part: Option<Run>, hashes: Vec<u64>, masked: Vec<u64>) -> (Vec<Band>, Vec<Run>) {
+    if kind == "film" { if part is .Some(r) { return app.screen.bands.plan_film(hashes, masked, r) } }
+    app.screen.bands.plan_diff(hashes, masked)
+}
+
 /// A snapshot, compared row by row with what the terminal shows: the rows that changed go up as one image. `part`: only
 /// of those pane rows, the rest being as the terminal shows it.
 priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: Option<Run>) needs { Web, Plat, std.sys.Env, std.sys.Stdio } {
@@ -320,7 +365,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
         }
         hashes = all
         masked = all_masked
-        let (kept, runs) = app.screen.bands.plan_diff(hashes, masked)
+        let (kept, runs) = app.plan_rows(kind0, part, hashes, masked)
         if kept.len() + runs.len() > MAX_BANDS {
             // No room for more bands, and no snapshot of the rest: the whole pane then.
             app.screen.presenter.rgba = rgba
@@ -351,7 +396,7 @@ priv fn App.diff_frame(mut app: App, now: f64, kind0: str, resend: bool, part: O
         }
     }
     if app.screen.verify && app.screen.bands.valid && whole_view && known { app.verify_bands("before-$kind", hashes) }
-    let (kept0, runs0) = app.screen.bands.plan_diff(hashes, masked)
+    let (kept0, runs0) = app.plan_rows(kind0, part, hashes, masked)
     let kept = kept0
     let runs = runs0
     app.screen.snap_sx = sx

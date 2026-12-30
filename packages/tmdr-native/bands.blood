@@ -19,6 +19,8 @@ namespace tmdr
 pub const MAX_BANDS: u64 = 24
 /// More than this at the settle and the thinnest neighbours are joined, so the next changes find room.
 pub const SETTLED_BANDS: u64 = 12
+/// The most bands an animated image is shown with.
+pub const FILM_BANDS: u64 = 3
 /// Changed runs this close join into one, so a frame of many small changes makes few bands.
 pub const JOIN_ROWS: u32 = 8
 /// Image ids of bands start here, away from the probes', the flat frames' (1, 2) and tmux's (16 to 255).
@@ -353,6 +355,17 @@ pub fn Bands.plan_diff(b: Bands, hashes: Vec<u64>, masked: Vec<u64>) -> (Vec<Ban
     (b.clip_out(runs), runs)
 }
 
+/// plan_diff for the pane rows `film` of an animated image, whose every frame changes others. When its rows would come
+/// from more than FILM_BANDS images they all come new: each of those images takes the terminal the room of a frame.
+pub fn Bands.plan_film(b: Bands, hashes: Vec<u64>, masked: Vec<u64>, film: Run) -> (Vec<Band>, Vec<Run>) {
+    let (kept, runs) = b.plan_diff(hashes, masked)
+    if runs.is_empty() { return (kept, runs) }
+    let n = runs.len()
+    for band in kept { if band.dst < film.row + film.h && film.row < band.dst + band.h { n += 1 } }
+    if n <= FILM_BANDS { return (kept, runs) }
+    (b.clip_out([film]), [film])
+}
+
 /// Pane row `r`'s hash as the front keeps it: masked in the sprite's rows.
 pub fn Bands.row_hash(b: Bands, hashes: Vec<u64>, masked: Vec<u64>, r: u32) -> u64 {
     if b.masked_row(r) { masked[r.to_u64()] } else { hashes[r.to_u64()] }
@@ -642,6 +655,27 @@ test "a diff keeps the rows that hash the same and joins close changes" {
     assert none.is_empty()
     assert same.len() == 1
     assert same[0].place != 0
+}
+
+test "an animated image that would need many bands comes whole, without the rows around it" {
+    let b = test_bands(100, 0)
+    let id = b.new_image_id()
+    b.add_image(id, 100, move run_segs([Run { row: 0, h: 100 }], 0, 0), move hashes_of(0, 100), move hashes_of(0, 100))
+    let _ = b.commit([Band { img: id, place: 0, src: 0, dst: 0, h: 100 }], 0, 1000000)
+    let film = Run { row: 20, h: 60 }
+    let now = hashes_of(0, 100)
+    now[30] = 7
+    let (_, one) = b.plan_film(now, now, film)
+    assert one == [Run { row: 30, h: 1 }]
+    now[60] = 7
+    let (kept, runs) = b.plan_film(now, now, film)
+    assert runs == [film]
+    assert kept.len() == 2
+    assert kept[0] == Band { img: id, place: 0, src: 0, dst: 0, h: 20 }
+    assert kept[1] == Band { img: id, place: 0, src: 80, dst: 80, h: 20 }
+    // The same hashes: nothing goes up.
+    let (_, none) = b.plan_film(hashes_of(0, 100), hashes_of(0, 100), film)
+    assert none.is_empty()
 }
 
 test "images no band shows go when over the budget, and at once when the page changed" {
