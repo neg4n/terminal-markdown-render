@@ -2,7 +2,7 @@
 
 ## Layout
 
-The repository is a pnpm workspace. The root is the `terminal-markdown-render` package: the launcher (`src/bin.ts`), the Pixel renderer, and the TypeScript both renderers use. [`packages/tmdr-native`](packages/tmdr-native/README.md) is the native renderer, written in Blood, with one npm package per system in its `npm/` folder. A changeset names the package it is for, and each has its own version.
+The repository is a pnpm workspace. The root is the `terminal-markdown-render` package: the launcher (`src/bin.ts`), the Pixel renderer, and the TypeScript both renderers use. [`packages/tmdr-native`](packages/tmdr-native/README.md) is the native renderer, written in Rust, with one npm package per system in its `npm/` folder. A changeset names the package it is for, and each has its own version.
 
 ## Testing
 
