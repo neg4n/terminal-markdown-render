@@ -447,9 +447,9 @@ test "the page URL of a path" {
 
 priv fn describe(ev: WebEvent) -> str {
     match ev {
-        .Call { call, sync, json, .. } => "call $call sync=$sync ${json[0..std.num.min(json.len(), 200)]}"
+        .Call { call, sync, json, .. } => "call $call sync=$sync ${json[0..json.floor_char_boundary(200)]}"
         .PageSaid { json, .. } => "page said $json"
-        .Evaluated { request, ok, json } => "evaluated $request ok=$ok ${json[0..std.num.min(json.len(), 200)]}"
+        .Evaluated { request, ok, json } => "evaluated $request ok=$ok ${json[0..json.floor_char_boundary(200)]}"
         .Request { view, task, url } => "request view=$view task=$task $url"
         .RequestStopped { task } => "request stopped $task"
         .NavAsked { view, url, .. } => "nav asked view=$view $url"

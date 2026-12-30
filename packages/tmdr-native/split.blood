@@ -177,7 +177,7 @@ pub fn js_truthy(v: Option<str>) -> bool {
 pub fn json_parse_message(text: str) -> str {
     let trimmed = std.text.trim(text)
     if trimmed.is_empty() { return "Unexpected end of JSON input" }
-    "Unexpected token '${trimmed[0..1]}', \"$text\" is not valid JSON"
+    "Unexpected token '${trimmed[0..std.text.decode_char(trimmed, 0).len]}', \"$text\" is not valid JSON"
 }
 
 /// pixel's shellQuote: words of safe characters as they are, the rest in single quotes.
@@ -395,4 +395,9 @@ test "string values of a key" {
     let text = "{\n  \"blocks\": [\n    {\n      \"block_id\": \"block:a\",\n      \"x\": 1\n    },\n    {\"block_id\":\"block:b\"}\n  ]\n}"
     assert json_strings_of(text, "block_id") == ["block:a", "block:b"]
     assert json_strings_of(text, "nope").is_empty()
+}
+
+test "JSON.parse's message names a whole character" {
+    assert json_parse_message("  oops") == "Unexpected token 'o', \"  oops\" is not valid JSON"
+    assert json_parse_message("żle") == "Unexpected token 'ż', \"żle\" is not valid JSON"
 }

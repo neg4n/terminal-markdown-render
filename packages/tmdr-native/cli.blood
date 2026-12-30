@@ -76,8 +76,8 @@ pub fn parse_command_line(args: Vec<str>) -> CommandLine fails { ArgsError } {
             fail unknown_option(name)
         }
         if a.starts_with("-") && a.len() > 1 {
-            for j in 1..a.len() {
-                let letter: str = a[j..j + 1].clone()
+            for c in a[1..].chars() {
+                let letter = std.text.from_scalar(c)
                 if letter != "h" { fail unknown_option("-$letter") }
                 cl.help = true
             }
@@ -150,6 +150,7 @@ test "parseArgs messages" {
     let m2 = args_message(["-x"])
     assert m2 == "Unknown option '-x'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-x\""
     let m3 = args_message(["--help=1"])
+    assert args_message(["-é"]).starts_with("Unknown option '-é'.")
     assert m3 == "Option '-h, --help' does not take an argument"
     let m4 = args_message(["--size", "-1"])
     assert m4.starts_with("Option '--size' argument is ambiguous.")
