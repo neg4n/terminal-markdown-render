@@ -1,0 +1,32 @@
+[package]
+name = "tmdr-sys"
+description = "tmdr's native modules (shim/) behind safe Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# The C and Objective-C sources live beside the workspace, in shim/.
+links = "tmdr_shim"
+
+[lints]
+workspace = true
+
+[dependencies]
+tmdr-core.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+bindgen.workspace = true
+serde_json.workspace = true
+
+[[test]]
+name = "smoke"
+# AppKit wants the main thread, which libtest does not give a test.
+harness = false
+
+[[test]]
+name = "system"
+harness = false
