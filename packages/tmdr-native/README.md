@@ -195,6 +195,11 @@ Keyboard and paste:
 - A paste whose end never comes holds back all later input. It has no size limit.
 - With Kitty's keyboard protocol, only 0 and enter of the number pad work.
 
+Scrolling:
+
+- When a page gets much shorter while it scrolls, two frames in a row can show rows from before and after the change. The
+  frame after them is right. `PROPTEST_CASES` with a large number finds such a case now and then.
+
 Engine and editors:
 
 - When the engine's process ends and a new one starts, the editors' socket stays open. The new engine cannot listen on it,

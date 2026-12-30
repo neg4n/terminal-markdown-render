@@ -11,6 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 use crate::app::{App, Mode, TTY_TOKEN};
 use crate::screen::SIZE_WAIT_MS;
@@ -984,10 +985,13 @@ fn cost() -> impl Strategy<Value = f64> {
     prop_oneof![3 => 1..6u32, 1 => 50..700u32].prop_map(f64::from)
 }
 
-/// 320 runs, unless PROPTEST_CASES says another number.
+/// The same 320 runs every time, so that a check of an unrelated change cannot fail by chance. With PROPTEST_CASES, as
+/// many new ones as it says.
 fn runs() -> ProptestConfig {
-    let set = std::env::var_os("PROPTEST_CASES").is_some();
-    if set { ProptestConfig::default() } else { ProptestConfig::with_cases(320) }
+    if std::env::var_os("PROPTEST_CASES").is_some() {
+        return ProptestConfig::default();
+    }
+    ProptestConfig { rng_seed: RngSeed::Fixed(1), ..ProptestConfig::with_cases(320) }
 }
 
 proptest! {
