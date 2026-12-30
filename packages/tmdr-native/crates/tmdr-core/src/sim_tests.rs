@@ -906,7 +906,6 @@ fn play(acts: &[Act], costs: &[f64]) {
 }
 
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_scroll_down_and_back_up_shows_the_page() {
     let acts: Vec<Act> =
         [2, 2, 2, 2, -2, -2, -2].into_iter().flat_map(|ticks| [Act::Wheel { ticks }, Act::Wait { ms: 60 }]).collect();
@@ -916,7 +915,6 @@ fn a_scroll_down_and_back_up_shows_the_page() {
 // A snapshot falls due while the page still owes the answer to the first wheel call, which says where it scrolled to.
 // The page takes the snapshot after that scroll, so its rows are not those of the offset the runtime knows.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_snapshot_at_an_offset_the_page_has_not_told_leaves_no_rows_for_a_later_scroll() {
     let mut acts = vec![Act::Point { row: 3 }, Act::Wait { ms: 30 }, Act::Wheel { ticks: 2 }, Act::Wait { ms: 600 }];
     acts.extend(
@@ -943,7 +941,6 @@ const SCROLLED_SOON_AFTER_A_CHANGE: [Act; 6] = [
 
 // The runtime draws the tick as a scroll of the page, with a strip of rows it took from a page that had not moved.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_tick_that_scrolls_a_box_in_the_page_leaves_no_rows_for_a_later_scroll() {
     let mut acts = SCROLLED_SOON_AFTER_A_CHANGE.to_vec();
     acts.extend([Act::WheelAt { row: 10, ticks: 2 }, Act::Wait { ms: 20 }]);
@@ -953,7 +950,6 @@ fn a_tick_that_scrolls_a_box_in_the_page_leaves_no_rows_for_a_later_scroll() {
 
 // A tick of a whole pane reuses no rows, so its one snapshot shows the page where it stayed.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_tick_of_a_whole_pane_that_scrolls_a_box_in_the_page_leaves_no_rows_for_a_later_scroll() {
     let mut acts = SCROLLED_SOON_AFTER_A_CHANGE.to_vec();
     acts.extend([Act::WheelAt { row: 10, ticks: 4 }, Act::Wait { ms: 20 }]);
@@ -963,7 +959,6 @@ fn a_tick_of_a_whole_pane_that_scrolls_a_box_in_the_page_leaves_no_rows_for_a_la
 
 // The page got shorter and has not painted yet, so the runtime still counts on its old length.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_tick_past_the_end_of_a_page_that_got_shorter_leaves_no_rows_for_the_next_frame() {
     let mut acts = SCROLLED_SOON_AFTER_A_CHANGE.to_vec();
     acts.extend([Act::Edit { rows: SHORT }, Act::Wait { ms: 3 }]);
@@ -999,7 +994,6 @@ proptest! {
     #![proptest_config(runs())]
 
     #[test]
-    #[ignore = "needs app and run_loop"]
     fn whatever_is_done_and_however_slow_the_page_is_every_frame_is_one_piece_of_the_page(
         steps in prop::collection::vec(step(), 2..14),
         costs in prop::collection::vec(cost(), 1..9),
@@ -1034,7 +1028,6 @@ fn idle(film: Clip, scroll: i64) -> Idle {
 
 // The page says nothing when an animated image shows its next frame.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn an_animated_image_in_view_moves_by_itself() {
     let film = idle(Clip::Endless, 0);
     // A hundred frames of the film.
@@ -1043,14 +1036,12 @@ fn an_animated_image_in_view_moves_by_itself() {
 }
 
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_page_with_no_animated_image_in_view_is_left_alone() {
     assert_eq!(idle(Clip::None, 0), Idle { frames: 0, asks: 0 });
     assert_eq!(idle(Clip::Endless, 10), Idle { frames: 0, asks: 0 });
 }
 
 #[test]
-#[ignore = "needs app and run_loop"]
 fn an_animated_image_that_has_ended_is_left_alone() {
     assert_eq!(idle(Clip::Once, 0), Idle { frames: 0, asks: 0 });
 }
@@ -1071,7 +1062,6 @@ fn asked_in_scroll(film: Clip) -> usize {
 
 // Its frames wait until the page is left alone, so none is in the way of a tick.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn an_animated_image_takes_no_turn_while_the_page_scrolls() {
     // One look may come before the first tick.
     assert!(asked_in_scroll(Clip::Endless) <= asked_in_scroll(Clip::None) + 1);
@@ -1079,7 +1069,6 @@ fn an_animated_image_takes_no_turn_while_the_page_scrolls() {
 
 // The view is an empty white page until the document is in it.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_wheel_tick_before_the_page_has_painted_shows_nothing() {
     let stage = Stage::in_rex(OWN_SIZE);
     let mut app = stage.started();
@@ -1094,7 +1083,6 @@ fn a_wheel_tick_before_the_page_has_painted_shows_nothing() {
 }
 
 #[test]
-#[ignore = "needs app and run_loop"]
 fn the_first_frame_in_a_new_rex_pane_waits_for_the_panes_own_size() {
     let stage = Stage::in_rex(STAND_IN);
     let mut app = stage.started();
@@ -1108,7 +1096,6 @@ fn the_first_frame_in_a_new_rex_pane_waits_for_the_panes_own_size() {
 }
 
 #[test]
-#[ignore = "needs app and run_loop"]
 fn a_rex_pane_that_keeps_its_first_size_is_shown_all_the_same() {
     let stage = Stage::in_rex(STAND_IN);
     let mut app = stage.started();
@@ -1119,7 +1106,6 @@ fn a_rex_pane_that_keeps_its_first_size_is_shown_all_the_same() {
 
 // Terminals report a change between light and dark, and say nothing when one dark theme replaces another.
 #[test]
-#[ignore = "needs app and run_loop"]
 fn focus_asks_for_the_colours_again() {
     let stage = Stage::in_rex(OWN_SIZE);
     stage.sim().background = Some("rgb:1414/1414/1414");

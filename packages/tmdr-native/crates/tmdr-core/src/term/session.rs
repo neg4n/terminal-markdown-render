@@ -350,7 +350,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs frames::present::cells_reset"]
     fn inside_tmux_the_graphics_queries_go_first_and_through_it() {
         let mut fake = Fake::default();
         fake.env.insert("TMUX", "/tmp/tmux");
