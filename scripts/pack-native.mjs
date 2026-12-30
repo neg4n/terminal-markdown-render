@@ -24,7 +24,7 @@ run(process.execPath, [path.join(root, "scripts", "build-native-binary.mjs"), pa
 fs.copyFileSync(path.join(root, "LICENSE"), path.join(target, "LICENSE"));
 let crates;
 try {
-  crates = read("cargo-about", ["generate", "--locked", "about.hbs"]);
+  crates = read("cargo-about", ["generate", "--locked", "--fail", "about.hbs"]);
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
   throw new Error("cargo-about is not installed. It lists the licences of the Rust crates: cargo install --locked cargo-about");
