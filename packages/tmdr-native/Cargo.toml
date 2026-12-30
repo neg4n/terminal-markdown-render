@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/tmdr-sys", "crates/tmdr-core"]
+members = ["crates/tmdr-sys", "crates/tmdr-core", "crates/tmdr"]
 
 [workspace.package]
 version = "0.1.0"
@@ -26,6 +26,11 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[profile.dev.package.tmdr]
+# Only `main` lives there. With debug info, kache gives the binary a .dSYM and cargo links to it, and `blood test`
+# refuses a package folder that holds a symbolic link. Can go with the Blood files.
+debug = false
 
 [profile.release]
 # The crash handler of shim/posix.c gives the terminal back on SIGABRT.

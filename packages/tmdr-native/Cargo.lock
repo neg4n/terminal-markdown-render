@@ -555,6 +555,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tmdr"
+version = "0.1.0"
+dependencies = [
+ "tmdr-core",
+ "tmdr-sys",
+]
+
+[[package]]
 name = "tmdr-core"
 version = "0.1.0"
 dependencies = [
