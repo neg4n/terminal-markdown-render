@@ -2,7 +2,7 @@
 
 `web.h` and `plat.h` on Windows, and a harness that drives them. No tmdr for Windows exists yet.
 
-**Nothing here has run on Windows.** GitHub started no job for the workflow while this was written. A cross-compiler accepts the code; MSVC has not seen it. Expect to fix things on the first run.
+**Nothing here has run on Windows.** GitHub started no job for the workflow while this was written. A cross-compiler accepts the shim and the harness. MSVC has not seen them, and no compiler has seen `probe.cpp`. Expect to fix things on the first run.
 
 | File | What it is |
 | --- | --- |
