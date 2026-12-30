@@ -1,6 +1,8 @@
 //! What the program needs of the world outside it, as traits: tmdr-sys and the binary implement them on the real
 //! system, and the tests put a simulated one in their place.
 
+#[cfg(test)]
+pub mod fake;
 pub mod plat;
 pub mod web;
 
