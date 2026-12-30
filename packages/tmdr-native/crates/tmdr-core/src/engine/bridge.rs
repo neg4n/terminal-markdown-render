@@ -1,13 +1,13 @@
 //! The engine's calls (Calls and SyncCalls of protocol.ts), each answered here.
 
-#![expect(unused_variables, reason = "not ported yet")]
-
 use std::borrow::Cow;
 
-use super::json::BadCall;
-use crate::app::App;
-use crate::hostfs::FsFailure;
-use crate::sys::CallId;
+use super::json::{BadCall, jbool, jstr, jstrs, parse_call};
+use super::selftest::selftest_editor;
+use crate::app::{App, Awaiting, Mode, WorkerId, WorkerState};
+use crate::hostfs::{FsFailure, WatchId, WatchKind, fs_exists, fs_mkdir, fs_readdir, fs_realpath, fs_stat, fs_unlink};
+use crate::syncsock::ClientId;
+use crate::sys::{CallId, Eval, NavId, TaskId, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -190,7 +190,158 @@ impl From<FsFailure> for Reply {
 
 /// Answers one call from the engine now, or remembers it until the page, a worker or the terminal answers.
 pub fn answer(app: &mut App<'_>, call: CallId, json: &str) {
-    todo!("bridge.blood answer")
+    let reply = answer_call(app, call, json).unwrap_or_else(|refused| refused);
+    match &reply {
+        Reply::Ok(result) => app.sys.web.reply(call, Ok(result)),
+        Reply::Err(message) => app.sys.web.reply(call, Err(message)),
+        Reply::Later => {}
+    }
+}
+
+/// The reply; as the error, one that a bad call or a failed file operation cut short.
+fn answer_call(app: &mut App<'_>, call: CallId, json: &str) -> Result<Reply, Reply> {
+    let m = parse_call(json)?;
+    let Some(op) = op_of(&m.op) else { return Err(Reply::Err(format!("tmdr: no such call: {}", m.op))) };
+    let (web, plat) = (app.sys.web, app.sys.plat);
+    let no_page = || Reply::Err("tmdr: no page view".to_owned());
+    match op {
+        Op::Ready => {
+            app.ready_call = Some(call);
+            app.answer_ready();
+            return Ok(Reply::Later);
+        }
+        // The events held since start-up go out at the end of this turn, in order.
+        Op::Listening => app.engine_ready = true,
+        Op::Log => app.log(&m.str_arg(0)?),
+        Op::Quit => app.exit = Some(m.u64_arg(0)? as u8),
+        Op::DumpWrite => {
+            let html = m.str_arg(0)?;
+            if app.mode == Mode::Dump {
+                // The exit code comes with the engine's quit call: 1 for a notice page.
+                app.sys.stdio.print_out(&html);
+            } else {
+                app.dumped = html;
+            }
+        }
+        Op::FsStat | Op::FsStatSync => return Ok(Reply::Ok(fs_stat(plat, &m.str_arg(0)?, true)?.json().into())),
+        Op::FsLstat => return Ok(Reply::Ok(fs_stat(plat, &m.str_arg(0)?, false)?.json().into())),
+        Op::FsWatchDir => {
+            let (id, path) = (WatchId(m.u64_arg(0)? as u32), m.str_arg(1)?);
+            app.watches.add(plat, id, WatchKind::Dir, &path, 0.0, web.now_ms());
+        }
+        Op::FsWatchFile => {
+            let interval = if m.args.len() > 2 { m.num_arg(2)? } else { 100.0 };
+            let (id, path) = (WatchId(m.u64_arg(0)? as u32), m.str_arg(1)?);
+            app.watches.add(plat, id, WatchKind::File, &path, interval.max(5.0), web.now_ms());
+        }
+        Op::FsUnwatch => app.watches.remove(plat, WatchId(m.u64_arg(0)? as u32)),
+        Op::PageEval => {
+            let page = app.page.ok_or_else(no_page)?;
+            let request = app.await_reply(Awaiting::Engine(call));
+            web.eval(page, World::Isolated, Eval::Answer, &m.str_arg(0)?, request);
+            return Ok(Reply::Later);
+        }
+        Op::PageLoad => {
+            let page = app.page.ok_or_else(no_page)?;
+            app.hold_frames();
+            web.load_url(page, &m.str_arg(0)?);
+        }
+        Op::PageReload => {
+            if let Some(page) = app.page {
+                app.hold_frames();
+                web.reload(page);
+            }
+        }
+        Op::PageGoTo => {
+            let went = match app.page {
+                Some(page) => web.go_to(page, m.u64_arg(0)? as u32),
+                None => false,
+            };
+            if !went {
+                return Err(Reply::Err(format!("tmdr: no history entry {}", m.raw(0))));
+            }
+            app.hold_frames();
+        }
+        // Ordered after the engine's page.eval calls for the same document (its tabs), so the next snapshot, which
+        // WebKit takes after those scripts ran, shows the document as it is meant to be seen.
+        Op::PagePresent => app.present_page(),
+        Op::NavDecide => web.decide(NavId(m.u64_arg(0)?), m.bool_arg(1)?),
+        Op::ServeHtml => {
+            let task = TaskId(m.u64_arg(0)?);
+            let status = m.u64_arg(1)? as u32;
+            web.respond(task, status, m.raw(2), &m.str_arg(3)?);
+        }
+        Op::ServeFile => web.respond_file(TaskId(m.u64_arg(0)?), &m.str_arg(1)?),
+        Op::ServeStopped => web.respond(TaskId(m.u64_arg(0)?), 404, "{}", ""),
+        Op::WorkerOpen => return Ok(app.open_worker(WorkerId(m.u64_arg(0)? as u32), &m.str_arg(1)?, call)),
+        Op::WorkerEval => {
+            let id = WorkerId(m.u64_arg(0)? as u32);
+            let Some(w) = app.workers.get(&id) else { return Err(Reply::Err(format!("tmdr: no worker {id}"))) };
+            if w.state != WorkerState::Ready {
+                return Err(Reply::Err(format!("tmdr: worker {id} is not ready")));
+            }
+            let view = w.view;
+            let request = app.await_reply(Awaiting::Engine(call));
+            web.eval(view, World::Page, Eval::Answer, &m.str_arg(1)?, request);
+            return Ok(Reply::Later);
+        }
+        Op::WorkerClose => app.close_worker(WorkerId(m.u64_arg(0)? as u32)),
+        Op::SyncListen => {
+            let path = m.str_arg(0)?;
+            if let Err(errno) = app.sync.listen(plat, web, &path) {
+                return Err(FsFailure { errno, syscall: "listen", path }.into());
+            }
+            if app.mode == Mode::Selftest {
+                app.test_client = selftest_editor(plat, &path);
+            }
+        }
+        Op::SyncSend => {
+            let client = if m.raw(0) == "null" { None } else { Some(ClientId(m.u64_arg(0)? as u32)) };
+            app.sync.send(plat, web, client, &m.str_arg(1)?, &mut app.tells);
+        }
+        Op::SyncDrop => app.sync.drop_client(plat, web, ClientId(m.u64_arg(0)? as u32), &mut app.tells),
+        Op::SyncClose => app.sync.close(plat, web, &mut app.tells),
+        Op::KeysTable => app.keys.replace(m.raw(0)).map_err(|why| Reply::Err(why.to_string()))?,
+        Op::SchemeSet => {
+            app.dark = m.str_arg(0)? == "dark";
+            if let Some(page) = app.page {
+                web.set_dark(page, app.dark);
+            }
+        }
+        Op::TitleSet => app.set_title(&m.str_arg(0)?),
+        Op::ClipboardWrite => app.copy_text(&m.str_arg(0)?),
+        Op::OpenExternal => {
+            let url = m.str_arg(0)?;
+            if app.mode == Mode::Selftest {
+                app.log(&format!("open.external {url}"));
+            } else if plat.open_url(&url).is_err() {
+                return Err(Reply::Err(format!("tmdr: could not open {url}")));
+            }
+        }
+        Op::OpenReveal => {
+            let path = m.str_arg(0)?;
+            if app.mode == Mode::Selftest {
+                app.log(&format!("open.reveal {path}"));
+            } else {
+                let _ = plat.reveal(&path);
+            }
+        }
+        Op::FsExists => return Ok(Reply::Ok(jbool(fs_exists(plat, &m.str_arg(0)?)).into())),
+        Op::FsRealpath => return Ok(Reply::Ok(jstr(&fs_realpath(plat, &m.str_arg(0)?)?).into())),
+        Op::FsReaddir => return Ok(Reply::Ok(jstrs(&fs_readdir(plat, &m.str_arg(0)?)?).into())),
+        Op::FsMkdir => {
+            let mode = if m.args.len() > 1 { m.u64_arg(1)? as u32 } else { 0o777 };
+            fs_mkdir(plat, &m.str_arg(0)?, mode)?;
+        }
+        Op::FsUnlink => fs_unlink(plat, &m.str_arg(0)?)?,
+        Op::HistoryGet => return Ok(Reply::Ok(app.history_json().into())),
+        Op::ProcAlive => {
+            let pid = m.num_arg(0)?;
+            let alive = (1.0..2147483647.0).contains(&pid) && plat.alive(pid as i32);
+            return Ok(Reply::Ok(jbool(alive).into()));
+        }
+    }
+    Ok(Reply::NULL)
 }
 
 #[cfg(test)]
