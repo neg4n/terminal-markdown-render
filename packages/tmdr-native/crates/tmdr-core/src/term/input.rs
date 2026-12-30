@@ -604,10 +604,6 @@ mod tests {
         assert_eq!(inputs.last(), Some(&Input::DeviceAttrs));
     }
 
-    // What the decoder of the Blood build answered for the same bytes.
-    #[test]
-    fn odd_input_as_blood_reads_it() {}
-
     #[test]
     fn a_sequence_without_an_end_is_dropped_at_its_limit() {
         let csi = |digits| [b"\x1b[".as_slice(), &vec![b'1'; digits]].concat();

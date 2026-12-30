@@ -1,4 +1,4 @@
-//! Text as the Blood build writes and reads it, where Rust's own functions differ or the choice is easy to get wrong.
+//! Text where Rust's own functions do something else than tmdr needs, or the choice is easy to get wrong.
 
 /// A float in text: `1.0`, `0.5`, `1e16`, `1.5e-7`, `NaN`. The page scripts, the perf log and the JSON all get this
 /// form, so floats are never written with `{}`, which leaves out the `.0`.
@@ -57,7 +57,6 @@ pub fn head(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
 
-    // Every expectation here was printed by the Blood toolchain the renderer is built with (0.0.23).
     #[test]
     fn floats() {
         let printed = [

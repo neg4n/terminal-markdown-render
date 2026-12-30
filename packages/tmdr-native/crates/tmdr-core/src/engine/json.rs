@@ -326,9 +326,8 @@ mod tests {
         assert_eq!(m.str_arg(2).unwrap_err().to_string(), "o: argument 2 is missing");
     }
 
-    // What std.json.Cursor of the Blood build answered for the same texts.
     #[test]
-    fn fields_as_blood_read_them() {
+    fn fields_and_strings_of_odd_texts() {
         let object = r#"{"a":[1,{"k":2}],"k":"z","k":"y","n":1.5e2,"no":null,"t":true}"#;
         assert_eq!(json_field_str(object, "k"), "z");
         assert_eq!(json_field_f64(object, "n", 7.0), 150.0);

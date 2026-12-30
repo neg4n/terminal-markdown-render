@@ -1,5 +1,5 @@
 // web.h on macOS: WKWebView views in windows that claim to be key and visible, driven from one run loop.
-// Every delegate callback queues a WebEvent (events.c) and stops the run loop; Blood drains the queue after web_wait.
+// Every delegate callback queues a WebEvent (events.c) and stops the run loop; the runtime drains the queue after web_wait.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
@@ -676,7 +676,7 @@ void web_pointer(uint32_t vid, const WebPointer *p) {
     }
 }
 
-// tmdr's neutral key codes (keys.blood) for keys that are not a character.
+// tmdr's neutral key codes (term/keys.rs in tmdr-core) for keys that are not a character.
 enum {
     K_INSERT = 57348, K_DELETE = 57349, K_LEFT = 57350, K_RIGHT = 57351, K_UP = 57352, K_DOWN = 57353,
     K_PAGE_UP = 57354, K_PAGE_DOWN = 57355, K_HOME = 57356, K_END = 57357, K_F1 = 57364,

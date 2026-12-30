@@ -34,7 +34,7 @@ int32_t plat_failed(int error) {
 
 // ------------------------------------------------------------------ desktop
 
-// "Not here": Blood asks the terminal instead (OSC 52), which knows its display server.
+// "Not here": the runtime asks the terminal instead (OSC 52), which knows its display server.
 int32_t plat_clipboard_write(const uint8_t *text, size_t len) {
     (void)text;
     (void)len;
