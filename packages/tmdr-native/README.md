@@ -171,8 +171,7 @@ Each npm package has the licence of tmdr, `THIRD-PARTY-NOTICES.md` for the npm p
 - In kitty, `--split` puts the pane on the asked side only when `enabled_layouts` has `splits`, as it does by default.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
-- Only macOS is released. The Linux shims passed the tests on Arch, but nobody has compiled the Rust crates that now call
-  them there. DESIGN.md section 9 has the details.
+- Only macOS is released. On Linux the program builds and passes its tests on Arch. DESIGN.md section 9 has the details.
 
 ## Known problems
 

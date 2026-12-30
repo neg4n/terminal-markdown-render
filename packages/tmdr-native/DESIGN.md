@@ -282,9 +282,13 @@ replaces the Node process. Otherwise Node stays as the parent and passes signals
 
 ## 9. Linux
 
-An experiment that no npm package has. An earlier build of these shims passed the tests on Arch and the self-test on Debian
-unstable. Nobody has compiled the Rust crates with them on Linux yet. CI runs only the tests of `tmdr-core` there. Debian 13
-has WPE WebKit 2.48, which is too old, and Ubuntu and Fedora do not package it.
+An experiment that no npm package has. On x64 it builds, and passes `cargo test` and `pnpm test:native`, on Arch with WPE
+WebKit 2.54.6. That was in a container where WebKit's own sandbox was off. The Blood version also passed the self-test on
+Debian unstable, where the Rust version has not run yet. CI runs only the tests of `tmdr-core` on Linux. Debian 13 has WPE
+WebKit 2.48, which is too old, and Ubuntu and Fedora do not package it.
+
+`crates/tmdr-sys/build.rs` names the folders of the headers. They are right for x64. Debian on arm64 has glib's in another
+one.
 
 `shim/linux/wpe.c` implements `web.h` with WPE WebKit. `shim/linux/linux.c` has the part of `plat.h` that is not plain
 POSIX, and `shim/posix.c` has the rest.
