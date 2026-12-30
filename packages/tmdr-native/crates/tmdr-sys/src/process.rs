@@ -149,6 +149,14 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(4));
     }
 
+    /// Review: fails. The loop after the child's end reads as long as the pipe has something, past any time limit.
+    #[test]
+    fn what_a_program_left_behind_writes_is_not_followed() {
+        let started = Instant::now();
+        let out = sh("head -c 3000000000 /dev/zero & echo hi", None, 100).unwrap();
+        assert!(out.stdout.len() < 1 << 20, "{} bytes in {:?}, limit 100 ms", out.stdout.len(), started.elapsed());
+    }
+
     #[test]
     fn out_of_time() {
         let started = Instant::now();
