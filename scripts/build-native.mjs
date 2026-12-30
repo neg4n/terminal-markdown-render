@@ -12,7 +12,6 @@
 //                  that a split sends the same text
 //   THIRD-PARTY-NOTICES.md
 //                  the licences of the packages above, for the npm package; not in the binary
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -151,36 +150,11 @@ function fence(text) {
   return `\`\`\`\`text\n${text.trim()}\n\`\`\`\``;
 }
 
-// packages/tmdr-native/shim/assets.c embeds the files with .incbin, which the C compiler does not report as inputs, so blood's
-// object cache would keep an assets.o with the previous files. assets.c includes this header, whose text changes
-// whenever an embedded file does.
-function writeStamp() {
-  const embedded = [...EMBEDDED.map((file) => path.join(out, file)), engine("protocol.ts")];
-  const lines = embedded.map((file) => {
-    const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-    return `// ${hash}  ${path.relative(path.join(root, "packages", "tmdr-native"), file)}`;
-  });
-  fs.writeFileSync(path.join(out, "assets-stamp.h"), `// Written by scripts/build-native.mjs: the embedded files' hashes.\n${lines.join("\n")}\n`);
-}
-
-const EMBEDDED = [
-  "engine.js",
-  "page.js",
-  "lexer.js",
-  "mermaid.min.js",
-  "engine.html",
-  "SKILL.md",
-  "ghostty.js",
-  "iterm2-list.applescript",
-  "iterm2-split.applescript",
-];
-
 fs.mkdirSync(out, { recursive: true });
 const [engineBundle, , lexerBundle] = await Promise.all([buildEngine(), buildPageScript(), buildLexer()]);
 copyFiles();
 copyPaneScripts();
 writeNotices([engineBundle, lexerBundle]);
-writeStamp();
 for (const file of fs.readdirSync(out).sort()) {
   console.log(`packages/tmdr-native/gen/${file}  ${fs.statSync(path.join(out, file)).size} bytes`);
 }

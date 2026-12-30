@@ -19,7 +19,8 @@
   },
   "files": [
     "tmdr",
-    "THIRD-PARTY-NOTICES.md"
+    "THIRD-PARTY-NOTICES.md",
+    "COPYRIGHT-library.html"
   ],
   "scripts": {
     "prepack": "node ../../../../scripts/check-native-package.mjs"

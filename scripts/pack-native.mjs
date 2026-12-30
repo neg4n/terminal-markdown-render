@@ -5,7 +5,6 @@
 //   node scripts/pack-native.mjs --pack   also writes its tarball to packages/tmdr-native/build/
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,26 +15,28 @@ if (!fs.existsSync(path.join(target, "package.json"))) {
   throw new Error(`no native package for ${process.platform}-${process.arch} in ${path.dirname(target)}`);
 }
 
-const blood = path.join(os.homedir(), ".blood", "bin");
-const env = { ...process.env, PATH: `${blood}:${process.env.PATH}`, BLOOD_TOOLCHAIN_AUTO: "1" };
-const run = (command, args, options = {}) => execFileSync(command, args, { stdio: "inherit", env, ...options });
+const run = (command, args, options = {}) => execFileSync(command, args, { stdio: "inherit", ...options });
+const read = (command, args) => execFileSync(command, args, { cwd: native, encoding: "utf8" });
 
 run(process.execPath, [path.join(root, "scripts", "build-native.mjs")]);
-// Built next to its place and moved there: a preview that runs from the old file keeps it.
-const built = path.join(target, "tmdr.new");
-run("blood", ["build", "tmdr.main", "-o", built], { cwd: native });
-fs.renameSync(built, path.join(target, "tmdr"));
+run(process.execPath, [path.join(root, "scripts", "build-native-binary.mjs"), path.join(target, "tmdr")]);
 
 fs.copyFileSync(path.join(root, "LICENSE"), path.join(target, "LICENSE"));
-const toolchain = fs.realpathSync(path.join(blood, "..", "default"));
+let crates;
+try {
+  crates = read("cargo-about", ["generate", "--locked", "about.hbs"]);
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+  throw new Error("cargo-about is not installed. It lists the licences of the Rust crates: cargo install --locked cargo-about");
+}
+// The standard library's notices are a page of their own that comes with the toolchain.
+const LIBRARY = "COPYRIGHT-library.html";
+fs.copyFileSync(path.join(read("rustc", ["--print", "sysroot"]).trim(), "share", "doc", "rust", LIBRARY), path.join(target, LIBRARY));
 const notices = [
-  fs.readFileSync(path.join(native, "gen", "THIRD-PARTY-NOTICES.md"), "utf8"),
-  "## Blood\n",
-  "The binary contains Blood's runtime and standard library.\n",
-  ...["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"].map(
-    (file) => `\`\`\`\`text\n${fs.readFileSync(path.join(toolchain, file), "utf8").trim()}\n\`\`\`\`\n`,
-  ),
+  fs.readFileSync(path.join(native, "gen", "THIRD-PARTY-NOTICES.md"), "utf8").trimEnd(),
+  crates.trim(),
+  `## The Rust standard library\n\nThe binary contains parts of it. ${LIBRARY} has its notices.`,
 ];
-fs.writeFileSync(path.join(target, "THIRD-PARTY-NOTICES.md"), notices.join("\n"));
+fs.writeFileSync(path.join(target, "THIRD-PARTY-NOTICES.md"), `${notices.join("\n\n")}\n`);
 
 if (process.argv.includes("--pack")) run("pnpm", ["pack", "--pack-destination", path.join(native, "build")], { cwd: target });

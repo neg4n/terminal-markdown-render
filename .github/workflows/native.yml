@@ -25,20 +25,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # target names a folder in packages/tmdr-native/npm, and its Blood toolchain is blood-<version>-<blood>.tar.gz.
+        # target names a folder in packages/tmdr-native/npm; triple is Rust's name for it.
         include:
           - target: darwin-arm64
             runner: macos-26
-            blood: macos-arm64
-            blood-sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+            triple: aarch64-apple-darwin
+            about-sha256: 45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
     env:
-      BLOOD_VERSION: 0.0.23
-      # The commit of that version's tag, for its installer.
-      BLOOD_COMMIT: f3fc22cb0beab5bef698feaf274a7d472deb61af
+      CARGO_ABOUT_VERSION: 0.9.3
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -58,25 +56,34 @@ jobs:
           PIXEL_SKIP_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
-      # No cache: a release packs what this job builds, so it must not restore what another run wrote.
-      - name: Install Blood
+      # The version is in packages/tmdr-native/rust-toolchain.toml. No cache: a release packs what this job builds, so
+      # it must not restore what another run wrote.
+      - name: Install Rust
+        working-directory: packages/tmdr-native
+        run: rustup toolchain install
+
+      - name: Install cargo-about
         env:
-          ARCHIVE: blood-${{ env.BLOOD_VERSION }}-${{ matrix.blood }}.tar.gz
-          SHA256: ${{ matrix.blood-sha256 }}
+          ARCHIVE: cargo-about-${{ env.CARGO_ABOUT_VERSION }}-${{ matrix.triple }}
+          SHA256: ${{ matrix.about-sha256 }}
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${ARCHIVE}"
-          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/${BLOOD_COMMIT}/tools/install/install.sh"
-          echo "${SHA256}  ${ARCHIVE}" > SHA256SUMS.txt
-          sh install.sh --version "$BLOOD_VERSION" --archive "$ARCHIVE" --checksums SHA256SUMS.txt
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          curl -fsSLO "https://github.com/EmbarkStudios/cargo-about/releases/download/${CARGO_ABOUT_VERSION}/${ARCHIVE}.tar.gz"
+          echo "${SHA256}  ${ARCHIVE}.tar.gz" | shasum -a 256 -c -
+          tar -xzf "${ARCHIVE}.tar.gz"
+          echo "$RUNNER_TEMP/${ARCHIVE}" >> "$GITHUB_PATH"
 
       - name: Build and pack
         run: pnpm pack:native
 
-      - name: Run Blood tests
+      - name: Run clippy
         working-directory: packages/tmdr-native
-        run: blood test
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # The tests of tmdr-sys open WebKit views and run against the real system.
+      - name: Run Rust tests
+        working-directory: packages/tmdr-native
+        run: cargo test --locked
 
       - name: Check the runtime against the engine
         run: packages/tmdr-native/npm/${{ matrix.target }}/tmdr --bridge-selftest README.md
@@ -85,7 +92,7 @@ jobs:
       - name: Collect the package's built files
         env:
           TARGET: ${{ matrix.target }}
-        run: tar -cf "native-${TARGET}.tar" -C packages/tmdr-native/npm "$TARGET/tmdr" "$TARGET/LICENSE" "$TARGET/THIRD-PARTY-NOTICES.md"
+        run: tar -cf "native-${TARGET}.tar" -C packages/tmdr-native/npm "$TARGET/tmdr" "$TARGET/LICENSE" "$TARGET/THIRD-PARTY-NOTICES.md" "$TARGET/COPYRIGHT-library.html"
 
       - name: Upload the package's built files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
