@@ -1,6 +1,6 @@
 /// Splits in the terminals that have a command line for it: kitty (`kitten @`), cmux, herdr, tty7, supacode and
 /// thurm. Each follows its module in pixel's dist/terminal/terminals: the same commands with the same arguments, in
-/// the same order, and the same messages. Where pixel reads a field of an answer that is not there, JavaScript throws
+/// the same order, and the same messages, except where a comment says that pixel's do not work. Where pixel reads a field of an answer that is not there, JavaScript throws
 /// a TypeError; here a missing field reads as empty.
 namespace tmdr
 
@@ -58,8 +58,9 @@ priv fn Kitten.run(mut k: Kitten, args: Vec<str>) -> str needs { Plat, std.sys.P
     fail CannotSplit { message: r.message }
 }
 
-/// A tab of `kitten @ ls`: its windows' ids, its layout, the layouts it allows, whether it is active.
-priv struct KittyTab { windows: Vec<str>, layout: str, enabled: Vec<str>, active: bool }
+/// A tab of `kitten @ ls`: its windows' ids, its layout, the layouts it allows, whether it is
+/// active, and the window that has the focus when this is the tab in front.
+priv struct KittyTab { windows: Vec<str>, layout: str, enabled: Vec<str>, active: bool, front: Option<str> }
 
 priv fn kitty_tabs(text: str) -> Vec<KittyTab> fails { CannotSplit } {
     let src = std.bytes.of_str(text)
@@ -70,12 +71,18 @@ priv fn kitty_tabs(text: str) -> Vec<KittyTab> fails { CannotSplit } {
         while os_windows.next_elem()? is .Some(os_window) {
             let .Some(tab_list) = os_window.opt_field("tabs")? else { continue }
             let tab_items = tab_list
+            let os_active = js_field(os_window, "is_active")?
             while tab_items.next_elem()? is .Some(tab) {
                 let windows: Vec<str> = []
+                let active = js_truthy(js_field(tab, "is_active")?)
+                let front: Option<str> = .None
                 if tab.opt_field("windows")? is .Some(list) {
                     let items = list
                     while items.next_elem()? is .Some(w) {
-                        if js_field(w, "id")? is .Some(id) { windows.push(id) }
+                        if js_field(w, "id")? is .Some(id) {
+                            if active && (os_active is .None || js_truthy(os_active)) && js_truthy(js_field(w, "is_active")?) { front = .Some(id.clone()) }
+                            windows.push(id)
+                        }
                     }
                 }
                 let enabled: Vec<str> = []
@@ -86,8 +93,7 @@ priv fn kitty_tabs(text: str) -> Vec<KittyTab> fails { CannotSplit } {
                     }
                 }
                 let layout = if tab.opt_field("layout")? is .Some(l) { if l.kind()? == .Str { l.as_str()? } else { "" } } else { "" }
-                let active = js_truthy(js_field(tab, "is_active")?)
-                found.push(KittyTab { windows, layout, enabled, active })
+                found.push(KittyTab { windows, layout, enabled, active, front })
             }
         }
         found
@@ -128,15 +134,28 @@ priv fn split_kitty(ask: PaneAsk) needs { Plat, std.sys.Process } fails { Cannot
             let _ = k.run(args)?
         }
     }
+    // kitty splits the window that has the focus. pixel leaves it at that; here the user may have moved on since an
+    // agent or a slow command started, so this window gets the focus first.
+    let in_front = false
+    for t in tabs { if t.front is .Some(id) { if id == own { in_front = true } } }
+    if !in_front { let _ = k.run(["focus-window", "--match", "id:$own"])? }
     let location = if sideways(ask.direction) { "vsplit" } else { "hsplit" }
-    let args: Vec<str> = ["launch", "--location=$location"]
-    if ask.size is .Some(share) { args.push("--bias=${js_number(std.f64.round(share * 100.0))}") }
+    let before = ask.direction == "left" || ask.direction == "up"
+    let args: Vec<str> = ["launch"]
+    if !in_front {
+        args.push("--match")
+        args.push("window_id:$own")
+    }
+    args.push("--location=$location")
+    // The bias is the new window's share, but move_window swaps the windows and leaves the shares where they are.
+    if ask.size is .Some(share) {
+        let percent = std.f64.round(share * 100.0)
+        args.push("--bias=${js_number(if before { 100.0 - percent } else { percent })}")
+    }
     args.push("--")
     for c in ask.command { args.push(c.clone()) }
     let _ = k.run(args)?
-    if ask.direction == "left" || ask.direction == "up" {
-        let _ = k.run(["action", "move_window", ask.direction.clone()])?
-    }
+    if before { let _ = k.run(["action", "move_window", ask.direction.clone()])? }
 }
 
 // ---------------------------------------------------------------------------------------------------- cmux
@@ -222,8 +241,10 @@ priv fn split_herdr(ask: PaneAsk) needs { std.sys.Process } fails { CannotSplit 
     let native = if sideways(ask.direction) { "right" } else { "down" }
     let args: Vec<str> = ["pane", "split", "--pane", own, "--direction", native.clone(), "--focus"]
     if ask.size is .Some(share) {
+        // The ratio is the share of the place on the left or on top, which the swap below gives to the new pane.
+        // pixel passes the new pane's share for all four directions.
         args.push("--ratio")
-        args.push(js_number(share))
+        args.push(js_number(if ask.direction == native { 1.0 - share } else { share }))
     }
     args.push("--right-click")
     args.push("pane")

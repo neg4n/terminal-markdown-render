@@ -84,26 +84,32 @@ priv fn spawn_failed(bin: str, e: std.sys.IoError) -> ToolRun {
     ToolRun { ok: false, stdout: "", stderr: "", timed_out: false, message: "spawn $bin $code" }
 }
 
-/// Runs `bin` with `args`, `input` on its stdin when there is one.
+/// Runs `bin` with `args`, `input` on its stdin when there is one. The child stays in this process group, as Node's
+/// execFile leaves it: `kitten @` without a socket talks to kitty over /dev/tty, and the system stops a process that
+/// changes the terminal's mode from another group.
 pub fn exec_tool(bin: str, args: Vec<str>, input: Option<str>) -> ToolRun needs { std.sys.Process } {
     let cmd = std.sys.command(bin)
     for a in args { std.sys.arg(mut cmd, a) }
-    cmd.stdout = .Capture
-    cmd.stderr = .Capture
     std.sys.timeout(mut cmd, 8000000000)
-    let out = if input is .Some(text) {
-        let child = std.sys.spawn_stdin(cmd) catch { e => { return spawn_failed(bin, e) } }
-        let _ = try child.write_all(std.bytes.of_str(text))
-        child.close() catch { e => { return spawn_failed(bin, e) } }
-    } else {
-        std.sys.Process.run_status(cmd) catch { e => { return spawn_failed(bin, e) } }
+    let line = bin.clone()
+    for a in args { line.push(" $a") }
+    let options = std.sys.SpawnOptions {
+        stdin: if input is .Some(_) { .Pipe } else { .Null }
+        stdout: .Capture
+        stderr: .Capture
+        own_group: false
+        reset_sigpipe: true
     }
+    let child = std.sys.spawn_io(cmd, options) catch { e => { return spawn_failed(bin, e) } }
+    if input is .Some(text) { let _ = try child.write_all(std.bytes.of_str(text)) }
+    let out = child.close() catch { e => {
+        if e.kind is .TimedOut { return ToolRun { ok: false, stdout: "", stderr: "", timed_out: true, message: "Command failed: $line\n" } }
+        return spawn_failed(bin, e)
+    } }
     let killed = out.timed_out || out.status is .Signal { .. }
     if out.status is .Code { code } {
         if code == 0 && !out.timed_out { return ToolRun { ok: true, stdout: out.stdout, stderr: out.stderr, timed_out: false, message: "" } }
     }
-    let line = bin.clone()
-    for a in args { line.push(" $a") }
     ToolRun { ok: false, stdout: out.stdout, stderr: out.stderr.clone(), timed_out: killed, message: "Command failed: $line\n${out.stderr}" }
 }
 
@@ -312,6 +318,8 @@ priv fn split_rex(ask: PaneAsk) needs { std.sys.Process } fails { CannotSplit } 
 priv fn split_tmux(ask: PaneAsk) needs { std.sys.Process } fails { CannotSplit } {
     let env = ask.env
     let direction = ask.direction
+    // In the new pane this message would close with it, unread.
+    if !graphics_unchecked(env) && tmux_passthrough_off(env) { fail CannotSplit { message: TMUX_MESSAGE } }
     let own = env.get("TMUX_PANE")
     if own.is_empty() { fail not_this_pane(.Tmux) }
     let listed = run_tool("tmux", ["list-panes", "-a", "-F", "#{session_name}\t#{window_id}\t#{pane_id}\t#{pane_title}"])?
@@ -351,10 +359,19 @@ priv fn split_wezterm(ask: PaneAsk) needs { std.sys.Process } fails { CannotSpli
     } catch { std.json.Bad { .. } => false }
     if !found { fail not_this_pane(.Wezterm) }
     let flag = if direction == "right" { "--right" } else if direction == "left" { "--left" } else if direction == "down" { "--bottom" } else { "--top" }
-    let args: Vec<str> = ["cli", "split-pane", flag, "--"]
+    let args: Vec<str> = ["cli", "split-pane", flag]
+    // pixel leaves the size out, so WezTerm halves the pane.
+    if ask.size is .Some(share) {
+        args.push("--percent")
+        args.push(js_number(std.f64.round(share * 100.0)))
+    }
+    args.push("--")
     for c in ask.command { args.push(c.clone()) }
     let _ = run_tool("wezterm", args)?
 }
+
+/// The caller asked for a preview that is not checked for images, as src/cli.ts imageProblem reads it.
+pub fn graphics_unchecked(env: EnvView) -> bool { env.set("PIXEL_RENDERER") || env.set("PIXEL_SKIP_GRAPHICS_CHECK") }
 
 /// tmux's allow-passthrough for this pane is off: no image reaches the terminal. pixel's passthroughAllowed reads
 /// the same option and counts any failure to read it as allowed.
