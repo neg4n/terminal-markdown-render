@@ -1,6 +1,7 @@
 // The web engine behind tmdr: views, scheme tasks, scripts, input, snapshots and the one run loop.
 // It names no Apple type, so a WPE backend can implement the same header. Strings are (ptr, len) UTF-8.
-// Nothing calls back into Blood: every callback queues a WebEvent, and Blood drains the queue after web_wait.
+// Nothing calls back into the runtime: every callback queues a WebEvent, and the runtime drains the queue after
+// web_wait.
 #ifndef TMDR_WEB_H
 #define TMDR_WEB_H
 
@@ -74,7 +75,7 @@ enum { WEB_KEY_DOWN = 0, WEB_KEY_UP = 1 };
 
 typedef struct {
     uint32_t kind;
-    uint32_t code; // tmdr's neutral key code (see keys.blood): a Unicode code point or one of the KEY_* values
+    uint32_t code; // tmdr's neutral key code (term/keys.rs in tmdr-core): a Unicode code point or one of the KEY_* values
     uint32_t mods;
     uint32_t repeat;
 } WebKey;

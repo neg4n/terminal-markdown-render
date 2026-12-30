@@ -1,6 +1,6 @@
 # WebKit probes for the native rewrite
 
-Small programs that answered the questions in `native/DESIGN.md` section 1. Build one with:
+Small programs that answered the questions in `packages/tmdr-native/DESIGN.md` section 1. Build one with:
 
 ```sh
 clang -fobjc-arc -framework AppKit -framework WebKit -framework QuartzCore probe.m -o /tmp/probe && /tmp/probe

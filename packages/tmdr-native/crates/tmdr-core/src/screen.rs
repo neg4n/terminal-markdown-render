@@ -71,7 +71,7 @@ impl CssRows {
     }
 }
 
-/// A box in CSS pixels (Blood's Rect64); nothing when `w` is 0.
+/// A box in CSS pixels; nothing when `w` is 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CssBox {
     pub x: f64,

@@ -1,5 +1,5 @@
-// Pixel and timing helpers for the presenter (present.blood, bands.blood): row hashes, the frame log and CPU time.
-// Plain C on bytes, so Blood never loops over pixels.
+// Pixel and timing helpers for the presenter (frames/ in tmdr-core): row hashes, the frame log and CPU time.
+// Plain C on bytes.
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif

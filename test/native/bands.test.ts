@@ -143,7 +143,7 @@ test('a hover the page reports during a scroll does not take the screen back', a
   expect(offsets.at(-1), 'the last frame and the page').toBe(Number(page));
 });
 
-// Rows past the screen are taken before a scroll shows them (packages/tmdr-native/ahead.blood). TMDR_AHEAD=1 asks for that with
+// Rows past the screen are taken before a scroll shows them (frames/ahead.rs in tmdr-core). TMDR_AHEAD=1 asks for that with
 // inline images too, the only medium the fake terminal reads.
 describe('rows taken ahead of the scroll', () => {
   const env = { TMDR_VERIFY_BANDS: '1', TMDR_AHEAD: '1' };

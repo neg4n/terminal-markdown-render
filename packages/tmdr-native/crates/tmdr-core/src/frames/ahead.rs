@@ -39,7 +39,7 @@ pub const MAX_FAILURES: u32 = 3;
 pub struct Ahead {
     pub off: bool,
     pub inline_too: bool,
-    /// What makes cached rows stale starts the next generation (Blood: gen).
+    /// What makes cached rows stale starts the next generation.
     pub generation: u64,
     /// The strip asked for: document rows [doc, doc + rows) in device pixels, with the page at `y`.
     pub request: Option<RequestId>,

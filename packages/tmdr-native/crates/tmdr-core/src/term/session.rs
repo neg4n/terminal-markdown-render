@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(tmux_passthrough("\x1b_Ga=q\x1b\\"), "\x1bPtmux;\x1b\x1b_Ga=q\x1b\x1b\\\x1b\\");
     }
 
-    // The bytes, here and below, are what the Blood build wrote.
+    // Here and below: every byte the terminal gets.
     #[test]
     fn entering_sends_the_modes_and_every_probe_in_one_write() {
         let fake = Fake::default();

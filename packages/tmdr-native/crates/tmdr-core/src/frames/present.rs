@@ -546,12 +546,11 @@ mod tests {
         rest.map(|command| command.split_once(';').expect("a payload")).collect()
     }
 
-    // Both the Blood program and this one deflate at level 1, but with different code (Blood's library, zlib-rs),
-    // so the bytes sent may differ. The pixels may not.
+    // The compressed bytes may change with the library that makes them. The pixels may not.
     #[test]
-    fn an_inline_upload_has_the_pixels_of_bloods_whatever_its_bytes_are() {
-        const BLOOD: &str = "eAEtw4cJgDAAALDi/z+53W7tPaWQQMpQhLyytrG1s3dwdHJ2cXVz9/D08vbx9fM3mgBmoiZZ";
-        let rgba = inflate(BLOOD);
+    fn an_inline_upload_unpacks_to_the_images_pixels() {
+        const PACKED: &str = "eAEtw4cJgDAAALDi/z+53W7tPaWQQMpQhLyytrG1s3dwdHJ2cXVz9/D08vbx9fM3mgBmoiZZ";
+        let rgba = inflate(PACKED);
         assert_eq!(rgba.len(), 2 * 24 * 4);
         let mut out = String::new();
         let image = Pixels { rgba: &rgba, w: 2, h: 24 };
@@ -584,7 +583,7 @@ mod tests {
         assert_eq!(inflate(&payload), rgba);
     }
 
-    // The next two are what the Blood program wrote for the same frames.
+    // The next two hold every byte the terminal gets for a frame.
     #[test]
     fn a_flat_frame_replaces_the_last_image() {
         let mut p = Presenter {

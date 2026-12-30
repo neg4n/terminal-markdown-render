@@ -1,4 +1,4 @@
-//! Compiles shim/ and links what it needs, as package.blood does.
+//! Compiles shim/ and links what it needs.
 
 use std::path::Path;
 
@@ -20,7 +20,7 @@ fn main() {
     println!("cargo::rerun-if-changed={}", shim.display());
 
     let mut build = cc::Build::new();
-    // The flags of package.blood; cc's own warnings add -Wextra.
+    // -Wall alone: cc's own warnings add -Wextra.
     build.include(shim).warnings(false).flag("-Wall");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let own: &[&str] = match os.as_str() {

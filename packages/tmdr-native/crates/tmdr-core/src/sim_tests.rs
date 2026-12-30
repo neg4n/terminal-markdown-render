@@ -984,7 +984,7 @@ fn cost() -> impl Strategy<Value = f64> {
     prop_oneof![3 => 1..6u32, 1 => 50..700u32].prop_map(f64::from)
 }
 
-/// Blood's number of runs, 40 for each of 8 seeds, unless PROPTEST_CASES says another.
+/// 320 runs, unless PROPTEST_CASES says another number.
 fn runs() -> ProptestConfig {
     let set = std::env::var_os("PROPTEST_CASES").is_some();
     if set { ProptestConfig::default() } else { ProptestConfig::with_cases(320) }

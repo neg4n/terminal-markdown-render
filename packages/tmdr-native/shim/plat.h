@@ -1,6 +1,6 @@
 // The rest of the operating system for tmdr: the tty, files, sockets, the clipboard, watches, signals and the
 // crash reset. Calls that can fail answer 0 or a count, or -errno
-// with macOS's numbers, which plat.blood names.
+// with macOS's numbers, which sys/plat.rs in tmdr-core names.
 #ifndef TMDR_PLAT_H
 #define TMDR_PLAT_H
 
@@ -72,7 +72,7 @@ int32_t plat_pid(void);
 int32_t plat_ppid(void);
 int32_t plat_alive(int32_t pid);
 
-// ---- opening panes (packages/tmdr-native/split*.blood): what pixel's terminal modules do with node:fs and node:os
+// ---- opening panes (split/ in tmdr-core): what pixel's terminal modules do with node:fs and node:os
 int32_t plat_access(const uint8_t *path, size_t len, int32_t mode);  // 0 when access(2) allows it
 int64_t plat_mkdtemp(const uint8_t *prefix, size_t len, uint8_t *out, size_t cap);  // prefix + XXXXXX; the path's length
 int32_t plat_rmdir(const uint8_t *path, size_t len);

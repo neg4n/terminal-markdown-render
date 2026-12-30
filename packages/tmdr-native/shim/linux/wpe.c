@@ -128,7 +128,7 @@ typedef struct {
     char *last_url;
 } View;
 
-// What waits for an answer of Blood's, by its id.
+// What waits for an answer of the runtime's, by its id.
 typedef struct {
     WebKitScriptMessageReply *reply;
     JSCContext *context;
@@ -841,7 +841,7 @@ void web_pointer(uint32_t vid, const WebPointer *p) {
     }
 }
 
-// tmdr's neutral key codes (keys.blood) for keys that are not a character.
+// tmdr's neutral key codes (term/keys.rs in tmdr-core) for keys that are not a character.
 static guint keyval_of(uint32_t code) {
     static const guint moves[] = {WPE_KEY_Insert, WPE_KEY_Delete, WPE_KEY_Left, WPE_KEY_Right, WPE_KEY_Up, WPE_KEY_Down,
                                   WPE_KEY_Page_Up, WPE_KEY_Page_Down, WPE_KEY_Home, WPE_KEY_End};
