@@ -10,6 +10,6 @@ pub mod web;
 
 pub use env::{LiveEnv, LiveStdio};
 pub use main_thread::MainThread;
-pub use plat::LivePlat;
+pub use plat::{LivePlat, note_panics};
 pub use process::LiveProcess;
 pub use web::LiveWeb;

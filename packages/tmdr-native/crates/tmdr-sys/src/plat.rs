@@ -3,12 +3,27 @@
 //! Every call hands the shim pointers with the length of the slice they come from; it reads or writes no further and
 //! keeps none of them.
 
+use std::ffi::CString;
+
 use tmdr_core::sys::{Errno, Fd, FileStat, OwnedSlot, Plat, Token, Winsize};
 
 use crate::{MainThread, ffi};
 
 /// The largest list of names `readdir` makes room for.
 const READDIR_MAX: usize = 1 << 28;
+
+/// Makes the text of a panic the last thing the terminal shows. The usual message goes to stderr while the terminal
+/// still shows the preview's own screen, and is gone with it.
+pub fn note_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        usual(panic);
+        if let Ok(note) = CString::new(panic.to_string()) {
+            // SAFETY: a string that ends in a NUL; the shim copies it.
+            unsafe { ffi::plat_crash_note(note.as_ptr()) }
+        }
+    }));
+}
 
 pub struct LivePlat {
     /// The shim keeps the tty's settings and the crash handler's bytes in plain statics.

@@ -459,6 +459,9 @@ unsafe extern "C" {
     pub fn plat_crash_reset(fd: i32, reset: *const u8, len: usize);
 }
 unsafe extern "C" {
+    pub fn plat_crash_note(text: *const ::std::os::raw::c_char);
+}
+unsafe extern "C" {
     pub fn plat_crash_owned(slot: u32, shm: u32, name: *const u8, len: usize);
 }
 unsafe extern "C" {

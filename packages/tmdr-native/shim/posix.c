@@ -208,7 +208,8 @@ void plat_crash_reset(int32_t fd, const uint8_t *reset, size_t len) {
         struct sigaction sa;
         memset(&sa, 0, sizeof sa);
         sa.sa_handler = on_crash;
-        sa.sa_flags = SA_RESETHAND;
+        // The stack it runs on may be the one that overflowed; Rust gives every thread another one for this.
+        sa.sa_flags = SA_RESETHAND | SA_ONSTACK;
         sigaction(sigs[i], &sa, NULL);
     }
 }
