@@ -113,7 +113,7 @@ README.md, DESIGN.md and AGENTS.md.
   does not.
 - When an entry left a Blood `Map`, the last one takes its place. So after an editor hung up or a watch was removed,
   Blood goes over the others in that order; Rust always goes by id.
-- A Rust panic prints its message before the crash handler gives the terminal back.
+- A panic's message comes after the crash handler gave the terminal back. Blood left the terminal in raw mode.
 
 ## Behaviour of the Blood program that looks like a bug
 

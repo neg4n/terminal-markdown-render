@@ -40,6 +40,8 @@ void plat_tty_restore(int32_t fd);                // the saved termios
 int32_t plat_tty_size(int32_t fd, PlatWinsize *out);
 int32_t plat_isatty(int32_t fd);
 void plat_crash_reset(int32_t fd, const uint8_t *reset, size_t len);
+// What the terminal shows below its own screen if the process crashes from here on.
+void plat_crash_note(const char *text);
 // A shared memory object (shm 1) or file (shm 0) made for the terminal that the crash handler removes, in one of
 // PLAT_OWNED_SLOTS slots; an empty name empties the slot.
 #define PLAT_OWNED_SLOTS 6

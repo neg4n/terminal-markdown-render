@@ -16,7 +16,5 @@ int32_t plat_failed(int error);
 bool plat_wait_writable(int32_t fd);
 bool plat_gave_up_writing(void);
 
-// What the terminal shows below its own screen if the process crashes from here on.
-void plat_crash_note(const char *text);
 
 #endif

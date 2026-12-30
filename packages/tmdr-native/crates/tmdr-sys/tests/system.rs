@@ -2,10 +2,13 @@
 //! thread, so no libtest.
 
 use tmdr_core::sys::{Errno, Fd, Plat, Token, Web, WebEvent};
-use tmdr_sys::{LivePlat, LiveWeb, MainThread};
+use tmdr_sys::{LivePlat, LiveWeb, MainThread, note_panics};
 
 fn main() {
     let main = MainThread::new().expect("the main thread");
+    if let Some(how) = std::env::args().skip_while(|arg| arg != "crash").nth(1) {
+        return crash(&LivePlat::new(main), &how);
+    }
     assert!(std::thread::spawn(|| MainThread::new().is_none()).join().unwrap());
     let plat = LivePlat::new(main);
     let web = LiveWeb::new(main);
@@ -16,6 +19,7 @@ fn main() {
     row_hashes(&plat);
     shared_memory(&plat);
     watches(&plat, &web, &dir);
+    crashes();
     plat.rmdir(&dir).unwrap();
     println!("system: ok");
 }
@@ -132,4 +136,34 @@ fn watches(plat: &LivePlat, web: &LiveWeb, dir: &str) {
     plat.close(listener);
     plat.unlink(&path).unwrap();
     plat.unlink(&file).unwrap();
+}
+
+/// However this program ends, the terminal gets its reset, and a panic's message after it.
+fn crashes() {
+    for how in ["panic", "overflow", "overflow in a thread", "abort"] {
+        let me = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(me).args(["crash", how]).output().unwrap();
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(!out.status.success(), "{how}");
+        assert!(shown.starts_with("<reset>"), "{how}: {shown:?}");
+        assert_eq!(shown.contains("boom"), how == "panic", "{how}: {shown:?}");
+    }
+}
+
+/// Ends this program as `how` says, with stdout in the terminal's place.
+fn crash(plat: &LivePlat, how: &str) {
+    #[expect(unconditional_recursion, reason = "that is the crash")]
+    fn deep(n: u64) -> u64 {
+        let page = std::hint::black_box([n; 512]);
+        deep(n + 1) + page[(n % 512) as usize]
+    }
+    note_panics();
+    plat.crash_reset(Fd(1), "<reset>");
+    match how {
+        // The release profile aborts on a panic; a test unwinds.
+        "panic" => std::panic::catch_unwind(|| panic!("boom")).unwrap_or_else(|_| std::process::abort()),
+        "overflow" => println!("{}", deep(1)),
+        "overflow in a thread" => println!("{:?}", std::thread::spawn(|| deep(1)).join()),
+        _ => std::process::abort(),
+    }
 }
