@@ -12,11 +12,18 @@ if (!process.argv[2]) throw new Error("usage: node scripts/build-native-binary.m
 const to = path.resolve(process.argv[2]);
 
 // The oldest macOS it runs on. Without it the shims are compiled for the SDK's version.
-const env = { MACOSX_DEPLOYMENT_TARGET: "15.0", ...process.env };
-execFileSync("cargo", ["build", "--release", "--locked", "-p", "tmdr"], { cwd: native, env, stdio: "inherit" });
-const metadata = execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--locked"], { cwd: native, encoding: "utf8" });
+const env = { ...process.env, MACOSX_DEPLOYMENT_TARGET: "15.0" };
+const args = ["build", "--release", "--locked", "-p", "tmdr", "--message-format=json-render-diagnostics"];
+const messages = execFileSync("cargo", args, { cwd: native, env, encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+// cargo says where the binary is: its place depends on the user's configuration.
+const built = messages
+  .split("\n")
+  .filter(Boolean)
+  .map((line) => JSON.parse(line))
+  .find((message) => message.reason === "compiler-artifact" && message.executable && message.target.name === "tmdr");
+if (!built) throw new Error("cargo built no tmdr binary");
 
 // Copied next to its place and moved there: a preview that runs from the old file keeps it.
 fs.mkdirSync(path.dirname(to), { recursive: true });
-fs.copyFileSync(path.join(JSON.parse(metadata).target_directory, "release", "tmdr"), `${to}.new`);
+fs.copyFileSync(built.executable, `${to}.new`);
 fs.renameSync(`${to}.new`, to);
