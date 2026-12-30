@@ -75,9 +75,9 @@ No other dependency than those in `Cargo.toml` without asking first.
 | `ahead.blood`       | `frames/ahead.rs`                                 | signatures | B       | through the simulator |
 | `screen.blood`      | `screen.rs`                                       | signatures | B       | through the simulator |
 | `sim_tests.blood`   | `sim_tests.rs`                                    | empty      | B       | 14                  |
-| `split.blood`       | `split/mod.rs`                                    | signatures | C       | 3                   |
-| `split_cli.blood`   | `split/cli.rs`                                    | signatures | C       | none                |
-| `split_script.blood`| `split/script.rs`                                 | signatures | C       | 4                   |
+| `split.blood`       | `split/mod.rs`                                    | ported     |         | done, 4             |
+| `split_cli.blood`   | `split/cli.rs`                                    | ported     |         | none                |
+| `split_script.blood`| `split/script.rs`                                 | ported     |         | done, 4             |
 | `app.blood`         | `app.rs`                                          | signatures | D       | 1                   |
 | `loop.blood`        | `run_loop.rs`                                     | signatures | D       | through the simulator |
 | `main.blood`        | `commands.rs`, `tmdr/src/main.rs`                 | signatures | D       | none                |
@@ -123,9 +123,13 @@ compare the two programs.
 
 `split/mod.rs`, `split/cli.rs`, `split/script.rs`. Independent of everything but `sys`.
 
-`Process::run` gives `ErrorKind::TimedOut` when the time is up; Blood reports that as `spawn <bin> EIO`, as every spawn
-error that is neither "not found" nor "denied". The terminals' command lines have no tests in Blood: a fake `Process`
-that records its calls and plays back answers can check the argument lists against `split_cli.blood`.
+`Process::run` gives `ErrorKind::TimedOut` when the time is up. `run_tool` reports that as Node does,
+`Command failed: <line>`, with `timed_out` set, so that iTerm2 and Ghostty can name the missing permission. The child
+stays in this process group: `kitten @` without a socket talks to kitty over /dev/tty.
+
+The terminals' command lines have no tests in Blood. `split/fake.rs` has programs that answer from a script, and the
+tests compare the calls with all their arguments. The split tests in `test/native` drive the real binary, so they wait
+for D, as does the tmux message in `main.blood`, which asks `graphics_unchecked` first.
 
 ### D: the program
 
@@ -161,8 +165,6 @@ Ported as it is unless the last column says otherwise.
 | `screen.blood` `show_title` | Copies the title one byte at a time, so a file name that is not ASCII stops the program | cannot happen: goes by character |
 | `cli.blood` `parse_command_line` | `-é` stops the program instead of saying "Unknown option" | gives the message |
 | `app.blood` `flush_engine`, `describe` | The debug output cuts JSON at byte 200 or 300, which stops the program inside a character | `text::head` |
-| `split.blood` `json_parse_message` | The same for a text that starts with a character that is not ASCII | cut at the character |
-| `split.blood` `exec_tool` | A command that ran out of time reports `spawn <bin> EIO`; Node says `Command failed: ...` | the same |
 | `cli.blood` | A bad `--split` or `--size` value is only noticed once the file is found | the same |
 | `input.blood` `decode_one` | Alt with a key that starts with ESC, as `ESC ESC [ A`, is read as ctrl+alt+`{`, `[` and `A` | the same |
 | `input.blood` `decode_one` | Alt+`[`, `]`, `_`, `P` or `O` from a terminal without Kitty keys waits for more even when nothing follows, and takes the next keys with it | the same |
@@ -172,3 +174,7 @@ Ported as it is unless the last column says otherwise.
 | `bridge.blood` `answer_call` | `page.eval` and `worker.eval` without a script fail but leave an entry in `awaiting` | the same |
 | `bridge.blood` `answer_call` | `page.load` without a URL fails but holds the frames | the same |
 | `syncsock.blood` `read_client` | A line over 64 KiB passes if its end came in the same turn; src/json-lines.ts cuts such a client off | the same |
+| `split.blood` `split_rex`, `split_wezterm` | A list of panes that is not JSON reads as "could not work out which rex pane this is"; pixel gives JSON.parse's message | the same |
+| `split.blood` `js_number` | A whole number from 2^63 up to 1e21 reads as 9223372036854775807 | the same |
+| `split_cli.blood` `cmux_ids`, `split_cmux` | An id that is the text `"0"`, `"false"` or `"NaN"` counts as missing | the same |
+| `split_script.blood` `ghostty_current` | When the script fails after this pane was marked, the pane keeps the marker as its directory and the folder stays; pixel puts both right | the same |
