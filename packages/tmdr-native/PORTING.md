@@ -47,10 +47,6 @@ No other dependency than those in `Cargo.toml` without asking first.
 - **Maps.** Blood's `Map` keeps the order of insertion. Here they are `BTreeMap`s in the order of the ids, which only
   grow. Check each loop over one for whether the order can be seen.
 - **Pixels** stay in the buffer they were read into. Pass slices.
-- **Unfinished modules** hold signatures with `todo!("<file>.blood <name>")` bodies, and an
-  `#![expect(..., reason = "not ported yet")]` line at the top. The line fails the build once it is no longer needed;
-  remove it then. Add private functions as you need. When a public signature must change, change it, say so in the
-  commit, and check who else uses it.
 - **Tests** sit at the bottom of their module, named after the Blood test, with the same cases.
 
 ## Modules
@@ -74,70 +70,32 @@ No other dependency than those in `Cargo.toml` without asking first.
 | `frames.blood`      | `frames/frame.rs`                                 | ported     |         | through the simulator |
 | `ahead.blood`       | `frames/ahead.rs`                                 | ported     |         | through the simulator |
 | `screen.blood`      | `screen.rs`                                       | ported     |         | through the simulator |
-| `sim_tests.blood`   | `sim_tests.rs`                                    | ported     |         | done, 14, ignored until D |
+| `sim_tests.blood`   | `sim_tests.rs`                                    | ported     |         | done, 14            |
 | `split.blood`       | `split/mod.rs`                                    | ported     |         | done, 4             |
 | `split_cli.blood`   | `split/cli.rs`                                    | ported     |         | none                |
 | `split_script.blood`| `split/script.rs`                                 | ported     |         | done, 4             |
-| `app.blood`         | `app.rs`                                          | signatures | D       | 1                   |
-| `loop.blood`        | `run_loop.rs`                                     | signatures | D       | through the simulator |
-| `main.blood`        | `commands.rs`, `tmdr/src/main.rs`                 | signatures | D       | none                |
-| `smoke.blood`       | `smoke.rs`                                        | signatures | D       | none                |
-| `selftest.blood`    | `engine/selftest.rs`                              | signatures | D       | 1                   |
+| `app.blood`         | `app.rs`                                          | ported     |         | done, 1             |
+| `loop.blood`        | `run_loop.rs`                                     | ported     |         | through the simulator |
+| `main.blood`        | `commands.rs`, `tmdr/src/main.rs`                 | ported     |         | none                |
+| `smoke.blood`       | `smoke.rs`                                        | ported     |         | none                |
+| `selftest.blood`    | `engine/selftest.rs`                              | ported     |         | done, 1             |
 
-That makes the 56 Blood tests: 54 are ported, 14 of them ignored until D, and 2 are left.
+All 56 Blood tests are ported.
 
-## Work packages
+## Comparing the two programs
 
-A, B and C touch no common file and can go at the same time. D follows them.
+The Rust binary answers as Blood's does for `--help`, `--skill`, `--asset`, every error of the command line,
+`--dump-html`, `--bridge-selftest` and `--smoke`, and passes the same tests of `test/native`
+(`TMDR_BIN=packages/tmdr-native/target/release/tmdr pnpm test:native`). In one session of scrolling, hovering, resizing
+and selecting, both write the same bytes and end on the same frames, with three things left out:
 
-### A: the terminal's input, the bridge and the files
+- ids of images, names of temporary files, and times.
+- The compressed form of the pixels. The two compress differently, so data near 4096 bytes can go out in one chunk from
+  one program and in several (`m=`) from the other. The pixels are the same.
+- Whether the colours of a code block are in the first frame. The engine waits 30 ms for them (src/page-renders.ts), so
+  in both programs they come one frame later when the machine is busy.
 
-`term/input.rs`, `term/session.rs`, `engine/tells.rs`, `engine/bridge.rs`, `hostfs.rs`, `syncsock.rs`. Start with
-`tells` and `input`, which nothing else blocks; `bridge` calls `App` methods that stay `todo!()` until D.
-
-Besides the Blood tests, add property tests (proptest) where Blood has only examples: input cut in two at any byte
-decodes to the same as in one read, and `decode_input` never stops the program for any bytes.
-
-`Watches` and `SyncSocket` have no tests in Blood. `tmdr-sys/tests/system.rs` shows how to run against the real
-`LivePlat`; a small fake `Plat` in the module's tests is enough for the framing and the limits.
-
-### B: frames and the screen
-
-`frames/bands.rs`, `frames/present.rs`, `frames/frame.rs`, `frames/ahead.rs`, `screen.rs`, `sim_tests.rs`. DESIGN.md
-section 6 explains the model; 6.6 is about animated images (`Film`, `plan_film`, `film_waits`, `film_reserve`).
-
-1. `bands` first. It is plain data, and its 11 tests need nothing else.
-2. `present`, then `frame`, `ahead` and `screen`.
-3. The simulator: a page and a terminal of plain data behind `Web` and `Plat`, each with its state in a `RefCell`, on a
-   clock that moves only when the runtime sleeps or waits. It needs `App`, `run_loop` and package A to run, so mark
-   its tests `#[ignore = "needs app and run_loop"]` until D. Blood's helpers `Clip`, `play_with` and `idle` belong to
-   the animated image tests.
-4. The seeded test ("whatever is done, and however slow the page is, every frame is one piece of the page") becomes a
-   proptest over the seed, or better over the list of steps, so that a failure shrinks. It also varies the animated
-   image. Keep it at Blood's number of cases by default.
-
-Two frames for the same state must be byte for byte Blood's. The bytes of a `Presenter` frame are the easiest place to
-compare the two programs.
-
-### C: panes
-
-`split/mod.rs`, `split/cli.rs`, `split/script.rs`. Independent of everything but `sys`.
-
-`Process::run` gives `ErrorKind::TimedOut` when the time is up. `run_tool` reports that as Node does,
-`Command failed: <line>`, with `timed_out` set, so that iTerm2 and Ghostty can name the missing permission. The child
-stays in this process group: `kitten @` without a socket talks to kitty over /dev/tty.
-
-The terminals' command lines have no tests in Blood. `split/fake.rs` has programs that answer from a script, and the
-tests compare the calls with all their arguments. The split tests in `test/native` drive the real binary, so they wait
-for D, as does the tmux message in `main.blood`, which asks `graphics_unchecked` first.
-
-### D: the program
-
-After A, B and C: `app.rs`, `run_loop.rs`, `commands.rs`, `smoke.rs`, `engine/selftest.rs`; the simulator's tests stop
-being ignored. Then compare the two binaries: `--help`, `--skill`, every error of the command line, `--dump-html` on
-the fixtures, `--bridge-selftest`, `--smoke`, and the end-to-end tests in `test/native` with the Rust binary.
-
-Then the packaging and CI:
+## What is left
 
 - Set `MACOSX_DEPLOYMENT_TARGET=15.0` for the release build. Without it `cc` compiles the shims for the SDK's version,
   and `rustc` links for macOS 11. The Blood binary says 15.0.
@@ -151,6 +109,8 @@ README.md, DESIGN.md and AGENTS.md.
 ## Differences from Blood on purpose
 
 - A JSON text that is cut off is refused as a whole. Blood's reader finds a key that comes before the cut.
+- The pixels of an image are compressed by another library, so the bytes of `o=z` data differ and what they unpack to
+  does not.
 - When an entry left a Blood `Map`, the last one takes its place. So after an editor hung up or a watch was removed,
   Blood goes over the others in that order; Rust always goes by id.
 - A Rust panic prints its message before the crash handler gives the terminal back.
@@ -176,3 +136,8 @@ Ported as it is unless the last column says otherwise.
 | `split_script.blood` `ghostty_current` | When the script fails after this pane was marked, the pane keeps the marker as its directory and the folder stays; pixel puts both right | the same |
 | `frames.blood` `diff_frame` | The `frame` line of the performance log says `uploads=1` also when no rows went up | the same |
 | `frames.blood` `scroll_frame` | A scroll that needs too many bands drops its new image from the model, and leaves the copy of its pixels that `TMDR_VERIFY_BANDS` and `TMDR_DEBUG_FRAMES` keep | the same |
+| `app.blood` `evaluated` | A worker whose script fails gets two answers to its `worker.open`: the failure, and "the worker closed". The shim drops the second | the same |
+| `app.blood` `evaluated` | An answer to a worker's script goes by the worker's id. When the engine closed that worker and opened another with its id, the answer marks the new one as ready, or closes it | the same |
+| `app.blood` `App.restart_engine` | The editors' socket stays open and the workers live on when the engine's process ends, so the new engine's `sync.listen` fails with EEXIST | the same |
+| `selftest.blood` | `--bridge-selftest` on a file that does not exist makes a folder of that name | the same |
+| `main.blood` `--asset` | A number that cannot be read prints asset 0, engine.js | the same |
