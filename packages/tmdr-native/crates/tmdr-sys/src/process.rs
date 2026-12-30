@@ -2,7 +2,7 @@
 
 use std::io::{self, ErrorKind, PipeReader, Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, RawFd};
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::os::unix::process::ExitStatusExt as _;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -19,11 +19,9 @@ impl Process for LiveProcess {
         let (stderr, child_stderr) = io::pipe()?;
         let mut child = Command::new(bin)
             .args(args)
-            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::inherit() })
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(child_stdout)
             .stderr(child_stderr)
-            // A group of its own, so that what it started ends with it when its time is up.
-            .process_group(0)
             .spawn()?;
         if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
             let input = input.to_owned();
@@ -56,7 +54,7 @@ fn wait(child: &mut Child, pipes: &mut [Pipe; 2], limit: Duration) -> io::Result
             return Ok(status);
         }
         if started.elapsed() >= limit {
-            kill_group(child);
+            child.kill()?;
             child.wait()?;
             return Err(ErrorKind::TimedOut.into());
         }
@@ -102,14 +100,6 @@ fn read_ready(pipes: &mut [Pipe; 2], timeout_ms: i32) -> io::Result<bool> {
     Ok(ready > 0)
 }
 
-fn kill_group(child: &Child) {
-    const SIGKILL: i32 = 9;
-    // The child is not reaped yet, so its id still names it and the group it leads.
-    if let Ok(group) = i32::try_from(child.id()) {
-        killpg(group, SIGKILL);
-    }
-}
-
 const POLLIN: i16 = 1;
 
 #[repr(C)]
@@ -128,8 +118,6 @@ type NfdsT = std::ffi::c_ulong;
 
 unsafe extern "C" {
     fn poll(fds: *mut PollFd, count: NfdsT, timeout_ms: i32) -> i32;
-    // SAFETY: <signal.h> declares it so; it takes numbers and touches no memory of this process.
-    safe fn killpg(group: i32, signal: i32) -> i32;
 }
 
 #[cfg(test)]
@@ -166,6 +154,15 @@ mod tests {
         let started = Instant::now();
         assert_eq!(sh("sleep 5 & sleep 5", None, 200).unwrap_err().kind(), ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_program_may_use_the_terminal_but_not_this_ones_input() {
+        // The system stops a program that changes the terminal's mode from another group than this one's.
+        let groups = sh("ps -o pgid= -p $$; ps -o pgid= -p $PPID", None, 5000).unwrap().stdout;
+        let groups: Vec<&str> = groups.split_whitespace().collect();
+        assert!(matches!(groups[..], [child, this] if child == this), "{groups:?}");
+        assert_eq!(sh("cat", None, 5000).unwrap().stdout, "");
     }
 
     #[test]

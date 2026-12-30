@@ -94,9 +94,11 @@ pub struct Output {
 
 /// Other programs, and this one's own file.
 pub trait Process {
-    /// Runs `bin` (looked up on PATH) with `input` on its stdin, or this process's stdin when there is none, until it
-    /// exits: what a program it left behind writes later is not waited for. After `timeout_ms` it and what it started
-    /// are killed, and the error is `ErrorKind::TimedOut`.
+    /// Runs `bin` (looked up on PATH) with `input` on its stdin, which is empty when there is none, until it exits:
+    /// what a program it left behind writes later is not waited for. After `timeout_ms` it is killed, and the error is
+    /// `ErrorKind::TimedOut`. It stays in this process group, as Node's execFile leaves it: `kitten @` without a socket
+    /// talks to kitty over /dev/tty, and the system stops a process that changes the terminal's mode from another
+    /// group.
     fn run(&self, bin: &str, args: &[&str], input: Option<&str>, timeout_ms: u32) -> std::io::Result<Output>;
     fn self_path(&self) -> std::io::Result<String>;
 }
