@@ -20,10 +20,15 @@
 //! only transmits new data under the same id: by the protocol that replaces the image and its virtual placement,
 //! which the same command creates again, and the cells stay.
 
-#![expect(clippy::ptr_arg, unused_variables, reason = "not ported yet")]
+use std::fmt::Write as _;
+use std::io::Write as _;
+
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 
 use super::bands::Cmd;
 use crate::sys::{OwnedSlot, Plat};
+use crate::term::session::{b64, tmux_passthrough};
 use crate::term::{ImageId, Medium};
 
 pub const ACK_BASE: u32 = 5000;
@@ -43,12 +48,18 @@ pub struct Upload {
 impl Upload {
     /// Makes the object known to the crash handler in `slot`.
     pub fn own(&self, plat: &dyn Plat, slot: OwnedSlot) {
-        todo!("present.blood Upload.own")
+        plat.crash_owned(slot, self.shm, &self.name);
     }
 
     /// Removes the object, if there is one, and empties its crash slot.
     pub fn remove(&mut self, plat: &dyn Plat, slot: OwnedSlot) {
-        todo!("present.blood Upload.remove")
+        if self.name.is_empty() {
+            return;
+        }
+        // The terminal may have removed it already.
+        let _ = if self.shm { plat.shm_unlink(&self.name) } else { plat.unlink(&self.name) };
+        self.name.clear();
+        self.own(plat, slot);
     }
 }
 
@@ -145,12 +156,17 @@ pub struct BandFrame<'a> {
 
 /// The hash of each row of a `w` x `h` RGBA image (shim/frame.c).
 pub fn row_hashes(plat: &dyn Plat, rgba: &[u8], w: u32, h: u32) -> Vec<u64> {
-    todo!("present.blood row_hashes")
+    let mut out = vec![0; h as usize];
+    plat.row_hashes(rgba, w, &mut out);
+    out
 }
 
 /// Row hashes of a `w` x `h` RGBA image whole and without columns [x0, x1) (shim/frame.c).
 pub fn split_hashes(plat: &dyn Plat, rgba: &[u8], w: u32, h: u32, x0: u32, x1: u32) -> (Vec<u64>, Vec<u64>) {
-    todo!("present.blood split_hashes")
+    let mut out = vec![0; h as usize];
+    let mut masked = vec![0; h as usize];
+    plat.row_hashes_split(rgba, w, x0, x1, &mut out, &mut masked);
+    (out, masked)
 }
 
 /// The placeholder image id for a process: one of 240, so two previews in one tmux session rarely share one.
@@ -160,12 +176,15 @@ pub fn cell_image_id(pid: i32) -> ImageId {
 
 /// What deletes the placeholder image and its data, through tmux, on the way out.
 pub fn cells_reset(id: ImageId) -> String {
-    todo!("present.blood cells_reset")
+    tmux_passthrough(&format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\"))
 }
 
 /// Writes `ESC _G <body> ESC \`, wrapped in tmux's passthrough when `wrap`.
 pub fn push_apc(out: &mut String, body: &str, wrap: bool) {
-    todo!("present.blood push_apc")
+    let (start, end) = if wrap { ("\x1bPtmux;\x1b\x1b_G", "\x1b\x1b\\\x1b\\") } else { ("\x1b_G", "\x1b\\") };
+    out.push_str(start);
+    out.push_str(body);
+    out.push_str(end);
 }
 
 /// The diacritics that number rows and columns of placeholder cells, in order (the Kitty graphics protocol's
@@ -210,44 +229,93 @@ pub const PLACEHOLDER: char = '\u{10EEEE}';
 /// pane. Each row starts with the row's diacritic and column 0, and the cells after it carry none: the terminal counts
 /// the column up from the cell to the left. Rows past the last diacritic cannot be numbered and stay empty.
 pub fn placeholder_grid(id: ImageId, cols: u32, rows: u32) -> String {
-    todo!("present.blood placeholder_grid")
+    let mut out = format!("\x1b[38;5;{id}m");
+    let rest = PLACEHOLDER.to_string().repeat(cols.saturating_sub(1) as usize);
+    for (r, mark) in PLACEHOLDER_MARKS.iter().enumerate().take(rows as usize) {
+        let _ = write!(out, "\x1b[{};1H{PLACEHOLDER}{mark}{}{rest}", r + 1, PLACEHOLDER_MARKS[0]);
+    }
+    out.push_str("\x1b[39m");
+    out
+}
+
+/// Deletes an image with its data and placements.
+fn push_free(out: &mut String, img: ImageId) {
+    let _ = write!(out, "\x1b_Ga=d,d=I,i={img},q=2\x1b\\");
+}
+
+/// `bytes` as zlib writes them at its fastest level.
+fn deflate(bytes: &[u8]) -> Vec<u8> {
+    let mut packed = ZlibEncoder::new(Vec::new(), Compression::fast());
+    packed.write_all(bytes).and_then(|()| packed.finish()).expect("a Vec takes every write")
 }
 
 /// What frees the images `cmds` say to.
 pub fn push_frees(out: &mut String, cmds: &[Cmd]) {
-    todo!("present.blood push_frees")
+    for cmd in cmds {
+        if let Cmd::Free { img } = cmd {
+            push_free(out, *img);
+        }
+    }
 }
 
 impl Presenter {
     /// How long the frame in flight waits for its ack.
     pub fn ack_timeout(&self) -> f64 {
-        todo!("present.blood Presenter.ack_timeout")
+        ACK_TIMEOUT_MS * f64::from(1u32 << self.misses)
     }
 
     /// Waiting for the terminal to take the last frame.
     pub fn busy(&mut self, now: f64) -> bool {
-        todo!("present.blood Presenter.busy")
+        if self.ack.is_some() && now - self.ack_since > self.ack_timeout() {
+            self.ack = None;
+            if self.misses < ACK_MAX_MISSES {
+                self.misses += 1;
+            }
+            self.lost = !self.resent;
+            // The terminal may not have the frame: what it shows is unknown, so no snapshot counts as the same.
+            self.front.clear();
+            self.front_w = 0;
+        }
+        self.ack.is_some()
     }
 
     /// A graphics reply: true when it was the ack of the last frame.
     pub fn acked(&mut self, plat: &dyn Plat, id: ImageId) -> bool {
-        todo!("present.blood Presenter.acked")
+        if self.ack != Some(id) {
+            return false;
+        }
+        self.ack = None;
+        self.misses = 0;
+        self.taken.remove(plat, OwnedSlot::Taken);
+        self.taken = std::mem::take(&mut self.sent);
+        self.taken.own(plat, OwnedSlot::Taken);
+        self.sent.own(plat, OwnedSlot::Sent);
+        true
     }
 
     /// Removes every object the presenter made that may still be there, on the way out.
     pub fn release(&mut self, plat: &dyn Plat) {
-        todo!("present.blood Presenter.release")
+        self.sent.remove(plat, OwnedSlot::Sent);
+        self.taken.remove(plat, OwnedSlot::Taken);
     }
 
     /// Placeholders from now on, for the image `id` (16 to 255: tmux keeps a 256-colour index as it is, and turns
     /// indexes below 16 into the eight basic colours, which name no image).
     pub fn use_cells(&mut self, id: ImageId) {
-        todo!("present.blood Presenter.use_cells")
+        self.cells = Some(id);
+        self.grid_cols = 0;
+        self.grid_rows = 0;
     }
 
     /// The image is gone from the screen (resize, leave): the next frame starts from nothing.
     pub fn forget(&mut self) {
-        todo!("present.blood Presenter.forget")
+        self.front.clear();
+        self.front_w = 0;
+        self.image = None;
+        self.ack = None;
+        self.lost = false;
+        self.grid_cols = 0;
+        self.grid_rows = 0;
     }
 
     /// Hands `image` to the terminal under `head` by the medium chosen: a fresh shared memory object, a temp file,
@@ -260,26 +328,152 @@ impl Presenter {
         medium: Medium,
         out: &mut String,
     ) -> Upload {
-        todo!("present.blood Presenter.transmit")
+        let wrap = self.cells.is_some();
+        let len = image.w as usize * image.h as usize * 4;
+        let rgba = &image.rgba[..len];
+        match medium {
+            Medium::Shm => {
+                let name = self.shm_name(plat);
+                if plat.shm_put(&name, rgba).is_ok() {
+                    push_apc(out, &format!("{head},t=s,S={len};{}", b64(name.as_bytes())), wrap);
+                    return Upload { name, shm: true };
+                }
+            }
+            Medium::File => {
+                if let Ok(path) = plat.temp_put(rgba) {
+                    push_apc(out, &format!("{head},t=t,S={len};{}", b64(path.as_bytes())), wrap);
+                    return Upload { name: path, shm: false };
+                }
+            }
+            Medium::Direct => {}
+        }
+        let text = b64(&deflate(rgba));
+        let mut body = format!("{head},t=d,o=z,");
+        let mut rest = text.as_str();
+        loop {
+            let (chunk, left) = rest.split_at(rest.len().min(DIRECT_CHUNK));
+            let more = u8::from(!left.is_empty());
+            let _ = write!(body, "m={more};{chunk}");
+            push_apc(out, &body, wrap);
+            if left.is_empty() {
+                return Upload::default();
+            }
+            body.clear();
+            rest = left;
+        }
     }
 
     /// A name no other upload of this run has.
     pub fn shm_name(&mut self, plat: &dyn Plat) -> String {
-        todo!("present.blood Presenter.shm_name")
+        self.uploads += 1;
+        format!("/tmdr-{}-{}", plat.pid(), self.uploads % 100_000)
     }
 
     /// Appends an `a=q` query, whose OK says the terminal took everything before it, and answers its id.
     pub fn ask_ack(&mut self, out: &mut String) -> ImageId {
-        todo!("present.blood Presenter.ask_ack")
+        self.next_ack = (self.next_ack + 1) % ACK_SPAN;
+        let id = ImageId(ACK_BASE + self.next_ack);
+        push_apc(out, &format!("a=q,i={id},t=d,f=24,s=1,v=1;AAAA"), self.cells.is_some());
+        id
+    }
+
+    /// Ends a frame: the `a=q` query whose OK is its ack, and the end of the synchronized update.
+    fn finish_frame(&mut self, now: f64, out: &mut String) {
+        self.ack = Some(self.ask_ack(out));
+        self.ack_since = now;
+        out.push_str("\x1b[?2026l");
+        self.frames += 1;
     }
 
     /// Writes one frame into `out`, wrapped in synchronized output.
     pub fn frame(&mut self, plat: &dyn Plat, frame: FlatFrame, now: f64, out: &mut String) {
-        todo!("present.blood Presenter.frame")
+        let FlatFrame { w, h, cols, rows, medium, resend } = frame;
+        // The frame in flight, if any, was never acknowledged: this one replaces it.
+        self.sent.remove(plat, OwnedSlot::Sent);
+        self.resent = resend;
+        let flat = if self.image == Some(ImageId(1)) { ImageId(2) } else { ImageId(1) };
+        let image = self.cells.unwrap_or(flat);
+        out.push_str("\x1b[?2026h\x1b[H");
+        let head = if self.cells.is_some() {
+            format!("a=T,U=1,c={cols},r={rows},f=32,s={w},v={h},i={image},q=2")
+        } else {
+            format!("a=T,f=32,s={w},v={h},i={image},p=1,C=1,q=1")
+        };
+        let rgba = std::mem::take(&mut self.rgba);
+        self.sent = self.transmit(plat, Pixels { rgba: &rgba, w, h }, &head, medium, out);
+        self.sent.own(plat, OwnedSlot::Sent);
+        self.rgba = rgba;
+        if self.cells.is_some() {
+            if cols != self.grid_cols || rows != self.grid_rows {
+                out.push_str("\x1b[2J");
+                out.push_str(&placeholder_grid(image, cols, rows));
+                self.grid_cols = cols;
+                self.grid_rows = rows;
+            }
+        } else if let Some(old) = self.image {
+            push_free(out, old);
+        }
+        self.image = Some(image);
+        self.finish_frame(now, out);
     }
 
     /// Writes one frame of bands into `out`. The flat frame's image, if any, goes. Answers the placements written.
     pub fn band_frame(&mut self, plat: &dyn Plat, frame: BandFrame<'_>, now: f64, out: &mut String) -> u64 {
-        todo!("present.blood Presenter.band_frame")
+        let BandFrame { id, image, cmds, sprite, medium, .. } = frame;
+        self.sent.remove(plat, OwnedSlot::Sent);
+        self.resent = frame.resend;
+        out.push_str("\x1b[?2026h");
+        if let Some(id) = id {
+            let head = format!("a=t,f=32,s={},v={},i={id},q=1", image.w, image.h);
+            self.sent = self.transmit(plat, image, &head, medium, out);
+            self.sent.own(plat, OwnedSlot::Sent);
+        }
+        let cell_w = frame.cell_w.max(1);
+        let cell_h = frame.cell_h.max(1);
+        let mut places = 0;
+        for cmd in cmds {
+            match cmd {
+                Cmd::Unplace { img, place } => {
+                    let _ = write!(out, "\x1b_Ga=d,d=i,i={img},p={},q=2\x1b\\", place.0);
+                }
+                Cmd::Free { img } => push_free(out, *img),
+                Cmd::Place { band } => {
+                    let _ = write!(
+                        out,
+                        "\x1b[{};1H\x1b_Ga=p,i={},p={},x=0,y={},w={},h={},Y={},C=1,q=2\x1b\\",
+                        band.dst / cell_h + 1,
+                        band.img,
+                        band.place.0,
+                        band.src,
+                        image.w,
+                        band.h,
+                        band.dst % cell_h,
+                    );
+                    places += 1;
+                }
+            }
+        }
+        if let Some(id) = sprite.id.filter(|_| frame.sprite_new) {
+            let pixels = Pixels { rgba: frame.sprite_rgba, w: sprite.x1 - sprite.x0, h: sprite.y1 - sprite.y0 };
+            let head = format!("a=t,f=32,s={},v={},i={id},q=1", pixels.w, pixels.h);
+            self.transmit(plat, pixels, &head, Medium::Direct, out);
+            let _ = write!(
+                out,
+                "\x1b[{};{}H\x1b_Ga=p,i={id},p=1,X={},Y={},z=1,C=1,q=2\x1b\\",
+                sprite.y0 / cell_h + 1,
+                sprite.x0 / cell_w + 1,
+                sprite.x0 % cell_w,
+                sprite.y0 % cell_h,
+            );
+            places += 1;
+        }
+        if let Some(old) = frame.sprite_free {
+            push_free(out, old);
+        }
+        if let Some(old) = self.image.take() {
+            push_free(out, old);
+        }
+        self.finish_frame(now, out);
+        places
     }
 }
