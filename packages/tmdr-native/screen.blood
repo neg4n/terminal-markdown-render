@@ -7,6 +7,14 @@ pub const CLICK_MS: f64 = 500.0
 pub const CLICK_PX: f64 = 4.0
 /// The one snapshot after the last dirt, for paints that follow no event (image decode, font swap).
 pub const TRAILING_MS: f64 = 100.0
+/// An animated image on the screen is looked at once for every frame of it, and never more often than this: screen
+/// recordings have 10 to 25 frames a second, and a look costs a snapshot and mostly an upload.
+pub const FILM_MIN_MS: f64 = 50.0
+/// After a look the page and the terminal are left alone for this many times as long as it kept them busy, the
+/// terminal's ack included. So a frame that a scroll or a key needs finds them free four times in five, also over ssh.
+pub const FILM_REST: f64 = 4.0
+/// An animated image that shows the same for one round of its frames and this long has ended.
+pub const FILM_ENDED_MS: f64 = 1000.0
 pub const PARENT_CHECK_MS: f64 = 1000.0
 /// A hold that no page.present ends lets frames through after this long, so the pane never freezes.
 pub const HOLD_MAX_MS: f64 = 3000.0
@@ -31,6 +39,31 @@ pub fn CssRows.join(a: CssRows, b: CssRows) -> CssRows {
 }
 
 pub fn CssRows.shared(a: CssRows, b: CssRows) -> CssRows { CssRows { y0: std.f64.max(a.y0, b.y0), y1: std.f64.min(a.y1, b.y1) } }
+
+/// The animated images on the screen: the document's rows from the first to the last of them (none: there is none), the
+/// shortest time a frame shows and one round of all frames.
+pub struct Film {
+    pub rows: CssRows
+    pub every: f64
+    pub round: f64
+    /// When to look at them next, when the last look began while its cost is not known yet (0: it is), and when they
+    /// last changed or the page last said something.
+    pub next: f64
+    pub looked: f64
+    pub changed: f64
+}
+
+pub fn Film.none() -> Film { Film { rows: CssRows.empty(), every: 0.0, round: 0.0, next: 0.0, looked: 0.0, changed: 0.0 } }
+
+/// Whether they can still show something new.
+pub fn Film.plays(f: Film, now: f64) -> bool { !f.rows.none() && now - f.changed <= f.round + FILM_ENDED_MS }
+
+/// The last look is over: when the next one is due.
+pub fn Film.rest(mut f: Film, now: f64) {
+    if f.looked == 0.0 { return }
+    f.next = std.f64.max(f.looked + std.f64.max(f.every, FILM_MIN_MS), now + FILM_REST * (now - f.looked))
+    f.looked = 0.0
+}
 
 pub struct Screen {
     pub active: bool
@@ -71,6 +104,8 @@ pub struct Screen {
     pub pin_css: f64
     pub max_sy: f64
     pub popover: bool
+    /// The animated images on the screen.
+    pub film: Film
     /// What floats below the header over the rows that scroll, in CSS pixels (w 0: nothing), and its sprite.
     pub float_css: Rect64
     pub sprite: Sprite
@@ -146,6 +181,7 @@ pub fn Screen.inactive() -> Screen {
         pin_css: 0.0
         max_sy: 0.0
         popover: false
+        film: Film.none()
         float_css: Rect64 { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         sprite: Sprite.none()
         sprite_px: std.bytes.Bytes.new()
@@ -246,8 +282,8 @@ pub fn App.apply_size(mut app: App) needs { Web } {
 }
 
 /// What the page said about itself: its offset (unless `position` is false: wheel answers are still on their way, and
-/// the last of them says where the page is; anything sent before it may be older than the ticks already shown), the pinned header's bottom, the largest offset, an open popover.
-priv fn App.page_state(mut app: App, json: str, position: bool) {
+/// the last of them says where the page is; anything sent before it may be older than the ticks already shown), the pinned header's bottom, the largest offset, an open popover, the animated images.
+priv fn App.page_state(mut app: App, json: str, position: bool, now: f64) {
     if position {
         app.screen.sx = json_field_f64(json, "sx", 0.0)
         app.screen.sy = json_field_f64(json, "sy", 0.0)
@@ -256,6 +292,10 @@ priv fn App.page_state(mut app: App, json: str, position: bool) {
     app.screen.float_css = Rect64 { x: json_field_f64(json, "fx", 0.0), y: json_field_f64(json, "fy", 0.0), w: json_field_f64(json, "fw", 0.0), h: json_field_f64(json, "fh", 0.0) }
     app.screen.max_sy = json_field_f64(json, "max", 0.0)
     app.screen.popover = json_field_bool(json, "pop")
+    app.screen.film.rows = CssRows { y0: json_field_f64(json, "ay0", 0.0), y1: json_field_f64(json, "ay1", 0.0) }
+    app.screen.film.every = json_field_f64(json, "every", 0.0)
+    app.screen.film.round = json_field_f64(json, "loop", 0.0)
+    app.screen.film.changed = now
 }
 
 /// The page painted (page.js's dirt). `kind` says what changed: "scroll" the root scroller only, which needs no frame
@@ -263,7 +303,7 @@ priv fn App.page_state(mut app: App, json: str, position: bool) {
 pub fn App.page_dirt(mut app: App, json: str) needs { Web } {
     let kind = json_field_str(json, "kind")
     let scroll = kind == "scroll"
-    app.page_state(json, app.screen.wheel_pending == 0)
+    app.page_state(json, app.screen.wheel_pending == 0, Web.now_ms())
     if kind == "rows" {
         app.rows_changed(json)
     } else if !scroll {
@@ -303,6 +343,7 @@ pub fn App.hold_frames(mut app: App) needs { Web } {
     // Another document: nothing the terminal holds shows its rows, until a diff frame of it.
     app.screen.change = true
     app.screen.aligned = false
+    app.screen.film = Film.none()
     app.screen.ahead.disturb(Web.now_ms(), true)
 }
 
@@ -629,18 +670,18 @@ pub fn App.wheel_answer(mut app: App, ok: bool, json: str) needs { Web, Plat } {
     let root = json_field_bool(json, "scroll")
     if !root {
         // A nested scroller moved: its rows changed, here and in any cached image of them.
-        app.page_state(json, last)
+        app.page_state(json, last, Web.now_ms())
         app.rows_changed(json)
         app.screen.predict_ok = false
         if predicted { app.drop_prediction() }
     } else if predicted && actual != expected {
         app.perf("wheel-mispredicted expected=$expected actual=$actual")
         app.screen.predict_ok = false
-        app.page_state(json, last)
+        app.page_state(json, last, Web.now_ms())
         app.drop_prediction()
     } else {
         app.screen.predict_ok = true
-        app.page_state(json, last)
+        app.page_state(json, last, Web.now_ms())
     }
     app.screen.trailing = true
     app.screen.last_dirt = Web.now_ms()
@@ -698,6 +739,7 @@ pub fn App.screen_deadline(app: App, now: f64) -> f64 {
     } else {
         if app.screen.trailing { wait = std.f64.min(wait, TRAILING_MS - (now - app.screen.last_dirt)) }
         if app.screen.dirty { wait = std.f64.min(wait, 5.0) }
+        if app.film_waits(now) { wait = std.f64.min(wait, app.screen.film.next - now) }
     }
     std.f64.max(wait, 0.0)
 }

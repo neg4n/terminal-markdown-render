@@ -121,7 +121,8 @@ pub fn App.take_ahead(mut app: App, now: f64) needs { Web, Plat } {
     let room = h.to_i64() - row.to_i64() - (if y_css < max_css { margin.to_i64() } else { 0 })
     let len = std.num.min(end - doc, room)
     if len <= 0 || row < app.screen.bands.pin { return }
-    if !app.screen.bands.room(w, len.to_u32(), app.cache_budget()) { return }
+    let budget = app.cache_budget()
+    if !app.screen.bands.room(w, len.to_u32(), budget - std.num.min(app.film_reserve(), budget)) { return }
     let shm = if app.screen.term.medium == .Shm { app.screen.presenter.shm_name() } else { "" }
     if !shm.is_empty() {
         let object = Upload { name: shm.clone(), shm: true }

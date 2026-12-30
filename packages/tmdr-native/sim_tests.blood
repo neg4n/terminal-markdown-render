@@ -19,6 +19,10 @@ const BLOCK: i64 = 20
 const BOX: i64 = 300
 const BOX_H: i64 = 60
 const BOX_MAX: i64 = 200
+/// An animated image at document rows [FILM, FILM + FILM_H): four frames of FILM_MS each, over and over or once.
+const FILM: i64 = 100
+const FILM_H: i64 = 40
+const FILM_MS: f64 = 100.0
 /// The page says what changed this long after it did, with its next paint.
 const PAINT_MS: f64 = 12.0
 const TTY: i32 = 7
@@ -37,6 +41,8 @@ priv enum Ask {
 priv struct Asked { at: f64, what: Ask }
 /// What a paint will say changed: rows of the document.
 @derive(Copy) priv struct Paint { at: f64, change: bool, y0: i64, y1: i64 }
+/// What the page has at the film's rows: nothing special, an image that plays without end, or one that stops.
+@derive(Copy, Eq) priv enum Clip { None, Endless, Once }
 priv struct Said { at: f64, kind: u32, id: u64, flag: u32, extra: u32, text: str }
 priv struct Typed { at: f64, text: str }
 @derive(Copy) priv struct Placed { img: u32, place: u32, row: u32, src: u32, h: u32 }
@@ -56,6 +62,7 @@ priv struct Sim {
     rows: i64
     /// The box's own offset.
     inner: i64
+    film: Clip
     paints: Vec<Paint>
     said: Vec<Said>
     strips: Map<u64, std.bytes.Bytes>
@@ -91,6 +98,7 @@ priv fn Sim.new(costs: Vec<f64>, ack_ms: f64) -> Sim {
         hover: -1
         rows: LONG
         inner: 0
+        film: .None
         paints: []
         said: []
         strips: Map.new()
@@ -111,16 +119,33 @@ priv fn Sim.new(costs: Vec<f64>, ack_ms: f64) -> Sim {
 
 // ---- the page
 
-/// What document row `row` looks like: its number, the edits so far, whether the pointer is over its block and, in the
-/// box, how far that has scrolled.
+/// The film's frame at this time.
+priv fn Sim.film_frame(s: Sim) -> u32 {
+    let n = (s.now / FILM_MS).to_u64()
+    match s.film {
+        .None => 0
+        .Endless => (n % 4).to_u32()
+        // It started when the page did.
+        .Once => std.num.min(n - 10, 3).to_u32()
+    }
+}
+
+priv fn in_film(row: i64) -> bool { row >= FILM && row < FILM + FILM_H }
+
+/// What document row `row` looks like: its number, the edits so far, the film's frame, whether the pointer is over its
+/// block and, in the box, how far that has scrolled.
 priv fn Sim.ink(s: Sim, row: i64) -> u32 {
     let over: u32 = if s.hover >= 0 && row / BLOCK == s.hover { 1 } else { 0 }
     let inner: u32 = if row >= BOX && row < BOX + BOX_H { (s.inner / 8).to_u32() } else { 0 }
-    (row + 1).to_u32() | (s.edits % 64) << 16 | over << 24 | inner << 25
+    let film = if in_film(row) { s.film_frame() } else { 0 }
+    (row + 1).to_u32() | (s.edits % 64) << 16 | film << 22 | over << 24 | inner << 25
 }
 
 /// The document row an ink belongs to; -1 for no ink.
 priv fn row_of(ink: u32) -> i64 { (ink & 0xFFFF).to_i64() - 1 }
+
+/// The film's frame an ink shows.
+priv fn film_of(ink: u32) -> u32 { ink >> 22 & 3 }
 
 priv fn put_ink(mut px: [u8], row: u64, ink: u32) {
     let at = row * PANE_W.to_u64() * 4
@@ -164,7 +189,9 @@ priv fn call_args(script: str, call: str) -> Vec<f64> {
 priv fn Sim.max_y(s: Sim) -> i64 { s.rows - PANE_H.to_i64() }
 
 priv fn Sim.layout(s: Sim) -> str {
-    "\"sx\":0,\"sy\":${s.y},\"pin\":0,\"fx\":0,\"fy\":0,\"fw\":0,\"fh\":0,\"max\":${s.max_y()},\"pop\":false"
+    let seen = s.film != .None && FILM + FILM_H > s.y && FILM < s.y + PANE_H.to_i64()
+    let film = if seen { "\"ay0\":$FILM,\"ay1\":${FILM + FILM_H},\"every\":$FILM_MS,\"loop\":${FILM_MS * 4.0}" } else { "\"ay0\":0,\"ay1\":0,\"every\":0,\"loop\":0" }
+    "$film,\"sx\":0,\"sy\":${s.y},\"pin\":0,\"fx\":0,\"fy\":0,\"fw\":0,\"fh\":0,\"max\":${s.max_y()},\"pop\":false"
 }
 
 /// The rows of the document [y0, y1) look different, or any of them.
@@ -201,10 +228,12 @@ priv fn Sim.advance(mut s: Sim, t: f64) {
         if std.f64.min(ask, paint) > t { break }
         if paint < ask {
             let next = s.paints[0]
+            s.now = std.f64.max(s.now, next.at)
             let _ = s.paints.remove(0) catch { _ => next }
             s.do_paint(next)
         } else {
             let next = s.asked[0].clone()
+            s.now = std.f64.max(s.now, next.at)
             let _ = s.asked.remove(0) catch { _ => next.clone() }
             s.do_ask(next)
         }
@@ -571,16 +600,28 @@ priv fn act(sim: std.sync.Mutex<Sim>, acts: Vec<Act>) {
     }
 }
 
+priv fn play(acts: Vec<Act>, costs: Vec<f64>, ack_ms: f64) -> Vec<str> { play_with(.None, acts, costs, ack_ms) }
+
 /// Runs the preview through `acts` and answers what was wrong on the screen: a frame of rows that do not belong
-/// together, or a screen that is not the page's once nothing has happened for a while.
-priv fn play(acts: Vec<Act>, costs: Vec<f64>, ack_ms: f64) -> Vec<str> {
+/// together, or a screen that is not the page's once nothing has happened for a while. The film on it is one frame of
+/// the film, whichever it was when the last snapshot was taken.
+priv fn play_with(film: Clip, acts: Vec<Act>, costs: Vec<f64>, ack_ms: f64) -> Vec<str> {
     let sim = std.sync.Mutex.new(Sim.new(costs, ack_ms))
+    sim.with { mut s => { s.film = film } }
     act(sim, acts)
     let s = sim.into_inner()
     let wrong = s.wrong.clone()
     let screen = s.screen()
+    let shown: Option<u32> = .None
     for r in 0..screen.len() {
-        if screen[r] != s.ink(s.y + r.to_i64()) {
+        let ink = s.ink(s.y + r.to_i64())
+        if film == .Endless && in_film(s.y + r.to_i64()) {
+            let frame = film_of(screen[r])
+            if shown is .Some(f) { if f != frame { wrong.push("in the end: pane row $r shows frame $frame of the film below frame $f") } }
+            shown = .Some(frame)
+            ink = ink & ~(3u32 << 22) | frame << 22
+        }
+        if screen[r] != ink {
             wrong.push("in the end: pane row $r shows document row ${row_of(screen[r])}, the page ${s.y + r.to_i64()}")
             break
         }
@@ -677,9 +718,90 @@ test "whatever is done, and however slow the page is, every frame is one piece o
             costs.push((if slow { rng.range_i64(50, 700) } else { rng.range_i64(1, 6) }).to_f64())
         }
         let ack_ms = rng.range_i64(1, 40).to_f64()
-        let wrong = play(acts, costs, ack_ms)
-        if !wrong.is_empty() { std.test.fail_msg("round $round: ${wrong[0]}\nacts $acts\ncosts $costs, ack $ack_ms ms") }
+        let film: Clip = if rng.range_i64(0, 2) == 0 { .None } else { .Endless }
+        let wrong = play_with(film, acts, costs, ack_ms)
+        if !wrong.is_empty() { std.test.fail_msg("round $round: ${wrong[0]}\nacts $acts\ncosts $costs, ack $ack_ms ms, film ${film == .Endless}") }
     }
+}
+
+/// What a page with a film does in ten seconds that nobody touches, `scroll` ticks down from the top: the frames that
+/// reach the terminal, and the things asked of the page.
+priv struct Idle { frames: u64, asks: u64 }
+
+priv fn idle(film: Clip, scroll: i64) -> Idle needs { std.test.Asserts } {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    sim.with { mut s => { s.film = film } }
+    let was = Idle { frames: 0, asks: 0 }
+    idle_run(sim, scroll, mut was)
+    let s = sim.into_inner()
+    if !s.wrong.is_empty() { std.test.fail_msg(s.wrong[0]) }
+    Idle { frames: s.frames - was.frames, asks: s.asks - was.asks }
+}
+
+priv fn idle_run(sim: std.sync.Mutex<Sim>, scroll: i64, mut was: Idle) {
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = App.new(.Preview, "/a.md")
+        assert app.start_screen() == 0
+        app.page = PAGE
+        sim.with { mut s => s.paint(s.now, true, 0, 0) }
+        pass(mut app, sim, 400.0)
+        sim.with { mut s => s.turn_wheel(1, scroll) }
+        pass(mut app, sim, 5000.0)
+        was = sim.with { mut s => Idle { frames: s.frames, asks: s.asks } }
+        pass(mut app, sim, 10000.0)
+    }
+}
+
+// The page says nothing when an animated image shows its next frame.
+test "an animated image in view moves by itself" {
+    let film = idle(.Endless, 0)
+    // A hundred frames of the film.
+    assert film.frames >= 90
+    assert film.frames <= 100
+    assert film.asks <= 110
+}
+
+test "a page with no animated image in view is left alone" {
+    for page in [idle(.None, 0), idle(.Endless, 10)] {
+        assert page.frames == 0
+        assert page.asks == 0
+    }
+}
+
+test "an animated image that has ended is left alone" {
+    let film = idle(.Once, 0)
+    assert film.frames == 0
+    assert film.asks == 0
+}
+
+/// Snapshots and strips a page is asked for while the wheel turns over it for three seconds, a tick every 30 ms.
+priv fn asked_in_scroll(film: Clip) -> u64 {
+    let sim = std.sync.Mutex.new(Sim.new([1.0], 3.0))
+    sim.with { mut s => { s.film = film } }
+    let was: u64 = 0
+    scroll_run(sim, mut was)
+    sim.into_inner().asks - was
+}
+
+priv fn scroll_run(sim: std.sync.Mutex<Sim>, mut was: u64) {
+    provide { SimWeb(sim), SimPlat(sim), SimAssets, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let app = App.new(.Preview, "/a.md")
+        assert app.start_screen() == 0
+        app.page = PAGE
+        sim.with { mut s => s.paint(s.now, true, 0, 0) }
+        pass(mut app, sim, 2000.0)
+        was = sim.with { mut s => s.asks }
+        for i in 0..100 {
+            sim.with { mut s => s.turn_wheel(1, if i % 2 == 0 { 1 } else { -1 }) }
+            pass(mut app, sim, 30.0)
+        }
+    }
+}
+
+// Its frames wait until the page is left alone, so none is in the way of a tick.
+test "an animated image takes no turn while the page scrolls" {
+    // One look may come before the first tick.
+    assert asked_in_scroll(.Endless) <= asked_in_scroll(.None) + 1
 }
 
 /// A preview in a Rex pane that has started and shows nothing yet.

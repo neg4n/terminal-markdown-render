@@ -1,6 +1,8 @@
 // What the page view of the native runtime adds to pageApi. Like pageApi it is stringified into the page script
 // (packages/tmdr-native/gen/page.js, built from page-js.ts), so it refers to nothing outside its own body.
 
+import type { Film } from "./film";
+
 export interface PageNativeIds {
   // The outline popover, whose links name the sections.
   outline: string;
@@ -26,6 +28,12 @@ export interface Layout {
   fh: number;
   // A popover is open.
   pop: boolean;
+  // The rows of the document from the first to the last animated image on the screen (none when ay1 <= ay0), the
+  // shortest time a frame of one shows and the longest time one takes to go round, in milliseconds.
+  ay0: number;
+  ay1: number;
+  every: number;
+  loop: number;
 }
 
 // The rows of the view that may look different now, in CSS pixels from its top; they can lie past its edges. None when
@@ -67,7 +75,7 @@ export interface PageNative {
 // The page view's globals. Declared here, for this module only.
 declare const webkit: { messageHandlers: Record<string, { postMessage(message: unknown): void } | undefined> };
 
-export function pageNative(ids: PageNativeIds): PageNative {
+export function pageNative(ids: PageNativeIds, filmOf: (bytes: Uint8Array) => Film | null): PageNative {
   const EDGE = 0.5;
 
   function post(message: { t: string } & Record<string, unknown>): void {
@@ -118,6 +126,58 @@ export function pageNative(ids: PageNativeIds): PageNative {
     return seen;
   }
 
+  // ---------------------------------------------------------------------------------------------- animated images
+  // WebKit plays an animated image and fires no event for it, so the runtime has to look at its rows again and again.
+  // The image element does not say whether it is animated: its bytes do. They are read once, when the image is first on
+  // the screen, and the images that turn out to be still are forgotten. An image of another site that does not allow
+  // its bytes to be read counts as still.
+  const images = new Map<HTMLImageElement, Film | "unread" | "reading">();
+  for (const image of document.images) if (image.complete) images.set(image, "unread");
+  // Before the listener that tells the runtime of the load, whose message looks at the images.
+  document.addEventListener("load", ({ target }) => {
+    if (target instanceof HTMLImageElement) images.set(target, "unread");
+  }, { capture: true, passive: true });
+
+  async function read(image: HTMLImageElement): Promise<void> {
+    images.set(image, "reading");
+    const src = image.currentSrc;
+    let film: Film | null = null;
+    try {
+      const response = await fetch(src, { cache: "force-cache", credentials: "omit" });
+      film = filmOf(new Uint8Array(await response.arrayBuffer()));
+    } catch {
+      // Not allowed, or gone since.
+    }
+    // Another picture took its place meanwhile: its own load event asked for a new look.
+    if (images.get(image) !== "reading" || image.currentSrc !== src) return;
+    if (!film) return void images.delete(image);
+    images.set(image, film);
+    // Nothing moved, which "scroll" allows: the layout is what is new.
+    post({ t: "dirt", kind: "scroll", y0: 0, y1: 0, ...layout() });
+  }
+
+  function films(): Pick<Layout, "ay0" | "ay1" | "every" | "loop"> {
+    const seen = { ay0: Infinity, ay1: -Infinity, every: Infinity, loop: 0 };
+    const top = peeking?.y ?? scrollY;
+    for (const [image, film] of images) {
+      if (!image.isConnected) {
+        images.delete(image);
+        continue;
+      }
+      const box = image.getBoundingClientRect();
+      const y0 = box.top + scrollY;
+      const y1 = box.bottom + scrollY;
+      if (box.width === 0 || y1 <= top || y0 >= top + innerHeight || box.right <= 0 || box.left >= innerWidth) continue;
+      if (film === "unread") void read(image);
+      if (typeof film === "string") continue;
+      seen.ay0 = Math.min(seen.ay0, y0);
+      seen.ay1 = Math.max(seen.ay1, y1);
+      seen.every = Math.min(seen.every, film.every);
+      seen.loop = Math.max(seen.loop, film.loop);
+    }
+    return seen.loop > 0 ? seen : { ay0: 0, ay1: 0, every: 0, loop: 0 };
+  }
+
   // ---------------------------------------------------------------------------------------------- layout
   // What the runtime needs to move the frame itself on a scroll: the bottom of the header pinned to the top (rows that
   // do not scroll), the largest offset, and whether a popover is open over the page (then it does not).
@@ -147,7 +207,7 @@ export function pageNative(ids: PageNativeIds): PageNative {
     }
     const float = right > left ? { fx: left, fy: top, fw: right - left, fh: bottom - top } : { fx: 0, fy: 0, fw: 0, fh: 0 };
     const root = document.scrollingElement ?? document.documentElement;
-    return { sx: at.x, sy: at.y, pin, ...float, max: root.scrollHeight - innerHeight, pop: document.querySelector(":popover-open") !== null };
+    return { sx: at.x, sy: at.y, pin, ...float, max: root.scrollHeight - innerHeight, pop: document.querySelector(":popover-open") !== null, ...films() };
   }
 
   // ---------------------------------------------------------------------------------------------- dirt

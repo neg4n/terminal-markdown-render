@@ -2,7 +2,7 @@
 
 This is the design for the native rewrite on the `experimental/blood-webview` branch. Two candidate designs were written independently and scored by a separate judge against one rubric (parity, speed, feasibility in Blood 0.0.23, boundaries, verification, simplicity). This one scored 23 against 18 and is the base. The other candidate kept the preview coordinator in Blood; four of its ideas are folded in here and listed in "Changes from the base candidate" below.
 
-**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), as are rows taken ahead of a scroll (`ahead.blood`, section 6.5), in the form section 6.2 describes, which differs from the plan. The watch rectangles of section 6.1 are planned and not written. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `packages/tmdr-native/README.md` lists what is not done.
+**What is built.** This document is the design, written before the code. Units 0 to 9 of section 11 are built, the pty harness of unit 10 without the `TMDR_DEBUG_SOCKET` channel, and part of unit 12. The band presenter (section 6.2, unit 11) and strip snapshots for scrolls are built (`bands.blood`, `frames.blood`), as are rows taken ahead of a scroll (`ahead.blood`, section 6.5), in the form section 6.2 describes, which differs from the plan. Animated images move by themselves (section 6.6), in place of the watch rectangles this design first planned. Section 4 is the type sketch of the design, not the code, and the module map of section 3 differs from the files: there is no `kitty.blood` or `bridge_gen.blood`, and the Kitty commands are in `term.blood` and `present.blood`. `packages/tmdr-native/README.md` lists what is not done.
 
 ## Changes from the base candidate
 
@@ -294,7 +294,7 @@ interface PageNative {
   pointer(x: number, y: number): string;                       // the CSS cursor under the point: "pointer" | "text" | "default"
   selection(): string;                                         // for cmd+c
 }
-interface Dirt { sx: number; sy: number; watch: Rect[] }        // root scroll offset; regions to poll (animated images in view, a focused field)
+interface Dirt { sx: number; sy: number }                       // root scroll offset; page-native.ts has what it became, with the animated images in view
 // It also posts, to the `tmdr` handler of its world:
 //   {t:"ready", url}           at document end
 //   {t:"dirt", ...Dirt}        on scroll (capture), mutation, mouseover/out, focusin/out, input, toggle, load/error (capture),
@@ -521,7 +521,7 @@ There is no paint event in WKWebView, so the page says when it changed. `page.js
 
 1. dirt is marked and the presenter is not waiting for the terminal's ack (new dirt during a frame merges; the latest scroll offset wins);
 2. 100 ms after the last dirt, once: catches paints that follow no event (image decode, font swap);
-3. (planned, not written: `page.js` sends no watch rectangles) a watch rectangle is due: regions the page listed in `Dirt.watch` are snapshotted alone (1.3 ms for 200×40 pt) every 100 ms and compared with the front buffer; a region that differs is patched and polled every 33 ms while it keeps changing; one that is the same ten times in a row is dropped until the next dirt. This is how an animated GIF, a video and the caret of the outline filter reach the terminal.
+3. an animated image on the screen is due for its next frame (section 6.6). A video and the blinking caret of the outline filter still show only what the other two cases catch.
 
 ### 6.2 Present: bands
 
@@ -583,7 +583,7 @@ For a 1800×1656 px pane (11.9 MB of RGBA). "Measured" is from the spike or a pr
 | Wheel tick of 40 pt | `wheel()` call ~1 ms (measured) + snapshot 3–5.5 ms (measured) + row diff ~1–2 ms (estimate: two passes over 12 MB) | one strip of 80 rows = 576 KB + ~25 `a=p` |
 | Hover, typing, copy button | dirt message under 1 ms + snapshot + diff | the changed rows: tens of KB |
 | Save, small edit | section 7.5: about 20–27 ms from the write to bytes on the tty, of which 5 ms is the settle wait | the changed rows |
-| Idle | nothing; with a GIF in view, one small snapshot per 33–100 ms | the GIF's rows per changed frame |
+| Idle | nothing; with an animated image in view, a snapshot of its rows for each of its frames, at most 20 a second (section 6.6) | the changed rows |
 | Inline medium (ssh) | as above + zlib | strip: ~50–100 KB compressed (estimate); full frame 50–70 ms uncompressed (measured) |
 
 One wheel tick is about 6–9 ms on our side, under one 120 Hz refresh. If a larger pane makes the full snapshot the bottleneck (a 4K pane is 33 MB), the next step is to snapshot only what a scroll reveals: `WKSnapshotConfiguration.rect` costs 1.7 ms for a 900×40 pt strip. That needs the pinned rows (the header) known in advance and is left out until measured.
@@ -609,6 +609,25 @@ The page must not notice. While a peek is on, `page.js` keeps reporting the offs
 - Taking rows ahead needs shared memory or temp files. With inline images (ssh) and inside tmux it is off. `TMDR_AHEAD=0` turns it off elsewhere, `TMDR_AHEAD=1` turns it on for inline images.
 
 A page that shows a cached or prepared row differently from what the terminal holds, such as an animated GIF, is right again 100 ms after the last change.
+
+### 6.6 Animated images
+
+WebKit plays a GIF, an APNG or an animated WebP on the screen and tells the page nothing. The first plan was to poll the rectangle of every image and drop those that stay the same. It polled still images too, and dropped an animation with a long pause. What is built knows which images are animated.
+
+**Which images.** `page.js` reads the bytes of an image once, when it is first on the screen (`fetch` in the isolated world, from the cache when it can), and `src/engine/film.ts` finds the time of every frame. WebKit has no `ImageDecoder` to ask. An image with fewer than two frames is forgotten and costs nothing more. The page cannot tell for an image of another site that does not send `Access-Control-Allow-Origin`, nor for an animated SVG or AVIF. Those count as still, and move only when a frame is taken for another reason.
+
+**What the page says.** Every message with the page's layout also has the rows of the document from the first to the last animated image on the screen, the shortest time a frame shows, and the length of a round. A scroll or a change that moves the image says so by itself, so nothing else has to follow it. An image that a scroller inside the page hides still counts as on the screen.
+
+**When the runtime looks** (`App.film_waits`, `App.film_frame`):
+
+- Once for each frame of the image, and never more than 20 times a second. Screen recordings have 10 to 25 frames a second.
+- After a look it rests for four times as long as the look kept the page and the terminal busy, the terminal's ack included. A scroll or a key finds them free four times in five, and a slow ssh link shows fewer frames in place of a queue.
+- Only when nothing else is going on: not within 100 ms of a change or a scroll, not while a wheel call or an ack is on its way. An animated image therefore stands still during a scroll.
+- When nothing changed for a round and one second more, the image has ended, and nobody looks until the page says something.
+
+**What goes up.** A look is a part frame (section 6.2) of the image's rows, and a look that finds them the same sends nothing. An animated image is shown with at most three bands. When a frame would need more, all rows of the image go up as one. Otherwise the parts of old frames that still show would each keep a whole frame in the terminal, push out the rows taken ahead, and have those taken again after every frame. `ahead.blood` leaves room for these images for the same reason. Inside tmux each look is a snapshot of the pane.
+
+A scroll can show an animated image pieced together from two of its frames, because the rows taken ahead are older. The frame 100 ms after the scroll puts that right.
 
 ## 7. Flows
 
@@ -755,7 +774,7 @@ An experiment that no npm package has. It builds and passes the tests on Arch, a
 | 3 | Band placement differs between terminals (crop with pixel offset, replacing a placement, memory) | Rex answers OK; not checked on screen | A colour-bar page scrolled 200 times in Rex, Ghostty, kitty, WezTerm, compared with a flatten; give the e2e fake terminal a compositor for `a=t`/`a=p`/`a=d` | `TMDR_BANDS=1` for that terminal: whole frames, 12 ms each |
 | 4 | Page cache restores skip the scheme handler | Measured: `persisted=true`, no request | Unit 7's tabs test with an edit made while away | Already handled by reload-on-restore |
 | 5 | The protocol list drifts between TypeScript and Blood | Not tested | Generate `bridge_gen.blood`; CI diff | Nothing further: a stale file fails the build |
-| 6 | Paints with no event are missed (image decode, GIF frames, caret) | Scroll, mutation, load do post | A GIF, a late image and the filter caret in an e2e page; tune the trailing capture and the watch poll | Shorter poll interval at more CPU |
+| 6 | Paints with no event are missed (image decode, caret; animated images are done, section 6.6) | Scroll, mutation, load do post | A late image and the filter caret in an e2e page; tune the trailing capture | A look at the caret's rows as at an animated image's |
 | 7 | gpu-lexer does not lex in WKWebView's WebGPU | `navigator.gpu`, adapter and device exist | Run `lex("x")` in a worker view (30 lines on top of the spike) | Code blocks stay uncoloured, as when the lexer is off today |
 | 8 | `diff_rows` in Blood is slow | `std.slice.eq` exists | Bench on two 12 MB buffers; target under 2 ms | `memcmp` through the shim |
 | 9 | `pkg/terminal`'s decoder lacks SGR-pixel coordinates or Kitty replies | `Event.Mouse` has sub-cell fields; `Unknown{span}` exists | Feed it recorded bytes in a unit test | A 40-line pre-parser for `CSI < … M/m` and `ESC _G … ESC \` in `term.blood` |
@@ -783,5 +802,5 @@ Each unit ends with a check that can fail, and the next unit starts only when it
 | 8 | Editor sync socket | Neovim scrolls the preview and the preview scrolls Neovim |
 | 9 | CLI: `--split`, `--size`, `--skill`, `-h`, the error strings, signals, exit codes | each message and exit code matches today's CLI; a split opens in Rex |
 | 10 | Native e2e harness: pty runner, fake terminal, debug channel | the ported checks of units 2 to 9 run as scripts |
-| 11 | Band presenter, then dirty-region polling for animated images | composing the emitted bands equals the frame in a property test; scrolling uploads only the revealed strip |
+| 11 | Band presenter, then animated images (section 6.6) | composing the emitted bands equals the frame in a property test; scrolling uploads only the revealed strip |
 | 12 | Packaging | the binary runs with `PATH=/usr/bin:/bin` and no Node |

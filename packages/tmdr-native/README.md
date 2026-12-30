@@ -107,8 +107,9 @@ node scripts/rex-check.mjs [--clean-env]
   have no comparison. A key typed into the outline's filter takes 5 to 8 ms on README.md and 8 to 15 ms on DESIGN.md (one run each), most of it WebKit's layout of the list.
 - Rows are taken ahead of a scroll only where images go by shared memory or temp files. Over ssh and inside tmux a
   scroll waits for its snapshot. A page that was just opened or saved has none for the first 150 ms.
-- An animated GIF moves only when a frame is taken for another reason. Scrolling shows the frame of it that was
-  current when its rows were taken, which the frame 100 ms after the last change replaces. The watch rectangles of DESIGN.md section 6.1 are not written.
+- An animated GIF, PNG or WebP stands still while the page scrolls, and shows at most 20 frames a second. An animated SVG or
+  AVIF, and an image of another site that does not let a page read its bytes (no `Access-Control-Allow-Origin`), move only
+  when a frame is taken for another reason (DESIGN.md section 6.6).
 - Inside tmux every frame is one whole image: the band presenter needs pixel offsets, which placeholders lack.
 - There is no shared-process mode. `TERMINAL_MARKDOWN_RENDER_SHARE=1`, which makes the Node CLI reuse one running
   Electron process, does nothing here: every run starts its own process.
