@@ -1,6 +1,8 @@
 //! The terminal: its session, what it sends, and the keys that are not the page's.
 
+pub mod input;
 pub mod keys;
+pub mod session;
 
 use std::fmt;
 
