@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/tmdr-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+tmdr-core = { path = "crates/tmdr-core" }
+tmdr-sys = { path = "crates/tmdr-sys" }
+base64 = "0.23"
+bindgen = { version = "0.73", default-features = false, features = ["prettyplease", "runtime"] }
+cc = "1"
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
+proptest = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+# The crash handler of shim/posix.c gives the terminal back on SIGABRT.
+panic = "abort"
+# Arithmetic that overflows stops the program, as it does in the Blood build.
+overflow-checks = true
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
