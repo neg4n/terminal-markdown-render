@@ -115,8 +115,18 @@ node scripts/rex-check.mjs [--clean-env]
   Electron process, does nothing here: every run starts its own process.
 - Inside tmux, two previews in one tmux session can pick the same image id (one of 240, from the process id).
   Placeholder rows past the 297th are not drawn.
-- Splits in kitty, Ghostty, iTerm2, cmux, herdr, tty7, supacode and thurm run the same commands as the Node CLI, but
-  they were checked only against stand-in programs that record their arguments. None of those terminals ran them.
+- `--split` was run for real only on Linux (X11, software drawing), in all four directions and with `--size`: kitty 0.51, tmux 3.8
+  inside kitty, WezTerm (a build after 20240203) and herdr 0.9.5. The pane opened on the right side at the right size, the preview drew
+  in it and `q` ended it. In herdr the pane then stays open with its shell, because herdr is told to type the command into it. Ghostty on
+  Linux has no way to ask for a split, and `--split` says so. On macOS only Rex has been used.
+- Splits in Ghostty on macOS, iTerm2, cmux, tty7, supacode and thurm were only compared with those programs' documentation or
+  source. None of them ran the commands. iTerm2, cmux and supacode get no size, so `--size` does nothing there. supacode has
+  announced that its next release removes the `surface` commands that `--split` uses.
+- `--split` differs from the Node CLI, where pixel's commands do the wrong thing: `--size` in WezTerm, in kitty for left and up, and in
+  herdr for right and down, and in kitty the window to split when another one has the focus.
+- In tmux, a preview that `--split` opens in a window you are not looking at closes again at once, without a word. The Node CLI does
+  the same. The cause is not known; `allow-passthrough all` does not help.
+- In kitty, `--split` puts the pane on the asked side only when `enabled_layouts` has `splits`, as it does by default.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.
 - Only macOS is released. Linux builds and passes the tests but has no npm package. DESIGN.md section 9 has the details.
