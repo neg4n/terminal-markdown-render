@@ -63,12 +63,12 @@ No other dependency than those in `Cargo.toml` without asking first.
 | `web.blood`         | `sys/web.rs`, `tmdr-sys/src/web.rs`               | ported     |         | none                |
 | `plat.blood`        | `sys/plat.rs`, `tmdr-sys/src/plat.rs`             | ported     |         | none                |
 | `shim/assets.c`     | `tmdr/src/assets.rs`                              | ported     |         | none                |
-| `input.blood`       | `term/input.rs`                                   | signatures | A       | 7                   |
-| `term.blood`        | `term/session.rs`                                 | signatures | A       | 2                   |
-| `tells.blood`       | `engine/tells.rs`                                 | signatures | A       | 2                   |
-| `bridge.blood`      | `engine/bridge.rs`                                | op names   | A       | done, 1             |
-| `hostfs.blood`      | `hostfs.rs`                                       | files done, `Watches` left | A | done, 1   |
-| `syncsock.blood`    | `syncsock.rs`                                     | signatures | A       | none                |
+| `input.blood`       | `term/input.rs`                                   | ported     |         | done, 7             |
+| `term.blood`        | `term/session.rs`                                 | ported     |         | done, 2             |
+| `tells.blood`       | `engine/tells.rs`                                 | ported     |         | done, 2             |
+| `bridge.blood`      | `engine/bridge.rs`                                | ported     |         | done, 1             |
+| `hostfs.blood`      | `hostfs.rs`                                       | ported     |         | done, 1             |
+| `syncsock.blood`    | `syncsock.rs`                                     | ported     |         | none                |
 | `bands.blood`       | `frames/bands.rs`                                 | signatures | B       | 11                  |
 | `present.blood`     | `frames/present.rs`                               | signatures | B       | 2                   |
 | `frames.blood`      | `frames/frame.rs`                                 | signatures | B       | through the simulator |
@@ -148,6 +148,8 @@ README.md, DESIGN.md and AGENTS.md.
 
 - A JSON text that is cut off is refused as a whole. Blood's reader finds a key that comes before the cut.
 - Where Blood stops the program because a string is cut inside a character, Rust goes on (see the next section).
+- When an entry left a Blood `Map`, the last one takes its place. So after an editor hung up or a watch was removed,
+  Blood goes over the others in that order; Rust always goes by id.
 - A Rust panic prints its message before the crash handler gives the terminal back.
 
 ## Behaviour of the Blood program that looks like a bug
@@ -162,3 +164,11 @@ Ported as it is unless the last column says otherwise.
 | `split.blood` `json_parse_message` | The same for a text that starts with a character that is not ASCII | cut at the character |
 | `split.blood` `exec_tool` | A command that ran out of time reports `spawn <bin> EIO`; Node says `Command failed: ...` | the same |
 | `cli.blood` | A bad `--split` or `--size` value is only noticed once the file is found | the same |
+| `input.blood` `decode_one` | Alt with a key that starts with ESC, as `ESC ESC [ A`, is read as ctrl+alt+`{`, `[` and `A` | the same |
+| `input.blood` `decode_one` | Alt+`[`, `]`, `_`, `P` or `O` from a terminal without Kitty keys waits for more even when nothing follows, and takes the next keys with it | the same |
+| `input.blood` `plain_key` | A UTF-8 character cut short takes the bytes after it along: `E2 82 41` is one key that types U+FFFD and `A` | the same |
+| `input.blood` `paste` | A paste whose end never comes holds back all later input, without a limit, and each read searches it from the start | the same |
+| `input.blood` `kitty_code` | Of the keypad's keys only 0 and enter are translated | the same |
+| `bridge.blood` `answer_call` | `page.eval` and `worker.eval` without a script fail but leave an entry in `awaiting` | the same |
+| `bridge.blood` `answer_call` | `page.load` without a URL fails but holds the frames | the same |
+| `syncsock.blood` `read_client` | A line over 64 KiB passes if its end came in the same turn; src/json-lines.ts cuts such a client off | the same |
