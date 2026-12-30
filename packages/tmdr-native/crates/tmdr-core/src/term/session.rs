@@ -1,12 +1,13 @@
 //! The terminal session: raw mode, the mode list, the probes (Kitty graphics and its media, size, colours), the
 //! bytes it sends back, and the exact reset on the way out. What the replies mean is decided in `screen`.
 
-#![expect(unused_variables, reason = "not ported yet")]
+use std::fmt::{self, Write as _};
 
-use super::input::Input;
+use super::input::{Input, decode_input};
 use super::{ImageId, Medium};
 use crate::engine::tells::Colors;
-use crate::sys::{Errno, Fd, Plat, Sys, Winsize};
+use crate::frames::present::{cell_image_id, cells_reset};
+use crate::sys::{Errno, Fd, OwnedSlot, Plat, Sys, Winsize};
 
 /// src/pixel-launcher.ts TERMINAL_RESET, byte for byte.
 pub const TERMINAL_RESET: &str = "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[?2033l\x1b[0m\x1b[0 q\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
@@ -70,13 +71,26 @@ pub struct Terminal {
 
 /// The queries for the terminal's colours, ended by DA1 so the round has a known end.
 pub fn color_queries() -> String {
-    todo!("term.blood color_queries")
+    let mut q = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\".to_owned();
+    for i in 0..16 {
+        push(&mut q, format_args!("\x1b]4;{i};?\x1b\\"));
+    }
+    q
+}
+
+fn push(out: &mut String, text: fmt::Arguments<'_>) {
+    out.write_fmt(text).expect("a String takes everything");
+}
+
+/// The graphics query `id` for a 1x1 image that `medium` (t=) hands over, `payload` in base64.
+fn push_query(out: &mut String, id: ImageId, medium: char, payload: &str) {
+    push(out, format_args!("\x1b_Gi={id},a=q,t={medium},f=24,s=1,v=1;{payload}\x1b\\"));
 }
 
 /// A sequence for the terminal outside tmux: tmux passes a DCS `tmux;` with every ESC doubled through as it is,
 /// when allow-passthrough is on. pixel's graphics probe wraps its query the same way.
 pub fn tmux_passthrough(seq: &str) -> String {
-    todo!("term.blood tmux_passthrough")
+    format!("\x1bPtmux;{}\x1b\\", seq.replace('\x1b', "\x1b\x1b"))
 }
 
 pub fn b64(bytes: &[u8]) -> String {
@@ -114,57 +128,303 @@ impl Terminal {
 
     /// Opens /dev/tty in raw mode, installs the crash reset, writes the mode list and every probe in one write.
     pub fn enter(&mut self, sys: Sys<'_>, now: f64) -> Result<(), Errno> {
-        todo!("term.blood Terminal.enter")
+        let plat = sys.plat;
+        let fd = plat.tty_open()?;
+        self.fd = Some(fd);
+        plat.tty_raw(fd)?;
+        self.raw = true;
+        self.tmux = sys.env.var_non_empty("TMUX").is_some();
+        if self.tmux {
+            self.reset = cells_reset(cell_image_id(plat.pid())) + TERMINAL_RESET;
+        } else {
+            TERMINAL_RESET.clone_into(&mut self.reset);
+        }
+        plat.crash_reset(fd, &self.reset);
+        if let Ok(size) = plat.tty_size(fd) {
+            self.size = size;
+        }
+        self.probe_started = now;
+        self.asked_at = now;
+        // 1x1 RGB pixels: what each medium probe hands over.
+        let pixel = [0, 0, 0];
+        let probe_shm = format!("/tmdr-probe-{}", plat.pid());
+        let shm_made = plat.shm_put(&probe_shm, &pixel).is_ok();
+        if shm_made {
+            plat.crash_owned(OwnedSlot::ProbeShm, true, &probe_shm);
+            self.probe_shm = Some(probe_shm);
+        }
+        if let Ok(probe_file) = plat.temp_put(&pixel) {
+            plat.crash_owned(OwnedSlot::ProbeFile, false, &probe_file);
+            self.probe_file = Some(probe_file);
+        }
+        // Inside tmux the Kitty queries go to the terminal outside it, which answers through tmux.
+        let mut graphics = String::new();
+        push_query(&mut graphics, PROBE_ID, 'd', "AAAA");
+        if shm_made && let Some(name) = &self.probe_shm {
+            push_query(&mut graphics, SHM_PROBE_ID, 's', &b64(name.as_bytes()));
+        }
+        if let Some(path) = &self.probe_file {
+            push_query(&mut graphics, FILE_PROBE_ID, 't', &b64(path.as_bytes()));
+        }
+        // tmux drops what passes through while the pane waits for a redraw, which entering the alternate screen asks
+        // for: inside tmux the queries go first.
+        let mut out = String::new();
+        if self.tmux {
+            push_query(&mut graphics, LAST_PROBE_ID, 'd', "AAAA");
+            out.push_str(&tmux_passthrough(&graphics));
+        }
+        out.push_str(TERMINAL_ENTER);
+        out.push_str("\x1b[?2031$p\x1b[?1016$p\x1b[?u");
+        out.push_str(&color_queries());
+        out.push_str("\x1b[16t");
+        if !self.tmux {
+            out.push_str(&graphics);
+        }
+        out.push_str("\x1b[>0q\x1b[c");
+        self.colors_round = true;
+        self.write(plat, &out);
+        Ok(())
     }
 
     /// Asks the terminal to put `text` on the clipboard (OSC 52). It knows its display server, also over SSH.
     pub fn to_clipboard(&self, plat: &dyn Plat, text: &str) {
-        todo!("term.blood Terminal.to_clipboard")
+        let seq = format!("\x1b]52;c;{}\x1b\\", b64(text.as_bytes()));
+        self.write(plat, &if self.tmux { tmux_passthrough(&seq) } else { seq });
     }
 
     /// Writes to the terminal; false once it is gone.
     pub fn write(&self, plat: &dyn Plat, s: &str) -> bool {
-        todo!("term.blood Terminal.write")
+        self.fd.is_some_and(|fd| plat.write_all(fd, s.as_bytes()).is_ok())
     }
 
     /// The DA1 that follows every probe arrived: what did not answer is not there. Removes probe files nobody took.
     pub fn probes_done(&mut self, plat: &dyn Plat) {
-        todo!("term.blood Terminal.probes_done")
+        if self.probe != Probe::Waiting {
+            return;
+        }
+        self.probe = if self.graphics_ok { Probe::Supported } else { Probe::Unsupported };
+        self.medium = if self.shm_ok {
+            Medium::Shm
+        } else if self.file_ok {
+            Medium::File
+        } else {
+            Medium::Direct
+        };
+        self.drop_probes(plat);
+        if !self.kitty_keys {
+            self.write(plat, "\x1b[>4;2m");
+        }
+    }
+
+    /// Removes the medium probes' shared memory object and file, which a terminal that has neither leaves behind.
+    fn drop_probes(&mut self, plat: &dyn Plat) {
+        if let Some(name) = self.probe_shm.take() {
+            let _ = plat.shm_unlink(&name);
+            plat.crash_owned(OwnedSlot::ProbeShm, true, "");
+        }
+        if let Some(path) = self.probe_file.take() {
+            let _ = plat.unlink(&path);
+            plat.crash_owned(OwnedSlot::ProbeFile, false, "");
+        }
     }
 
     /// Queries went out less than PROBE_TIMEOUT_MS ago whose replies have not all come: the probe, or a round of
     /// colour queries. A lone ESC that waits for more is then the start of a reply cut between two reads, not the
     /// escape key.
     pub fn owes_replies(&self, now: f64) -> bool {
-        todo!("term.blood Terminal.owes_replies")
+        (self.probe == Probe::Waiting || self.colors_round) && now - self.asked_at < PROBE_TIMEOUT_MS
     }
 
     /// Reads what the terminal sent; false when the tty is gone.
     pub fn read_all(&mut self, plat: &dyn Plat, now: f64) -> bool {
-        todo!("term.blood Terminal.read_all")
+        let Some(fd) = self.fd else { return false };
+        let mut chunk = [0; 65536];
+        loop {
+            match plat.read(fd, &mut chunk) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    self.input.extend_from_slice(&chunk[..n]);
+                    self.last_read = now;
+                }
+                Err(errno) => return matches!(errno, Errno::EAGAIN | Errno::EINTR),
+            }
+        }
     }
 
     /// Decodes what is complete; `settled` treats a cut-off sequence (a lone ESC) as typed.
     pub fn decode(&mut self, settled: bool) -> Vec<Input> {
-        todo!("term.blood Terminal.decode")
+        let mut out = Vec::new();
+        let used = decode_input(&self.input, &mut out, settled);
+        self.input.drain(..used);
+        out
     }
 
     /// The pane in device pixels, from TIOCGWINSZ, CSI 48 t or cells times the cell size; 0 when unknown.
     pub fn pixels_wide(&self) -> u32 {
-        todo!("term.blood Terminal.pixels_wide")
+        if self.size.px_w > 0 { self.size.px_w } else { self.cell_w * self.size.cols }
     }
 
     pub fn pixels_high(&self) -> u32 {
-        todo!("term.blood Terminal.pixels_high")
+        if self.size.px_h > 0 { self.size.px_h } else { self.cell_h * self.size.rows }
     }
 
     /// A cell's size in pixels; 16x34 when the terminal says nothing.
     pub fn cell(&self) -> (u32, u32) {
-        todo!("term.blood Terminal.cell")
+        let Winsize { cols, rows, px_w, px_h } = self.size;
+        if px_w > 0 && cols > 0 && px_h > 0 && rows > 0 {
+            (px_w / cols, px_h / rows)
+        } else if self.cell_w > 0 && self.cell_h > 0 {
+            (self.cell_w, self.cell_h)
+        } else {
+            (16, 34)
+        }
     }
 
     /// Writes the reset and restores the tty's settings. Safe to call twice.
     pub fn leave(&mut self, plat: &dyn Plat) {
-        todo!("term.blood Terminal.leave")
+        self.drop_probes(plat);
+        let Some(fd) = self.fd else { return };
+        // A terminal that reads nothing has no room for it until what it has not read is dropped.
+        if !self.write(plat, &self.reset) {
+            plat.tty_drop_output(fd);
+            self.write(plat, &self.reset);
+        }
+        if self.raw {
+            plat.tty_restore(fd);
+        }
+        self.raw = false;
+        plat.close(fd);
+        self.fd = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sys::fake::Fake;
+
+    const COLORS: &str = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;0;?\x1b\\\x1b]4;1;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b]4;4;?\x1b\\\x1b]4;5;?\x1b\\\x1b]4;6;?\x1b\\\x1b]4;7;?\x1b\\\x1b]4;8;?\x1b\\\x1b]4;9;?\x1b\\\x1b]4;10;?\x1b\\\x1b]4;11;?\x1b\\\x1b]4;12;?\x1b\\\x1b]4;13;?\x1b\\\x1b]4;14;?\x1b\\\x1b]4;15;?\x1b\\";
+
+    fn entered(fake: &Fake) -> Terminal {
+        let mut term = Terminal::closed();
+        term.enter(fake.sys(), 5.0).unwrap();
+        term
+    }
+
+    #[test]
+    fn the_reset_bytes_are_pixels() {
+        assert_eq!(TERMINAL_RESET.len(), 124);
+        assert!(TERMINAL_RESET.starts_with("\x1b\\\x1b[?2026l"));
+        assert!(TERMINAL_RESET.ends_with("\x1b[?25h\x1b[?1049l"));
+        assert_eq!(color_queries(), COLORS);
+    }
+
+    #[test]
+    fn tmux_passthrough_doubles_every_esc() {
+        assert_eq!(tmux_passthrough("\x1b_Ga=q\x1b\\"), "\x1bPtmux;\x1b\x1b_Ga=q\x1b\x1b\\\x1b\\");
+    }
+
+    // The bytes, here and below, are what the Blood build wrote.
+    #[test]
+    fn entering_sends_the_modes_and_every_probe_in_one_write() {
+        let fake = Fake::default();
+        let term = entered(&fake);
+        assert_eq!(
+            fake.calls(),
+            [
+                "tty_open",
+                "tty_raw 3",
+                &format!("crash_reset 3 {TERMINAL_RESET}"),
+                "tty_size 3",
+                "shm_put /tmdr-probe-42 [0, 0, 0]",
+                "crash_owned ProbeShm true /tmdr-probe-42",
+                "temp_put [0, 0, 0]",
+                "crash_owned ProbeFile false /tmp/probe",
+                &format!(
+                    "write_all 3 {TERMINAL_ENTER}\x1b[?2031$p\x1b[?1016$p\x1b[?u{COLORS}\x1b[16t\x1b_Gi=4207,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b_Gi=4208,a=q,t=s,f=24,s=1,v=1;L3RtZHItcHJvYmUtNDI=\x1b\\\x1b_Gi=4209,a=q,t=t,f=24,s=1,v=1;L3RtcC9wcm9iZQ==\x1b\\\x1b[>0q\x1b[c"
+                ),
+            ]
+        );
+        assert_eq!(term.cell(), (18, 40));
+        assert!(term.owes_replies(3004.0) && !term.owes_replies(3005.0));
+    }
+
+    #[test]
+    #[ignore = "needs frames::present::cells_reset"]
+    fn inside_tmux_the_graphics_queries_go_first_and_through_it() {
+        let mut fake = Fake::default();
+        fake.env.insert("TMUX", "/tmp/tmux");
+        let mut term = entered(&fake);
+        assert_eq!(term.reset, format!("\x1bPtmux;\x1b\x1b_Ga=d,d=I,i=58,q=2\x1b\x1b\\\x1b\\{TERMINAL_RESET}"));
+        let write = fake.calls().pop().unwrap();
+        assert!(write.starts_with("write_all 3 \x1bPtmux;\x1b\x1b_Gi=4207,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\x1b\\"));
+        assert!(write.contains(&format!(
+            "\x1b\x1b_Gi=4210,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\x1b\\\x1b\\{TERMINAL_ENTER}\x1b[?2031$p"
+        )));
+        assert!(write.ends_with("\x1b[16t\x1b[>0q\x1b[c"));
+        term.to_clipboard(&fake, "a");
+        assert_eq!(fake.calls(), ["write_all 3 \x1bPtmux;\x1b\x1b]52;c;YQ==\x1b\x1b\\\x1b\\"]);
+        term.leave(&fake);
+    }
+
+    #[test]
+    fn the_probe_picks_the_best_medium_and_cleans_up_once() {
+        let fake = Fake::default();
+        for (shm_ok, file_ok, medium) in
+            [(true, true, Medium::Shm), (false, true, Medium::File), (false, false, Medium::Direct)]
+        {
+            let mut term = Terminal { graphics_ok: true, shm_ok, file_ok, ..entered(&fake) };
+            fake.calls();
+            term.probes_done(&fake);
+            assert_eq!((term.probe, term.medium), (Probe::Supported, medium));
+            let removed = [
+                "shm_unlink /tmdr-probe-42",
+                "crash_owned ProbeShm true ",
+                "unlink /tmp/probe",
+                "crash_owned ProbeFile false ",
+            ];
+            assert_eq!(fake.calls(), [removed.as_slice(), &["write_all 3 \x1b[>4;2m"]].concat());
+            term.probes_done(&fake);
+            assert_eq!(fake.calls(), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn leaving_a_terminal_that_reads_nothing_drops_its_output_first() {
+        let fake = Fake::default();
+        let mut term = Terminal { kitty_keys: true, ..entered(&fake) };
+        term.probes_done(&fake);
+        fake.calls();
+        fake.stuck_writes.set(1);
+        term.leave(&fake);
+        let reset = format!("write_all 3 {TERMINAL_RESET}");
+        assert_eq!(fake.calls(), [&reset, "tty_drop_output 3", &reset, "tty_restore 3", "close 3"]);
+        term.leave(&fake);
+        assert!(!term.write(&fake, "x"));
+        assert_eq!(fake.calls(), [""; 0]);
+    }
+
+    #[test]
+    fn a_sequence_cut_between_two_reads_waits_for_its_end() {
+        let fake = Fake::default();
+        let mut term = entered(&fake);
+        fake.reads.borrow_mut().extend([Ok(b"\x1b[".to_vec()), Err(Errno::EINTR), Ok(b"I".to_vec())]);
+        assert!(term.read_all(&fake, 1.0));
+        assert_eq!(term.decode(false), []);
+        assert!(term.read_all(&fake, 2.0));
+        assert_eq!(term.decode(false), [Input::Focus { gained: true }]);
+        assert_eq!((term.input.as_slice(), term.last_read), (b"".as_slice(), 2.0));
+        fake.reads.borrow_mut().push_back(Ok(vec![]));
+        assert!(!term.read_all(&fake, 3.0));
+    }
+
+    #[test]
+    fn the_panes_size_comes_from_the_tty_else_from_the_cells() {
+        let mut term = Terminal::closed();
+        assert_eq!((term.pixels_wide(), term.pixels_high(), term.cell()), (0, 0, (16, 34)));
+        (term.cell_w, term.cell_h) = (9, 20);
+        assert_eq!((term.pixels_wide(), term.pixels_high(), term.cell()), (720, 480, (9, 20)));
+        term.size = Winsize { cols: 10, rows: 10, px_w: 105, px_h: 211 };
+        assert_eq!((term.pixels_wide(), term.pixels_high(), term.cell()), (105, 211, (10, 21)));
     }
 }
