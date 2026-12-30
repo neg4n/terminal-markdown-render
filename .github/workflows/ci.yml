@@ -68,6 +68,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The part of the native renderer that needs no web engine, and the licences and known vulnerabilities of its crates.
+  # native.yml builds the whole of it.
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: packages/tmdr-native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run tests
+        run: cargo test --locked -p tmdr-core
+
+      - name: Check dependencies
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: packages/tmdr-native/Cargo.toml
+
   # Promat's reusable workflow writes the percentages to coverage.json on the
   # `badges` branch. It never checks out or runs this repository's code.
   coverage:

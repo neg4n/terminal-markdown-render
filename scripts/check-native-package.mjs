@@ -7,7 +7,7 @@ const ARM64_MACHO = "cffaedfe0c000001";
 const magic = { "darwin-arm64": ARM64_MACHO }[`${os}-${cpu}`];
 if (!magic) throw new Error(`${name}: check-native-package.mjs does not know what a ${os}-${cpu} binary starts with`);
 
-for (const file of ["tmdr", "LICENSE", "THIRD-PARTY-NOTICES.md"]) {
+for (const file of ["tmdr", "LICENSE", "THIRD-PARTY-NOTICES.md", "COPYRIGHT-library.html"]) {
   if (!fs.existsSync(file)) throw new Error(`${name}: no ${file}. Run node scripts/pack-native.mjs on ${os}-${cpu} first.`);
 }
 const start = fs.readFileSync("tmdr").subarray(0, magic.length / 2).toString("hex");
