@@ -45,6 +45,8 @@ const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "
 
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
 
+const NO_PASSTHROUGH = `tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  ${PASSTHROUGH_CONFIG_LINE}`;
+
 const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
 const KILL_AFTER_MS = 3000;
 
@@ -79,15 +81,17 @@ async function main(): Promise<void> {
 // Without graphics pixel draws text cells, where the page is an empty box. The probe runs in
 // its own process so this one never reads the terminal that pixel is about to take over.
 function imageProblem(): string | null {
-  if (process.env[RENDERER_ENV] || process.env[GRAPHICS_SKIP_ENV]) return null;
+  if (graphicsUnchecked()) return null;
   const probe = spawnSync(process.execPath, [path.join(__dirname, "graphics-probe.js")], { stdio: "inherit" });
-  if (probe.status === NO_PASSTHROUGH_EXIT) {
-    return `tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  ${PASSTHROUGH_CONFIG_LINE}`;
-  }
+  if (probe.status === NO_PASSTHROUGH_EXIT) return NO_PASSTHROUGH;
   if (probe.status === NO_GRAPHICS_EXIT) {
     return "this terminal cannot show images, because it has no Kitty graphics protocol.\nRun it in Ghostty, kitty, WezTerm or Rex.";
   }
   return null;
+}
+
+function graphicsUnchecked(): boolean {
+  return Boolean(process.env[RENDERER_ENV] || process.env[GRAPHICS_SKIP_ENV]);
 }
 
 function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLine>): Options {
@@ -139,6 +143,8 @@ function parseSize(raw: string | undefined): number | null {
 async function openPane({ file, split, size }: Options): Promise<void> {
   const terminal = detect(size === null ? process.env : withRexSession(process.env));
   if (!terminal?.split || !terminal.getCurrentPane) fail(cannotOpenPanes(terminal));
+  // In the new pane this message would close with it, unread.
+  if (!graphicsUnchecked() && terminal.passthroughAllowed?.() === false) fail(NO_PASSTHROUGH);
   const tty = callerTty().path;
   const from = await terminal.getCurrentPane({ tty, cwd: process.cwd() });
   if (!from) fail(`could not work out which ${terminal.name} pane this is`);
