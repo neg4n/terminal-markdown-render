@@ -1,0 +1,15 @@
+[package]
+name = "tmdr"
+description = "Previews a Markdown file in the terminal pane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tmdr-core.workspace = true
+tmdr-sys.workspace = true
