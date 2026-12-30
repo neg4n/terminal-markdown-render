@@ -23,15 +23,56 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the WebView2 SDK
+      - name: Build
+        shell: cmd
+        run: packages\tmdr-native\shim\windows\build.cmd
+
+      - name: Files, watches, sockets and processes
         shell: pwsh
-        run: packages/tmdr-native/shim/windows/webview2.ps1
+        run: packages/tmdr-native/build/windows/harness.exe plat
+
+      - name: The web view
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          New-Item -ItemType Directory -Force pictures | Out-Null
+          packages/tmdr-native/build/windows/harness.exe web "$PWD\pictures"
+
+      - name: The console, in Windows' own pseudoconsole
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 3
+        run: packages/tmdr-native/build/windows/harness.exe console
+
+      - name: The console, in the pseudoconsoles terminals ship
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $failed = 0
+          foreach ($which in '1.25', '1.26') {
+            "== $which"
+            packages/tmdr-native/shim/windows/conpty.ps1 $which "$PWD\conpty\$which"
+            packages/tmdr-native/build/windows/harness.exe console "$PWD\conpty\$which\conpty.dll"
+            $failed += $LASTEXITCODE
+          }
+          exit $failed
 
       - name: Probe
+        if: success() || failure()
         shell: cmd
+        timeout-minutes: 6
         working-directory: packages/tmdr-native
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          if not exist build mkdir build
           cl /nologo /std:c++20 /EHsc /O2 /MT /I gen\webview2\build\native\include shim\windows\probe.cpp /Fobuild\ /Febuild\probe.exe /link /LIBPATH:gen\webview2\build\native\x64 WebView2LoaderStatic.lib user32.lib ole32.lib advapi32.lib shlwapi.lib version.lib d3d11.lib dxgi.lib windowsapp.lib CoreMessaging.lib kernel32.lib || exit 1
           build\probe.exe
+
+      - name: Keep the pictures
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7

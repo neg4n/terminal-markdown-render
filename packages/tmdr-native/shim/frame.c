@@ -3,13 +3,16 @@
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
-#include <fcntl.h>
-#include <limits.h>
 #include <string.h>
-#include <time.h>
-#include <unistd.h>
 
 #include "plat.h"
+
+// windows/plat.cpp has its own of these two.
+#ifndef _WIN32
+#include <fcntl.h>
+#include <limits.h>
+#include <time.h>
+#include <unistd.h>
 
 int32_t plat_log_open(const uint8_t *path, size_t len) {
     char p[PATH_MAX];
@@ -24,6 +27,7 @@ double plat_cpu_ms(void) {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
+#endif
 
 // A 64-bit hash of each row: four independent lanes of multiply-xor over 8-byte words, so the multiplies overlap.
 // Equal rows give equal hashes; different rows collide with probability about 2^-64.
