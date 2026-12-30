@@ -783,3 +783,37 @@ Each unit ends with a check that can fail, and the next unit starts only when it
 | 10 | Native e2e harness: pty runner, fake terminal, debug channel | the ported checks of units 2 to 9 run as scripts |
 | 11 | Band presenter, then dirty-region polling for animated images | composing the emitted bands equals the frame in a property test; scrolling uploads only the revealed strip |
 | 12 | Packaging | the binary runs with `PATH=/usr/bin:/bin` and no Node |
+
+## 12. Windows
+
+A shim and a harness, and no tmdr yet: the runtime does not build for Windows. `shim/windows/web.cpp` implements `web.h` with WebView2, `plat.cpp` implements `plat.h`, and `loop.cpp` is the one loop. `harness.cpp` drives both headers, by hand (`shim/windows/README.md` says how) or in `.github/workflows/native-windows.yml`.
+
+**None of it has run on Windows.** It compiles with a cross-compiler. This section says how it is meant to work. The DevTools calls for scripts, input, history and pictures did what `web.cpp` expects of them in headless Chromium on macOS.
+
+**No window anybody sees.** WebView2 wants a parent window. Each view has one that is never shown. WebView2's own functions cover views, navigation and custom schemes. The rest goes through the DevTools protocol, which WebView2 carries in the process: nothing listens on a port.
+
+| What `web.h` asks | Where WebView2 has it |
+|---|---|
+| Pixels | `Page.captureScreenshot`, a PNG with `optimizeForSpeed`. `CapturePreview` answers only while the view is visible (MicrosoftEdge/WebView2Feedback#579). `probe.cpp` times the alternatives |
+| The isolated world | `Page.addScriptToEvaluateOnNewDocument` and `Runtime.addBinding` with the world's name, `Runtime.evaluate` with its id |
+| `md:` and `tmdr:` | Custom schemes. WebView2 learns them when it starts, so `web_open` takes no other |
+| Blocking calls of the engine | `prompt`, as elsewhere, answered from `ScriptDialogOpening` |
+| `web_decide` | `NavigationStarting` wants its answer at once. The shim cancels the navigation, asks, and starts it again |
+| `web_load_html` with a base URL | The view goes to the base URL and the shim answers it with the text. `NavigateToString` takes no base URL and 2 MB at most |
+| Input | `Input.dispatchMouseEvent`, `dispatchKeyEvent` and `insertText`, with `Emulation.setFocusEmulationEnabled` |
+| History | `Page.getNavigationHistory`, without the `about:blank` a view starts with |
+
+**What differs from macOS.**
+
+- Paths. The runtime keeps POSIX paths: `C:\Users\x` is `/C:/Users/x` there, as in a file URL, and `\\server\share` is `/UNC/server/share`. `plat.cpp` takes both forms and answers the first, but for `plat_temp_put`, whose path the terminal opens. The runtime converts its command line.
+- Shared memory is a named file mapping, which WezTerm opens for `t=s`. It lives as long as a handle to it, so the shim holds one until `plat_shm_unlink`, which the presenter calls after the ack.
+- `web_peek` cannot send its three steps at once, because the browser takes the picture later than the script behind it runs. Each step waits for the one before, and what the runtime does to the page meanwhile waits for all three.
+- The console has one handle for input and one for output. `plat_tty_open` answers one fd for both. Its input comes as records, which the shim turns into UTF-8.
+- The console knows no pixels, so the cell size is the terminal's answer to `CSI 16 t`.
+- Closing the window is SIGHUP and Ctrl+Break is SIGINT. Windows ends the process a few seconds after the first, and at once when its handler returns, so the handler does not return.
+
+**What the runtime must do differently.** Every terminal on Windows runs programs behind a pseudoconsole (ConPTY), and it changes the probe and the ack:
+
+- ConPTY answers DA1 itself, before the terminal has answered the graphics queries. The probe must wait on after DA1; Vim gives it 250 ms.
+- Older versions lose the `OK` of a graphics query (microsoft/terminal#20952). The probe then needs the terminal's name, and the ack another question.
+- The probe of `t=s` must say `S=3`. A mapping is a whole number of pages, and WezTerm takes all of it otherwise.

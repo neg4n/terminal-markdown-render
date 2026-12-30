@@ -480,7 +480,7 @@ int64_t plat_tty_ask(int32_t in_fd, int32_t out_fd, const uint8_t *query, size_t
 
 // ---- the crash reset
 
-static std::string crash_bytes;
+static std::string crash_bytes, crash_note;
 static std::wstring owned_files[PLAT_OWNED_SLOTS];
 
 // A shared memory object goes with the process, so only files are kept.
@@ -498,6 +498,7 @@ static void reset_terminal() {
     DWORD n;
     WriteFile(raw_out, crash_bytes.data(), (DWORD)crash_bytes.size(), &n, nullptr);
     give_back();
+    WriteFile(raw_out, crash_note.data(), (DWORD)crash_note.size(), &n, nullptr);
 }
 
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *what) {
@@ -510,6 +511,9 @@ static void on_abort(int signo) {
     (void)signo;
     reset_terminal();
 }
+
+// posix.h has it, and so does the plat.h of the Rust port.
+extern "C" void plat_crash_note(const char *text) { crash_note = std::string("terminal-markdown-render: ") + text + "\r\n"; }
 
 void plat_crash_reset(int32_t fd, const uint8_t *reset, size_t len) {
     (void)fd;

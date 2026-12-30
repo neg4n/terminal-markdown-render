@@ -50,6 +50,7 @@ tmux's passthrough with Kitty's Unicode placeholders, which needs `set -g allow-
 | `shim/` | `web.h` and `plat.h`, all that the Blood code knows about the system, and the C that every system shares. |
 | `shim/macos/` | WebKit and AppKit behind those two headers. |
 | `shim/linux/` | WPE WebKit behind them, without a window system. An experiment. |
+| `shim/windows/` | WebView2 and the console behind them, with a harness. It has never run, and the runtime does not build for Windows. |
 | `npm/<system>/` | One npm package per system, such as `npm/darwin-arm64/` for `tmdr-native-darwin-arm64`, with its own version and changelog. Git has no binary. |
 | `../../src/engine/` | The TypeScript that runs inside the binary. It is in the root's `src/` because it shares most of its code with the Pixel renderer. |
 
