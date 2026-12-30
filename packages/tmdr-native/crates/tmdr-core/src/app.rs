@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::mem;
 
 use crate::engine::bridge::{Reply, answer};
 use crate::engine::json::{json_field_bool, json_field_str, jstr};
@@ -478,8 +479,13 @@ impl<'a> App<'a> {
         }
         self.engine_ready = false;
         self.ready_call = None;
+        for worker in mem::take(&mut self.workers).into_values() {
+            web.close(worker.view);
+        }
+        // The new engine listens on the same path. The editors notice that they are gone and connect again.
+        self.sync.close(self.sys.plat, web, &mut self.tells);
         self.tells.clear();
-        self.awaiting.retain(|_, what| !matches!(what, Awaiting::Engine(_)));
+        self.awaiting.retain(|_, what| !matches!(what, Awaiting::Engine(_) | Awaiting::WorkerInstalled { .. }));
         self.watches.clear(self.sys.plat);
         self.open_engine();
         if let Some(page) = self.page {
@@ -545,6 +551,8 @@ fn describe(event: &WebEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::syncsock::SYNC_LISTEN_TOKEN;
+    use crate::sys::fake::Fake;
 
     #[test]
     fn the_page_url_of_a_path() {
@@ -552,5 +560,41 @@ mod tests {
         assert_eq!(md_url("/x/é.md"), "md://local/x/%C3%A9.md");
         assert_eq!(percent_decode("/a%20b/%C3%A9"), "/a b/é");
         assert_eq!(percent_decode("%4a%4G%%41%4"), "J%4G%A%4");
+    }
+
+    #[test]
+    fn a_new_engine_can_listen_for_editors_again() {
+        let fake = Fake::default();
+        let mut app = App::new(fake.sys(), Mode::Preview, "/a.md");
+        app.open_views();
+        app.sync.listen(&fake, &fake, "/s").unwrap();
+        fake.accepts.borrow_mut().push_back(Fd(100));
+        app.sync.ready(&fake, &fake, SYNC_LISTEN_TOKEN, &mut app.tells);
+
+        app.handle(WebEvent::ProcessGone { view: app.engine.unwrap() });
+
+        let calls = fake.calls();
+        assert!(calls.contains(&"unlink /s".to_owned()), "{calls:?}");
+        assert!(calls.contains(&"close 100".to_owned()), "the editor notices and connects again: {calls:?}");
+        assert!(app.tells.is_empty(), "the new engine knows no editor yet: {:?}", app.tells);
+        assert_eq!(app.sync.listen(&fake, &fake, "/s"), Ok(()));
+    }
+
+    #[test]
+    fn a_new_engines_worker_is_not_mistaken_for_an_old_one() {
+        let fake = Fake::default();
+        let mut app = App::new(fake.sys(), Mode::Preview, "/a.md");
+        app.open_views();
+        app.open_worker(WorkerId(1), "mermaid", CallId(5));
+        let old = app.workers[&WorkerId(1)].view;
+        app.handle(WebEvent::NavFinished { view: old });
+        let asked = *app.awaiting.last_key_value().unwrap().0;
+
+        app.handle(WebEvent::ProcessGone { view: app.engine.unwrap() });
+        assert!(fake.calls().contains(&format!("close view {}", old.0)));
+
+        app.open_worker(WorkerId(1), "mermaid", CallId(6));
+        app.handle(WebEvent::Evaluated { request: asked, ok: true, json: "null".to_owned() });
+        assert_eq!(app.workers[&WorkerId(1)].state, WorkerState::Loading { call: CallId(6) });
     }
 }

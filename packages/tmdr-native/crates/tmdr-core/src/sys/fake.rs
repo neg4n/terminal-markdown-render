@@ -27,6 +27,8 @@ pub struct Fake {
     pub executables: Vec<&'static str>,
     /// What the terminal on stdin and stdout replies to a question. None when they are no terminal.
     pub terminal_reply: Option<&'static str>,
+    /// How many views were opened. Their ids count from 1.
+    views: Cell<u32>,
     /// No folder can be made and no path written to.
     pub read_only: bool,
 }
@@ -230,24 +232,47 @@ impl Web for Fake {
         self.called(format!("unwatch_fd {}", fd.0));
     }
 
+    fn open(&self, role: Role, _: ViewSize, _: &str, _: &str) -> ViewId {
+        self.views.update(|n| n + 1);
+        self.called(format!("open {role:?} {}", self.views.get()));
+        ViewId(self.views.get())
+    }
+
+    fn close(&self, view: ViewId) {
+        self.called(format!("close view {}", view.0));
+    }
+
+    fn load_url(&self, view: ViewId, url: &str) {
+        self.called(format!("load_url {} {url}", view.0));
+    }
+
+    fn load_html(&self, view: ViewId, _: &str, base: &str) {
+        self.called(format!("load_html {} {base}", view.0));
+    }
+
+    fn reload(&self, view: ViewId) {
+        self.called(format!("reload {}", view.0));
+    }
+
+    fn eval(&self, view: ViewId, _: World, _: Eval, _: &str, request: RequestId) {
+        self.called(format!("eval {} for {}", view.0, request.0));
+    }
+
+    fn reply(&self, call: CallId, answer: Result<&str, &str>) {
+        self.called(format!("reply {} {answer:?}", call.0));
+    }
+
     unused! {
         fn start(&self) -> Result<(), WebStartFailed>;
         fn wait(&self, _: u32);
         fn next_event(&self) -> Option<WebEvent>;
         fn now_ms(&self) -> f64;
-        fn open(&self, _: Role, _: ViewSize, _: &str, _: &str) -> ViewId;
-        fn close(&self, _: ViewId);
         fn resize(&self, _: ViewId, _: ViewSize);
         fn set_dark(&self, _: ViewId, _: bool);
         fn set_scale(&self, _: f64);
-        fn load_url(&self, _: ViewId, _: &str);
-        fn load_html(&self, _: ViewId, _: &str, _: &str);
-        fn reload(&self, _: ViewId);
         fn go_to(&self, _: ViewId, _: u32) -> bool;
         fn history(&self, _: ViewId) -> Option<String>;
-        fn eval(&self, _: ViewId, _: World, _: Eval, _: &str, _: RequestId);
         fn post(&self, _: ViewId, _: &str);
-        fn reply(&self, _: CallId, _: Result<&str, &str>);
         fn respond(&self, _: TaskId, _: u32, _: &str, _: &str);
         fn respond_file(&self, _: TaskId, _: &str);
         fn decide(&self, _: NavId, _: bool);
@@ -277,6 +302,8 @@ impl Assets for Fake {
             Asset::GhosttyScript => "the ghostty script",
             Asset::ItermList => "the iterm list",
             Asset::ItermSplit => "the iterm split",
+            Asset::PageJs => "the page script",
+            Asset::MermaidJs => "the mermaid script",
             other => unimplemented!("{other:?}"),
         }
     }

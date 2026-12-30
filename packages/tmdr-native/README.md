@@ -201,10 +201,6 @@ Scrolling:
 
 Engine and editors:
 
-- When the engine's process ends and a new one starts, the editors' socket stays open. The new engine cannot listen on it,
-  and gets `EEXIST`.
-- The workers of the old engine also stay open until the new one opens workers with the same ids. An old answer that is
-  still on its way can then mark the new worker as ready, or close it.
 - A line over 64 KiB from an editor is accepted when its end arrives in the same read turn. The Pixel renderer closes the
   connection.
 - `page.eval` and `worker.eval` without a script fail, but leave an entry in the table of waiting calls.
