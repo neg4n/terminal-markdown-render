@@ -338,9 +338,8 @@ priv fn App.show_title(mut app: App) needs { Plat } {
     if !app.screen.active || app.title == app.screen.title_shown { return }
     app.screen.title_shown = app.title.clone()
     let clean = ""
-    for i in 0..app.title.len() {
-        let c = app.title.byte(i)
-        if c >= 0x20 && c != 0x7f { clean.push(app.title[i..i + 1]) }
+    for c in app.title.chars() {
+        if c >= 0x20 && c != 0x7f { clean.push(std.text.from_scalar(c)) }
     }
     let _ = app.screen.term.write("\u{1b}]2;$clean\u{1b}\\")
 }
