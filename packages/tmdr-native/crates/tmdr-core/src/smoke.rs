@@ -81,7 +81,6 @@ pub fn smoke(web: &dyn Web, stdio: &dyn Stdio) -> u8 {
 fn report(web: &dyn Web) -> Result<String, SnapshotFailed> {
     let or = |said: Option<String>, none: &str| said.unwrap_or_else(|| none.to_owned());
     let t0 = web.now_ms();
-    let _ = web.start();
     let view = web.open(Role::Page, ViewSize { css_w: 900, css_h: 600 }, "md", SMOKE_SCRIPT);
     web.load_url(view, "md://local/smoke.md");
     let said = or(smoke_wait(web, Want::PageSaid, 10000.0), "(no ready message)");

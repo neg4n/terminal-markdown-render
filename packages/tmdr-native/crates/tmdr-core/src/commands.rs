@@ -19,7 +19,10 @@ const LIMIT_MS: f64 = 60000.0;
 pub fn main(sys: Sys<'_>, args: &[String]) -> u8 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
-        ["--smoke", ..] => smoke(sys.web, sys.stdio),
+        ["--smoke", ..] => match sys.web.start() {
+            Ok(()) => smoke(sys.web, sys.stdio),
+            Err(why) => cli_fail(sys.stdio, why),
+        },
         ["--asset", number, ..] => {
             if let Some(asset) = Asset::PRINTED.get(number.parse().unwrap_or(0)) {
                 sys.stdio.print_out(sys.assets.text(*asset));
