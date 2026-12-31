@@ -102,6 +102,13 @@ export function pageNative(ids: PageNativeIds, filmOf: (bytes: Uint8Array) => Fi
   // During focusout the focus has not settled on what comes next.
   document.addEventListener("focusout", () => queueMicrotask(sayTyping), { capture: true, passive: true });
 
+  // ---------------------------------------------------------------------------------------------- menus and drags
+  // The menu of a right click and the drag of a link or an image are the system's own on macOS. They wait for the real
+  // mouse, and the runtime waits for them: the preview would stand still for good.
+  for (const type of ["contextmenu", "dragstart"]) {
+    document.addEventListener(type, (event) => event.preventDefault(), { capture: true });
+  }
+
   // ---------------------------------------------------------------------------------------------- peeking
   // The offset to go back to while a peek is on, and the offset the runtime was last told. A scroll event at the offset
   // the runtime knows says nothing new: a wheel answer told it, or a peek went there and back.
