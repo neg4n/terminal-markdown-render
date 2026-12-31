@@ -15,7 +15,7 @@ tech-stack|name="typescript, electron, webgpu"|href=#how-it-works
 
 Markdown as GitHub shows it, in a terminal pane next to your editor. It updates on every save without losing your place.
 
-The page is real Chromium, drawn in your terminal by [pixel](https://www.npmjs.com/package/@zenbu-labs/pixel), the library behind [terminal-browser](https://github.com/zenbu-labs/terminal-browser). Code is colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) from [Vercel Labs][vercel-labs].
+A small native program draws the page with the WebKit your system already has. Where it cannot run, the same command draws with Chromium instead, through [pixel](https://www.npmjs.com/package/@zenbu-labs/pixel). [How it draws](#how-it-draws) says which one you get. Code is colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) from [Vercel Labs][vercel-labs].
 
 ```sh
 npx terminal-markdown-render README.md
@@ -61,19 +61,19 @@ npx terminal-markdown-render README.md
 ## Install
 
 <!-- promat:spec:install install
-config|from=package.json|global=true|managers="npm pnpm yarn bun"|allowBuild=@zenbu-labs/pixel
+config|from=package.json|global=true|managers="npm pnpm yarn bun"
 -->
 <!-- promat:begin:install install -->
 
 ```sh
-npm install -g --allow-scripts=@zenbu-labs/pixel terminal-markdown-render
+npm install -g terminal-markdown-render
 ```
 
 <details>
 <summary>pnpm, yarn, bun</summary>
 
 ```sh
-pnpm add -g --allow-build=@zenbu-labs/pixel terminal-markdown-render
+pnpm add -g terminal-markdown-render
 ```
 
 ```sh
@@ -88,9 +88,9 @@ bun add -g terminal-markdown-render
 
 <!-- promat:end:install install -->
 
-The first install downloads a patched Electron runtime for `@zenbu-labs/pixel`, about 260 MB unpacked. npm 12 and pnpm skip the install scripts of dependencies unless they are allowed, so their commands allow that one. When an install skips it anyway, as bun does, the first run prints the command that downloads the runtime and offers to run it.
+The preview needs a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
-It runs on macOS and Linux, on x64 and arm64, in a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
+On an Apple silicon Mac with macOS 15 or later there is nothing else to install. On Linux, [two system packages](#linux) give you the native renderer. Without them the first preview downloads Chromium, once.
 
 To run from a checkout:
 
@@ -125,22 +125,39 @@ The file named on the command line renders as Markdown whatever its extension. R
 
 `ctrl+i` and `ctrl+[` need a terminal that tells them apart from `tab` and `escape` through the Kitty keyboard protocol, such as Kitty or Rex. In other terminals, use `alt+right` or follow the link again to go forward, and `ctrl+o` or `alt+left` to go back.
 
-## Try the native renderer
+## How it draws
 
-`--renderer native` draws with the system's WebKit instead of Electron:
+You always run the same command. It picks the renderer by itself:
+
+| System | Draws with | What it needs |
+| --- | --- | --- |
+| macOS 15 or later on Apple silicon | WebKit | Nothing |
+| Linux x64 with WPE WebKit 2.54 or later | WebKit | [Two system packages](#linux) |
+| Any other macOS or Linux, x64 or arm64, WSL2 included | Chromium | A download of about 260 MB, once, on the first preview |
+| Windows without WSL2 | Not supported yet | |
+
+Both draw the same page, with the same keys, links, themes and scroll sync. The native renderer is one program with no Electron and no Node beside it. [Its README](packages/tmdr-native/README.md) explains how it works and lists what it does not do yet.
+
+To choose for one run, pass `--renderer native` or `--renderer pixel`, which is Chromium. To choose for every run, set `TMDR_RENDERER` to one of the two names. A renderer you chose yourself is never replaced by the other one. When it cannot run, the command says why and exits.
+
+### Linux
+
+The native renderer uses your distribution's WPE WebKit, and bubblewrap to keep the page in a sandbox:
 
 ```sh
-tmdr --renderer native README.md
+sudo pacman -S wpewebkit bubblewrap                      # Arch
+sudo apt install libwpewebkit-2.0-1 libgles2 bubblewrap  # Debian unstable
 ```
 
-`TMDR_RENDERER=native` does the same for every run, and `--renderer pixel` goes back to the default for one. It is an experiment. It comes with the normal install as an optional dependency, and where it cannot run, the flag prints what it needs and exits. It needs one of these:
+Debian 13 has an older WPE WebKit, and Ubuntu 26.04 and Fedora 45 have none, so there the preview uses Chromium.
 
-- An Apple silicon Mac with macOS 15 or later.
-- An x64 Linux with glibc, WPE WebKit 2.54 or later, and bubblewrap. On Arch, that is `sudo pacman -S wpewebkit bubblewrap`. On Debian unstable, it is `sudo apt install libwpewebkit-2.0-1 libgles2 bubblewrap`. Debian 13 has an older one, and Ubuntu 26.04 and Fedora 45 have none.
+### Windows
 
-[packages/tmdr-native/README.md](packages/tmdr-native/README.md) lists what it does not do yet.
+Chromium support for Windows is [being written in pixel](https://github.com/zenbu-labs/terminal-browser/pull/205). Until pixel releases it, the command says that it cannot draw and exits. WSL2 runs the Linux version, but the terminal still has to support the Kitty graphics protocol. Windows Terminal does not.
 
 ## Share one process between previews
+
+This is for the Chromium renderer. The native renderer ignores it.
 
 Each preview starts its own Electron process. Previews started with `TERMINAL_MARKDOWN_RENDER_SHARE=1` share one background process instead, so a further preview appears sooner and uses less memory.
 
@@ -178,7 +195,7 @@ Pass options with `require("terminal-markdown-render").setup({ split = "down" })
 
 ## Rex
 
-The repository is also a plugin for [Rex][rex] 1.1. It shows Markdown files in a block, which is a pane that Rex opens, moves and restores itself. This is an experiment. It needs Rex 1.1.0-preview.4 or newer and `terminal-markdown-render` 1.4.0 or newer, [installed globally](#install).
+The repository is also a plugin for [Rex][rex] 1.1. It shows Markdown files in a block, which is a pane that Rex opens, moves and restores itself. It needs Rex 1.1.0-preview.4 or newer and `terminal-markdown-render` 1.4.0 or newer, [installed globally](#install).
 
 ```sh
 git clone --depth 1 https://github.com/neg4n/terminal-markdown-render ~/.config/rex/plugins/terminal-markdown-render
@@ -221,15 +238,15 @@ Paths are absolute, with symlinks resolved. Lines count from 1.
 
 ## How it works
 
-[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids, alerts, footnotes and math, and an allow-list filters raw HTML. [`@zenbu-labs/pixel`](https://www.npmjs.com/package/@zenbu-labs/pixel) loads that HTML in an offscreen Chromium page through a custom `md://` protocol and draws the page into the terminal with the Kitty graphics protocol. The page's content security policy allows no scripts, so a document cannot run any.
+[marked](https://marked.js.org) turns the Markdown into HTML with GitHub-style heading ids, alerts, footnotes and math, and an allow-list filters raw HTML. The renderer loads that HTML in a page without a window, through a custom `md://` protocol, and draws the page into the terminal with the Kitty graphics protocol. The page's content security policy allows no scripts, so a document cannot run any.
 
 The preview watches the file's folder for changes and also checks the file every 100 ms, for systems that report no file events. On a save it renders the file again, compares the result with the page on screen block by block and replaces only the blocks that changed. A change that cannot be applied that way, such as the first formula of a document, reloads the page.
 
 Each top-level block carries an HTML comment with its source line. From those the preview works out the line at its top and can scroll to any line, which is what scroll sync uses.
 
-Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden Chromium window. The page is shown first and the colors are added when the model answers. Without WebGPU the code shows uncolored. [Mermaid](https://mermaid.js.org) draws diagrams in a second hidden window, and the preview embeds each one as an image. [KaTeX](https://katex.org) typesets math while the page is rendered.
+Code blocks that name a language are colored by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer), one small model for every language, which runs on WebGPU in a hidden page. The page is shown first and the colors are added when the model answers. Without WebGPU the native renderer runs the model on the CPU, and Chromium shows the code uncolored. [Mermaid](https://mermaid.js.org) draws diagrams in a second hidden page, and the preview embeds each one as an image. [KaTeX](https://katex.org) typesets math while the page is rendered.
 
-`--split` asks the terminal for a new pane through pixel's terminal scripting, which supports Rex, tmux, kitty, Ghostty, WezTerm, iTerm2 and others.
+`--split` asks the terminal for a new pane through that terminal's own scripting, for Rex, tmux, kitty, Ghostty, WezTerm, iTerm2 and others.
 
 [Performance](docs/performance.md) explains what made scrolling hitch, how the preview avoids it, and what the numbers are.
 
@@ -237,7 +254,7 @@ Code blocks that name a language are colored by [gpu-lexer](https://github.com/v
 
 The alert icons in `src/alerts.ts` are [Octicons](https://github.com/primer/octicons) by GitHub (MIT).
 
-Built on [terminal-browser](https://github.com/zenbu-labs/terminal-browser) and its `pixel` library.
+The Chromium renderer is [pixel](https://www.npmjs.com/package/@zenbu-labs/pixel), the library behind [terminal-browser](https://github.com/zenbu-labs/terminal-browser). The native renderer uses [WebKit](https://webkit.org) and [WPE WebKit](https://wpewebkit.org).
 
 Code is highlighted by [gpu-lexer](https://github.com/vercel-labs/gpu-lexer) from [Vercel Labs][vercel-labs].
 
