@@ -96,6 +96,21 @@ message and exits with code 1. Leaving writes one fixed reset string and restore
 The first medium that works is used: shared memory, temporary files, or the image data in the escape codes, compressed and in
 chunks of 4096 bytes. `TMDR_MEDIUM=shm|file|direct` picks one.
 
+The terminal is one of two devices (`Device` in `session.rs`). Usually it is the tty. With `PIXEL_TERMINAL_STREAM` set it is
+the Unix socket at that path, with a program at its other end that passes the bytes on. The Rex plugin starts tmdr this way
+(`src/rex/programs.ts`), and the Pixel renderer reads the same variables. What differs from a tty:
+
+- There are no settings to change or restore. A crash writes the same reset and message.
+- `PIXEL_TERMINAL_SIZE` has the first size, such as `80x24,640x384` in cells and pixels. Later ones come as in-band reports
+  (`CSI 48 t`). Every report makes the next frame whole, because Rex sends the size again when it wants a redraw.
+- tmdr exits with code 0 when the socket closes, as it does when a tty goes away. A write waits for a slow reader in the same
+  way too. At the end the reset is sent once, since a socket has no output that could be dropped.
+- tmdr never opens a pane, whatever stdout is.
+
+The socket carries no environment. Whoever starts tmdr passes it the variables of the terminal at the other end.
+
+Input comes from the terminal and the editors' socket only. tmdr watches no input of the rest of the machine.
+
 ## 5. One thread, one loop
 
 A turn (`App::turn`) is:
@@ -302,7 +317,7 @@ only memory of this process. tmdr asks no Wayland compositor and no X server for
 | What a desktop would answer | Where tmdr gets it |
 | --- | --- |
 | Pixels | `webkit_web_view_get_snapshot`, drawn on the CPU. Waiting for the frames WebKit pushes to a display took 33 ms where a snapshot took 16 ms (2898×1480 pixels, median of 60) |
-| Scale | The height of the terminal's cells in pixels. `PIXEL_DISPLAY_SCALE` overrides it |
+| Scale | The height of the terminal's cells in pixels, once the terminal has a size of its own. `PIXEL_DISPLAY_SCALE` overrides it |
 | Clipboard | The terminal, with OSC 52 |
 | Opening a link | `xdg-open`, only with `DISPLAY` or `WAYLAND_DISPLAY` set. Without a desktop it would start a text browser in this terminal |
 

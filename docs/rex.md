@@ -2,7 +2,17 @@
 
 The [Rex plugin](../README.md#rex) adds a block of the type `com.neg4n.tmdr.preview`. It shows the same page as `tmdr file.md`, with the same keys. This page covers what you can do with the block from a script. The README has the setup.
 
-The block is an experiment, tried only with Rex 1.1.0-preview.4.
+It needs Rex 1.1.0-preview.4 or newer. That is the version it was tried with.
+
+## The renderer
+
+A block picks its renderer as `tmdr` does. The native renderer draws it on Apple silicon Macs with macOS 15 or later, and on x64 Linux with WPE WebKit 2.54 or later. Electron draws it everywhere else. `TMDR_RENDERER` names one for all blocks when you set it in `init.lua`:
+
+```lua
+cmd = { "env", "TMDR_RENDERER=pixel", "terminal-markdown-render" }
+```
+
+A block draws what its own terminal and `scroll_to_line` ask for. With the native renderer nothing else can scroll it.
 
 ## Open a block
 
@@ -48,13 +58,12 @@ rex events -s SESSION --json | grep --line-buffered '"scrolled"'
 
 ## Limits
 
-- Each block runs its own Chromium, so it uses as much memory as a preview in a pane of its own.
+- Each block is a preview of its own, and uses as much memory as one in a pane.
 - Rex does not document its plugin protocol, so an update of Rex can break the block.
-- Blocks do not use the native renderer yet.
 - The action works in sessions of the machine that Rex runs on, not in sessions of another host.
 
 ## When no block appears
 
-`rex server logs` has the reason, on lines with `plugin=tmdr`. If `terminal-markdown-render` was installed after Rex loaded its config, run `rex config reload`.
+`rex server logs` has the reason, on lines with `plugin=tmdr`. When the renderer crashes, the block says so and names the log file. If `terminal-markdown-render` was installed after Rex loaded its config, run `rex config reload`.
 
 To remove the plugin, close its blocks, delete its lines from `init.lua` and run `rex config reload`.

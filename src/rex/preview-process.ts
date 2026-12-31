@@ -7,25 +7,21 @@ import type { Duplex } from "node:stream";
 
 import { isAlive } from "../alive";
 import { readLines } from "../json-lines";
-import {
-  bootstrapScript,
-  crashLine,
-  electronBinary,
-  headlessSwitches,
-  LAUNCH_ONLY,
-  launcherLog,
-  sandboxProblem,
-} from "../pixel-launcher";
+import { sandboxProblem } from "../pixel-launcher";
 import { pixelDirectory, runtimeInstalled } from "../runtime";
 import { stateDirectory } from "../sync";
 import type { Position } from "../sync";
 import { log } from "./log";
+import { nativeProgram, pixelProgram, streamVariables } from "./programs";
+import type { Program } from "./programs";
+import { blockRenderer } from "./renderer";
+import type { BlockRenderer } from "./renderer";
 import { isFilePath } from "./wire";
 import type { Place, TerminalSize } from "./wire";
 
-// The app for one terminal that is a socket instead of a tty. pixel connects to PIXEL_TERMINAL_STREAM, and takes a
-// new size in band, as a terminal reports it. The app starts without pixel's launcher, so it is the plugin's own child:
-// it names its sync socket after its pid, and quits when the plugin is gone.
+// The app for one terminal that is a socket instead of a tty, drawn by the native renderer or by pixel. The app starts
+// without a launcher, so it is the plugin's own child: it names its sync socket after its pid, and quits when the plugin
+// is gone.
 
 export interface PreviewSpec {
   readonly at: Place;
@@ -59,7 +55,9 @@ export interface RunningPreview {
 export type StartPreview = (spec: PreviewSpec, events: PreviewEvents) => RunningPreview;
 
 const KILL_AFTER_MS = 3000;
-// pixel takes two sizes that arrive together as one, and then it has nothing to do.
+// What a program exits with that left the terminal because of SIGTERM.
+const TERMINATED = 128 + os.constants.signals.SIGTERM;
+// Two sizes that arrive together count as one, and then there is nothing to do.
 const REDRAW_AFTER_MS = 50;
 const SYNC_RETRY_MS = 50;
 const MAX_SYNC_LINE_BYTES = 64 * 1024;
@@ -67,16 +65,18 @@ const MAX_SYNC_LINE_BYTES = 64 * 1024;
 const MAX_SOCKET_PATH_BYTES = 103;
 const DIRECTORY = /^tmdr-rex-(\d+)-/;
 
-export const startPixelPreview: StartPreview = (spec, events) => {
+export const startPreview: StartPreview = (spec, events) => {
   try {
-    const problem = startProblem(process.env);
-    return problem === null ? launchPreview(spec, events, process.env) : failed(problem);
+    const renderer = blockRenderer(process.env);
+    if (renderer.kind === "none") return failed(renderer.reason);
+    const problem = renderer.kind === "pixel" ? pixelProblem(process.env) : null;
+    return problem === null ? launchPreview(renderer, spec, events, process.env) : failed(problem);
   } catch (error) {
     return failed(error instanceof Error ? error.message : String(error));
   }
 };
 
-function startProblem(env: NodeJS.ProcessEnv): string | null {
+function pixelProblem(env: NodeJS.ProcessEnv): string | null {
   if (!runtimeInstalled(pixelDirectory(), env)) {
     return "the Electron build that draws the preview is missing. Preview a file with terminal-markdown-render in a terminal once, which downloads it.";
   }
@@ -88,6 +88,7 @@ function failed(message: string): RunningPreview {
 }
 
 export function launchPreview(
+  renderer: Exclude<BlockRenderer, { kind: "none" }>,
   { at, size: startSize, terminalEnv }: PreviewSpec,
   events: PreviewEvents,
   env: NodeJS.ProcessEnv,
@@ -105,25 +106,20 @@ export function launchPreview(
   });
   server.on("error", (error) => log(`the terminal socket failed: ${error.message}`));
 
-  const logFile = launcherLog(env);
+  let program: Program;
   let child: ReturnType<typeof spawn>;
   try {
+    const launch = { file: at.file, env, terminalEnv };
+    program = renderer.kind === "native" ? nativeProgram(renderer.binary, launch) : pixelProgram(directory, launch);
     // Listens before this returns, so the app finds the socket.
     server.listen(address);
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    const stderr = fs.openSync(logFile, "a");
+    fs.mkdirSync(path.dirname(program.logFile), { recursive: true });
+    const stderr = fs.openSync(program.logFile, "a");
     try {
-      child = spawn(
-        electronBinary(env),
-        [
-          bootstrapScript(),
-          path.join(__dirname, "..", "app.js"),
-          at.file,
-          `--user-data-dir=${path.join(directory, "profile")}`,
-          ...headlessSwitches(process.platform, env),
-        ],
-        { stdio: ["ignore", "ignore", stderr], env: { ...inherited(env), ...streamVariables(address, startSize, terminalEnv) } },
-      );
+      child = spawn(program.command, program.args, {
+        stdio: ["ignore", "ignore", stderr],
+        env: { ...program.env, ...streamVariables(address, startSize) },
+      });
     } finally {
       fs.closeSync(stderr);
     }
@@ -133,7 +129,7 @@ export function launchPreview(
     throw error;
   }
 
-  const sync = child.pid === undefined ? null : followApp({ pid: child.pid, at, env, events });
+  const sync = child.pid === undefined ? null : followApp({ pid: child.pid, at, env: program.env, events });
   let kill: NodeJS.Timeout | undefined;
   let redraw: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -156,8 +152,7 @@ export function launchPreview(
       const same = sameSize(size, next);
       size = next;
       if (terminal === null || !terminal.writable) return;
-      // pixel does nothing for the size it has, so it gets another one first.
-      if (!same) return void terminal.write(sizeReport(next));
+      if (!same || program.redrawsAtSameSize) return void terminal.write(sizeReport(next));
       terminal.write(sizeReport({ ...next, columns: next.columns > 1 ? next.columns - 1 : 2 }));
       clearTimeout(redraw);
       redraw = setTimeout(() => terminal?.write(sizeReport(size)), REDRAW_AFTER_MS);
@@ -170,28 +165,12 @@ export function launchPreview(
       kill.unref();
     },
     exited: new Promise<PreviewExit>((resolve) => {
-      child.once("exit", (code) =>
-        resolve(code === 0 ? { kind: "quit" } : { kind: "failed", message: crashLine(code ?? 128, logFile).trimEnd() }),
-      );
-      child.on("error", (error) => resolve({ kind: "failed", message: `could not start Electron: ${error.message}` }));
+      child.once("exit", (code, signal) => {
+        const quit = code === 0 || (code === TERMINATED && stopping);
+        resolve(quit ? { kind: "quit" } : { kind: "failed", message: program.crashed(code ?? signal ?? 128) });
+      });
+      child.on("error", (error) => resolve({ kind: "failed", message: `could not start ${program.name}: ${error.message}` }));
     }).then(finish),
-  };
-}
-
-function inherited(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !LAUNCH_ONLY.includes(name)));
-}
-
-function streamVariables(
-  address: string,
-  { columns, rows, cellWidth, cellHeight }: TerminalSize,
-  terminalEnv: PreviewSpec["terminalEnv"],
-): NodeJS.ProcessEnv {
-  return {
-    PIXEL_TERMINAL_STREAM: address,
-    PIXEL_TERMINAL_SIZE: `${columns}x${rows},${columns * cellWidth}x${rows * cellHeight}`,
-    // The feature lets pixel pass pictures in shared memory.
-    PIXEL_TERMINAL_ENV: JSON.stringify({ ...terminalEnv, PIXEL_TERMINAL_FEATURES: "local-terminal" }),
   };
 }
 

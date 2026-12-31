@@ -16,8 +16,8 @@ use crate::sys::{
 use crate::term::input::{Input, MouseKind};
 use crate::term::keys::{KeyKind, MOD_ALT, MOD_CTRL, MOD_SUPER, Verdict};
 use crate::term::session::{
-    Device, FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID,
-    Terminal, color_queries,
+    FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID, Terminal,
+    color_queries,
 };
 use crate::term::{ImageId, Medium};
 use crate::text::float;
@@ -301,7 +301,9 @@ impl App<'_> {
         }
         self.apply_size();
         let stand_in = Winsize { cols: 80, rows: 24, px_w: 640, px_h: 384 };
-        self.screen.stand_in = env.var_non_empty("REX_BLOCK").is_some() && self.screen.term.size == stand_in;
+        // Rex does not tell a block's program that it runs in Rex.
+        let in_rex = self.screen.term.is_stream() || env.var_non_empty("REX_BLOCK").is_some();
+        self.screen.stand_in = in_rex && self.screen.term.size == stand_in;
         Ok(())
     }
 
@@ -558,7 +560,7 @@ impl App<'_> {
                 self.screen.term.size = Winsize { cols, rows, px_w, px_h };
                 self.apply_size();
                 // Rex tells a plugin the size it has already when everything is to be drawn again.
-                if matches!(self.screen.term.device, Device::Stream { .. }) {
+                if self.screen.term.is_stream() {
                     self.screen.presenter.forget_shown();
                 }
             }
