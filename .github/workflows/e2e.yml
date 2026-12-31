@@ -43,8 +43,8 @@ jobs:
         with:
           node-version: 24
 
-      # pixel's install script keeps the patched Electron zip it downloads in
-      # ~/.cache/pixel and unpacks it from there on the next install.
+      # pixel's download script keeps the patched Electron zip in ~/.cache/pixel
+      # and unpacks it from there the next time.
       - name: Cache pixel's Electron
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -54,10 +54,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # pnpm skips the install script of a package it restored as already
-      # built; the script returns at once when the Electron is in place.
       - name: Install pixel's Electron
-        run: node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs
+        run: pnpm electron
 
       # Ubuntu's AppArmor keeps Chromium's sandbox from starting unprivileged,
       # and a preview whose sandbox cannot start never shares a host.

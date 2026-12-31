@@ -8,7 +8,7 @@ The repository is a pnpm workspace. The root is the `terminal-markdown-render` p
 
 `pnpm test` runs the unit tests with [Vitest](https://vitest.dev). `pnpm test:watch` runs them again on every save, and `pnpm test:coverage` writes a coverage report to `coverage/`.
 
-`pnpm test:e2e` builds the package and runs the end-to-end tests in `test/e2e/` with [e2e](https://e2e.com). They start the real app on pixel's patched Electron, which `pnpm install` downloads, and act on the page as a reader would: they find headings, links and buttons by role and click them.
+`pnpm test:e2e` builds the package and runs the end-to-end tests in `test/e2e/` with [e2e](https://e2e.com). They start the real app on pixel's patched Electron, which `pnpm electron` downloads once, and act on the page as a reader would: they find headings, links and buttons by role and click them.
 
 ```sh
 pnpm test:e2e                         # every test

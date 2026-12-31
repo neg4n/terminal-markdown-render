@@ -173,11 +173,7 @@ jobs:
       - name: Check the npm trusted-publisher prerequisites
         run: scripts/release.sh preflight
 
-      # The pixel install script fetches Electron's type definitions, which the
-      # type check needs. PIXEL_SKIP_DOWNLOAD skips the Electron runtime itself.
       - name: Install dependencies
-        env:
-          PIXEL_SKIP_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
       - name: Run type check

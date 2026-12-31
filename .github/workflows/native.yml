@@ -81,8 +81,6 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        env:
-          PIXEL_SKIP_DOWNLOAD: "1"
         run: pnpm install --frozen-lockfile
 
       # The version is in packages/tmdr-native/rust-toolchain.toml. No cache: a release packs what this job builds, so
