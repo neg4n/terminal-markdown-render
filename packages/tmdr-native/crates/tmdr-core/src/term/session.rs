@@ -27,6 +27,8 @@ pub const FILE_PROBE_ID: ImageId = ImageId(4209);
 /// (the terminal answers queries in order), or at the timeout when nothing outside speaks the protocol.
 pub const LAST_PROBE_ID: ImageId = ImageId(4210);
 pub const PROBE_TIMEOUT_MS: f64 = 3000.0;
+/// Inside tmux the graphics queries go out again after this long without an answer.
+pub const TMUX_ASK_AGAIN_MS: f64 = 250.0;
 
 /// The size a terminal has before it says its own.
 const DEFAULT_SIZE: Winsize = Winsize { cols: 80, rows: 24, px_w: 0, px_h: 0 };
@@ -103,6 +105,10 @@ pub struct Terminal {
     pub last_read: f64,
     pub probe: Probe,
     pub probe_started: f64,
+    /// Inside tmux: the graphics queries, which tmux drops while the pane waits for a redraw, and when they went out
+    /// last.
+    pub tmux_queries: String,
+    pub tmux_asked: f64,
     pub graphics_ok: bool,
     pub shm_ok: bool,
     pub file_ok: bool,
@@ -166,6 +172,8 @@ impl Terminal {
             last_read: 0.0,
             probe: Probe::Waiting,
             probe_started: 0.0,
+            tmux_queries: String::new(),
+            tmux_asked: 0.0,
             graphics_ok: false,
             shm_ok: false,
             file_ok: false,
@@ -227,7 +235,9 @@ impl Terminal {
         let mut out = String::new();
         if self.tmux {
             push_query(&mut graphics, LAST_PROBE_ID, 'd', "AAAA");
-            out.push_str(&tmux_passthrough(&graphics));
+            self.tmux_queries = tmux_passthrough(&graphics);
+            self.tmux_asked = now;
+            out.push_str(&self.tmux_queries);
         }
         out.push_str(TERMINAL_ENTER);
         out.push_str("\x1b[?2031$p\x1b[?1016$p\x1b[?u");
@@ -244,6 +254,12 @@ impl Terminal {
 
     pub fn is_stream(&self) -> bool {
         matches!(self.device, Device::Stream { .. })
+    }
+
+    /// Milliseconds until the graphics queries are due again, inside tmux.
+    pub fn asks_again_in(&self, now: f64) -> Option<f64> {
+        let waits = self.tmux && self.probe == Probe::Waiting;
+        waits.then_some(TMUX_ASK_AGAIN_MS - (now - self.tmux_asked))
     }
 
     /// Asks the terminal to put `text` on the clipboard (OSC 52). It knows its display server, also over SSH.

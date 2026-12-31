@@ -8,7 +8,7 @@ use crate::engine::selftest::protocol_mismatches;
 use crate::engine::tells::TELL_NAMES;
 use crate::hostfs::fs_realpath;
 use crate::smoke::smoke;
-use crate::split::{EnvView, graphics_unchecked, open_pane, tmux_passthrough_off};
+use crate::split::{EnvView, graphics_unchecked, open_pane, tmux_passthrough_off, wait_for_tmux_pane};
 use crate::sys::{Asset, Fd, Sys};
 use crate::term::session::{Device, TMUX_MESSAGE};
 
@@ -84,6 +84,10 @@ fn cli(sys: Sys<'_>, args: &[String]) -> Result<u8, String> {
     // As src/cli.ts's imageProblem, before the terminal is taken.
     if !graphics_unchecked(&env) && tmux_passthrough_off(process, &env) {
         return Err(TMUX_MESSAGE.to_owned());
+    }
+    // At the other end of a socket is no pane of tmux, whatever the environment says.
+    if Device::given(sys.env) == Device::Tty {
+        wait_for_tmux_pane(plat, process, stdio, &env);
     }
     preview(sys, &file)
 }
