@@ -504,8 +504,8 @@ mod tests {
 
     use super::super::bands::{Band, PlaceId};
     use super::*;
-    use crate::sys::fake::Fake;
     use crate::sim_tests::any_plat;
+    use crate::sys::fake::Fake;
 
     #[test]
     fn inside_tmux_no_frame_asks_the_terminal_outside_for_an_answer() {
