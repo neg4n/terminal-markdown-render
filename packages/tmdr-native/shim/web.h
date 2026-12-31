@@ -81,7 +81,8 @@ typedef struct {
 } WebKey;
 
 // ---- run loop
-int32_t web_start(void);  // 0; -1 when the sandbox of the web engine cannot start (Linux)
+// 0, or why the web engine cannot start (Linux): -1 its sandbox, -2 its display, -3 no OpenGL ES library
+int32_t web_start(void);
 uint32_t web_wait(uint32_t timeout_ms);
 int32_t web_watch_fd(int32_t fd, uint32_t token);
 void web_unwatch_fd(int32_t fd);

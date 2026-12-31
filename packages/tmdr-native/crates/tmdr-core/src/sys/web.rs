@@ -124,12 +124,20 @@ pub struct SnapshotFailed {
     pub code: i32,
 }
 
-/// The system's web engine cannot start its sandbox (Linux).
+/// Why the system's web engine cannot start (Linux).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the native renderer cannot start its sandbox.\nInstall bubblewrap (bwrap) and allow unprivileged user namespaces, or run it without --renderer native."
-)]
-pub struct WebStartFailed;
+pub enum WebStartFailed {
+    #[error(
+        "the native renderer cannot start its sandbox.\nInstall bubblewrap (bwrap) and allow unprivileged user namespaces."
+    )]
+    Sandbox,
+    #[error("the native renderer cannot start: WPE WebKit refused its display.")]
+    Display,
+    #[error(
+        "the native renderer cannot start: libGLESv2.so.2 is missing.\nInstall it, for example libgles2 on Debian."
+    )]
+    Gles,
+}
 
 /// A snapshot of `rect` taken while the page is elsewhere (web_peek): `before` runs, the snapshot, then `after`.
 #[derive(Clone, Copy, Debug)]

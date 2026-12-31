@@ -27,7 +27,12 @@ impl LiveWeb {
 impl Web for LiveWeb {
     fn start(&self) -> Result<(), WebStartFailed> {
         // SAFETY: on the main thread, as `LiveWeb` exists only there.
-        if unsafe { ffi::web_start() } == 0 { Ok(()) } else { Err(WebStartFailed) }
+        match unsafe { ffi::web_start() } {
+            0 => Ok(()),
+            -1 => Err(WebStartFailed::Sandbox),
+            -3 => Err(WebStartFailed::Gles),
+            _ => Err(WebStartFailed::Display),
+        }
     }
 
     fn wait(&self, timeout_ms: u32) {

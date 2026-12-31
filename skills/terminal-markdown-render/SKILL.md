@@ -17,7 +17,7 @@ When an agent runs the command, the preview opens in a new pane to the right of 
 
 - The file must exist, so write it first. It renders as Markdown whatever its extension.
 - `--split right|left|down|up` picks the side. `--size 0.4` sets the new pane's share of the split, from 0.2 to 0.95.
-- If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. The first run downloads a browser runtime of about 260 MB, so tell the user before you start it.
+- If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. Where the system has no WebKit that it can use, the first run downloads Chromium, about 260 MB, so tell the user before you start it. Macs with Apple silicon and macOS 15 or later download nothing.
 
 ## Edit the file, do not reopen it
 
@@ -44,6 +44,9 @@ The user presses `ctrl+o`, `alt+left` or `ctrl+[` to go back to the document or 
 
 - `unrecognized terminal` or `could not open pane`: the command cannot open a pane in this terminal. Give the user the command to run in a pane of their own.
 - `no such file`: the path is wrong, or the file is not written yet.
+- `Downloading it once`: not a failure. The preview needs Chromium on this system. Let the command finish.
+- `unzip is not installed`: ask the user to install `unzip`, then run the command again.
+- `cannot draw on this system yet`: nothing can show the preview here. On Windows, it works inside WSL2.
 - `not a file`: the path is a directory, or a symlink to a file that does not exist.
 
 The preview needs a terminal with the Kitty graphics protocol, such as Rex, kitty, Ghostty or WezTerm.

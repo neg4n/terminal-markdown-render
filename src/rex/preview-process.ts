@@ -8,14 +8,14 @@ import type { Duplex } from "node:stream";
 import { isAlive } from "../alive";
 import { readLines } from "../json-lines";
 import { machineProblem } from "../pixel-launcher";
+import { chooseRenderer, pickHere } from "../renderer";
+import type { PickedRenderer } from "../renderer";
 import { pixelDirectory, runtimeInstalled } from "../runtime";
 import { stateDirectory } from "../sync";
 import type { Position } from "../sync";
 import { log } from "./log";
 import { nativeProgram, pixelProgram, streamVariables } from "./programs";
 import type { Program } from "./programs";
-import { blockRenderer } from "./renderer";
-import type { BlockRenderer } from "./renderer";
 import { isFilePath } from "./wire";
 import type { Place, TerminalSize } from "./wire";
 
@@ -67,18 +67,18 @@ const DIRECTORY = /^tmdr-rex-(\d+)-/;
 
 export const startPreview: StartPreview = (spec, events) => {
   try {
-    const renderer = blockRenderer(process.env);
+    const renderer = pickHere(chooseRenderer([], process.env));
     if (renderer.kind === "none") return failed(renderer.reason);
-    const problem = renderer.kind === "pixel" ? pixelProblem(process.env) : null;
+    const problem = renderer.kind === "pixel" ? electronProblem(process.env) : null;
     return problem === null ? launchPreview(renderer, spec, events, process.env) : failed(problem);
   } catch (error) {
     return failed(error instanceof Error ? error.message : String(error));
   }
 };
 
-function pixelProblem(env: NodeJS.ProcessEnv): string | null {
+function electronProblem(env: NodeJS.ProcessEnv): string | null {
   if (!runtimeInstalled(pixelDirectory(), env)) {
-    return "the Electron build that draws the preview is missing. Preview a file with terminal-markdown-render in a terminal once, which downloads it.";
+    return "the Electron build that draws the preview is missing. Preview a file with terminal-markdown-render --renderer pixel in a terminal once, which downloads it.";
   }
   return process.platform === "linux" ? machineProblem(env) : null;
 }
@@ -88,7 +88,7 @@ function failed(message: string): RunningPreview {
 }
 
 export function launchPreview(
-  renderer: Exclude<BlockRenderer, { kind: "none" }>,
+  renderer: Exclude<PickedRenderer, { kind: "none" }>,
   { at, size: startSize, terminalEnv }: PreviewSpec,
   events: PreviewEvents,
   env: NodeJS.ProcessEnv,

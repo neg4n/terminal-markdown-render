@@ -129,7 +129,7 @@ async function listen(dir: string, setup: TerminalSetup) {
 // A terminal device, which shared previews need: the host draws into the CLI's tty by its path.
 function inPty(file: string, state: string, setup: TerminalSetup) {
   let code: number | undefined;
-  const pty = spawn(process.execPath, [CLI, file], {
+  const pty = spawn(process.execPath, [CLI, '--renderer', 'pixel', file], {
     cols: setup.cols,
     rows: setup.rows,
     cwd: path.dirname(file),

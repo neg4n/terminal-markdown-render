@@ -8,7 +8,7 @@ import { checkMachineWebViewSupport, installAppArmorProfile } from "@zenbu-labs/
 import type { WebViewSupport } from "@zenbu-labs/pixel/browser";
 
 import { CLI_PID_ENV } from "./alive";
-import { pixelDirectory } from "./runtime";
+import { electronHome, pixelDirectory } from "./runtime";
 
 // Starts Electron on this package's own scripts. pixel's launcher (dist/bin.js) runs an app in Node since 0.6 and keeps
 // Electron for the web views, in a process of its own. The preview needs both in one: its md: protocol, the paint events
@@ -39,7 +39,8 @@ export const LAUNCH_ONLY: readonly string[] = [
 export function electronBinary(env: NodeJS.ProcessEnv): string {
   const override = env.PIXEL_ELECTRON_APP;
   if (override) return appExecutable(override);
-  const dist = path.join(pixelDirectory(), "electron", "dist");
+  const pixel = pixelDirectory();
+  const dist = path.join(electronHome(pixel, env) ?? pixel, "electron", "dist");
   return process.platform === "darwin"
     ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel")
     : path.join(dist, "pixel");
