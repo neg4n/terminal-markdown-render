@@ -41,6 +41,8 @@ const BOX_MAX: i64 = 200;
 const FILM: i64 = 100;
 const FILM_H: i64 = 40;
 const FILM_MS: f64 = 100.0;
+/// The most images one cell may draw. Every placement in a cell doubles those already there (`Sim::fill_cells`).
+const CELL_IMAGES: u64 = 15;
 /// The page says what changed this long after it did, with its next paint.
 const PAINT_MS: f64 = 12.0;
 const TTY: Fd = Fd(7);
@@ -111,6 +113,8 @@ struct Sim {
     asked: VecDeque<At<Ask>>,
     costs: Vec<f64>,
     asks: usize,
+    /// The scripts asked for.
+    scripts: Vec<String>,
     free_at: f64,
     y: i64,
     edits: u32,
@@ -123,8 +127,6 @@ struct Sim {
     paints: VecDeque<At<Painted>>,
     said: Vec<At<WebEvent>>,
     strips: HashMap<RequestId, Vec<u8>>,
-    /// The scripts asked for.
-    scripts: Vec<String>,
 
     // ---- the terminal
     ack_ms: f64,
@@ -134,6 +136,8 @@ struct Sim {
     shared: HashMap<String, Vec<u8>>,
     images: HashMap<u32, Vec<u8>>,
     placed: Vec<Placed>,
+    /// How often each cell row draws each placement, in a terminal that keeps them cell by cell, as WezTerm does.
+    cells: Vec<HashMap<(u32, u32), u64>>,
     cursor: u32,
     frames: usize,
     /// The size the terminal says it has, and its background colour, if it tells.
@@ -213,6 +217,7 @@ impl Sim {
             asked: VecDeque::new(),
             costs: costs.to_vec(),
             asks: 0,
+            scripts: Vec::new(),
             free_at: 0.0,
             y: 0,
             edits: 0,
@@ -223,13 +228,13 @@ impl Sim {
             paints: VecDeque::new(),
             said: Vec::new(),
             strips: HashMap::new(),
-            scripts: Vec::new(),
             ack_ms,
             typed: Vec::new(),
             told_typed: false,
             shared: HashMap::new(),
             images: HashMap::new(),
             placed: Vec::new(),
+            cells: vec![HashMap::new(); (PANE_H / CELL_H) as usize],
             cursor: 0,
             frames: 0,
             size: OWN_SIZE,
@@ -351,7 +356,6 @@ impl Sim {
                 self.paint(at, Painted::Rows { y0: block.min(left) * BLOCK, y1: (block.max(left) + 1) * BLOCK });
             }
             Ask::Eval { request, script } => {
-                self.scripts.push(script.clone());
                 let json = self.answer(&script);
                 self.said.push(At { at, what: WebEvent::Evaluated { request, ok: true, json } });
             }
@@ -470,6 +474,7 @@ impl Sim {
                 self.cursor = row.parse().unwrap_or(1) - 1;
             }
             ("c", "") => self.reply("\x1b[?62c".to_owned()),
+            ("n", "5") => self.reply("\x1b[0n".to_owned()),
             ("l", "?2026") => self.frame_done(),
             _ => {}
         }
@@ -497,6 +502,7 @@ impl Sim {
                 self.unplace(img, Some(place));
                 let row = self.cursor * CELL_H + num("Y");
                 self.placed.push(Placed { img, place, row, src: num("y"), h: num("h") });
+                self.fill_cells(img, place, num("h"));
             }
             ("d", "i") => self.unplace(img, Some(num("p")).filter(|place| *place != 0)),
             ("d", "I") => {
@@ -507,8 +513,23 @@ impl Sim {
         }
     }
 
+    /// WezTerm writes a cell with the images it had and the new one, and then adds those it had again.
+    fn fill_cells(&mut self, img: u32, place: u32, h: u32) {
+        for cell in self.cells.iter_mut().skip(self.cursor as usize).take(h.div_ceil(CELL_H) as usize) {
+            cell.values_mut().for_each(|times| *times *= 2);
+            cell.insert((img, place), 1);
+            let drawn: u64 = cell.values().sum();
+            if drawn > CELL_IMAGES {
+                self.wrong.push(format!("a cell draws {drawn} images"));
+            }
+        }
+    }
+
     /// Takes a placement of an image away, or all of them.
     fn unplace(&mut self, img: u32, place: Option<u32>) {
+        for cell in &mut self.cells {
+            cell.retain(|(i, p), _| *i != img || place.is_some_and(|place| *p != place));
+        }
         self.placed.retain(|p| p.img != img || place.is_some_and(|place| p.place != place));
     }
 
@@ -647,7 +668,9 @@ impl Web for Stage {
     }
 
     fn eval(&self, _: ViewId, _: World, _: Eval, script: &str, request: RequestId) {
-        self.sim().ask(Ask::Eval { request, script: script.to_owned() });
+        let mut sim = self.sim();
+        sim.scripts.push(script.to_owned());
+        sim.ask(Ask::Eval { request, script: script.to_owned() });
     }
 
     fn pointer(&self, _: ViewId, pointer: PointerInput) {
@@ -911,6 +934,11 @@ fn play_with(film: Clip, acts: &[Act], costs: &[f64], ack_ms: f64) -> Vec<String
     let mut sim = stage.sim();
     let mut wrong = std::mem::take(&mut sim.wrong);
     wrong.extend(sim.wrong_in_the_end());
+    let known = &app.screen.bands.imgs;
+    let left = sim.images.keys().filter(|img| !known.iter().any(|known| known.id.0 == **img)).count();
+    if left > 0 {
+        wrong.push(format!("in the end: the terminal keeps {left} images the runtime has forgotten"));
+    }
     wrong
 }
 
@@ -1058,6 +1086,88 @@ fn idle(film: Clip, scroll: i64) -> Idle {
     let sim = stage.sim();
     assert_eq!(sim.wrong, Vec::<String>::new());
     Idle { frames: sim.frames - was.frames, asks: sim.asks - was.asks }
+}
+
+// WezTerm draws nothing more once its cells hold thousands of images.
+#[test]
+fn an_animated_image_does_not_pile_up_in_the_cells_it_shares_with_the_text_around_it() {
+    assert_eq!(play_with(Clip::Endless, &[Act::Wheel { ticks: 1 }], &[1.0], 3.0), Vec::<String>::new());
+}
+
+// The page changes below the pane, where only the rows taken ahead show it.
+#[test]
+fn an_edit_that_no_pane_row_shows_takes_its_old_rows_out_of_the_terminal() {
+    let stage = Stage::new(Sim::new(Clip::None, &[1.0], 3.0));
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.pass(&mut app, 2000.0);
+    let held = stage.sim().images.len();
+    assert!(held > 1);
+    for _ in 0..5 {
+        stage.first_paint();
+        stage.pass(&mut app, 2000.0);
+    }
+    assert_eq!(stage.sim().images.len(), held);
+}
+
+// Over a slow link a look takes long, and the rest after it is longer than the film's own round.
+#[test]
+fn an_animated_image_goes_on_in_a_slow_terminal() {
+    let stage = Stage::new(Sim::new(Clip::Endless, &[1.0], 500.0));
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.pass(&mut app, 20000.0);
+    let was = stage.frames();
+    stage.pass(&mut app, 20000.0);
+    assert!(stage.frames() >= was + 5, "{} frames", stage.frames() - was);
+}
+
+// What the terminal answers after tmdr has gone would show up at the shell's prompt.
+#[test]
+fn quitting_waits_for_what_the_terminal_still_answers() {
+    let stage = Stage::new(Sim::new(Clip::Endless, &[1.0], 300.0));
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.pass(&mut app, 2000.0);
+    while app.screen.presenter.ack.is_none() {
+        stage.pass(&mut app, 10.0);
+    }
+    stage.sim().type_now("q");
+    stage.pass(&mut app, 20.0);
+    assert_eq!(app.exit, Some(0));
+    assert_eq!(stage.sim().typed.len(), 1);
+    stage.sim().until = f64::INFINITY;
+    app.stop();
+    assert_eq!(stage.sim().typed.len(), 0);
+}
+
+#[test]
+fn quitting_inside_tmux_waits_only_until_tmux_answers() {
+    let stage = Stage::new(Sim::new(Clip::Endless, &[1.0], 300.0));
+    let mut app = stage.started();
+    stage.pass(&mut app, 2000.0);
+    app.screen.presenter.ack = Some(crate::frames::present::TMUX_ACK);
+    stage.sim().type_now("\x1b[0n");
+    let before = stage.now_ms();
+    stage.sim().until = f64::INFINITY;
+    app.stop();
+    assert!(stage.now_ms() - before < 100.0, "{} ms", stage.now_ms() - before);
+}
+
+// ctrl+shift+c is the copy key of terminals on Linux. Ghostty passes it on when it has nothing to copy itself.
+#[test]
+fn ctrl_shift_c_does_not_quit() {
+    let stage = Stage::new(Sim::new(Clip::None, &[1.0], 3.0));
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.sim().type_now("\x1b[99;6u");
+    stage.pass(&mut app, 100.0);
+    assert_eq!(app.exit, None);
+    let asked = stage.sim().scripts.iter().any(|script| script.contains("pageNative.selection()"));
+    assert!(asked);
+    stage.sim().type_now("\x1b[99;5u");
+    stage.pass(&mut app, 100.0);
+    assert_eq!(app.exit, Some(0));
 }
 
 // The page says nothing when an animated image shows its next frame.

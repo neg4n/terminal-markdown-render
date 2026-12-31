@@ -4,9 +4,11 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 
 import { CELL } from '../e2e/support/terminal.ts';
+import type { Frame } from '../e2e/support/terminal.ts';
 import { connect } from './editor.ts';
 import { binary, document, ROOT, run, sleep, start, tempDir, within } from './harness.ts';
 import type { App } from './harness.ts';
+import { inkBox } from './pixels.ts';
 
 // The app of a Rex block: its terminal is a Unix socket, and its size comes at the start and then in reports.
 
@@ -33,6 +35,23 @@ test('draws everything again when it is told the size it has', async () => {
 
   await expect.poll(() => uploads(app.output()), { timeout: 3000 }).toBeGreaterThan(sent);
   expect((await app.settle()).rgba.equals(before.rgba)).toBe(true);
+});
+
+test('the text of the page grows with the cells of the size it is told', async () => {
+  const app = start(document('notes.md', '# Notes\n'), { socket: true, size: { cols: 100, rows: 40 } });
+  const before = await app.settle();
+  const height = (frame: Frame) => {
+    const ink = inkBox(frame, { left: 0, right: frame.width - 1, top: 0, bottom: frame.height - 1 })!;
+    return ink.bottom - ink.top;
+  };
+
+  // Fewer cells, twice as high: the pane keeps its pixels.
+  app.send(`\x1b[48;20;50;${before.height};${before.width}t`);
+  await app.waitForFrame((frame) => height(frame) > height(before) * 1.5, 3000);
+  const after = await app.settle();
+
+  expect([after.width, after.height]).toEqual([before.width, before.height]);
+  expect(height(after) / height(before)).toBeCloseTo(2, 1);
 });
 
 test('ends when the socket closes', async () => {

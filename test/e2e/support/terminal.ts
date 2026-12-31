@@ -659,19 +659,21 @@ function frameOf(width: number, height: number, rgba: Buffer): Frame {
 }
 
 // The placements drawn on a screen as large as they reach, so its size is what the app covered. Uncovered pixels are
-// transparent black.
+// transparent black. An image above others lets them show through its clear pixels; no image here has half clear ones.
 function composite(placements: readonly Placement[]): Frame {
   const width = Math.max(...placements.map((p) => p.x + p.width));
   const height = Math.max(...placements.map((p) => p.y + p.height));
   const screen = Buffer.alloc(width * height * 4);
-  for (const { image, sourceX, sourceY, x, y, ...size } of [...placements].sort((a, b) => a.z - b.z)) {
+  for (const { image, sourceX, sourceY, x, y, z, ...size } of [...placements].sort((a, b) => a.z - b.z)) {
     const pixels = decode(image);
     if (pixels.length !== image.width * image.height * 4) {
       throw new Error(`an image is not ${image.width}x${image.height} RGBA sent inline: it has ${pixels.length} bytes`);
     }
     for (let row = 0; row < size.height; row++) {
       const from = ((sourceY + row) * image.width + sourceX) * 4;
-      pixels.copy(screen, ((y + row) * width + x) * 4, from, from + size.width * 4);
+      const to = ((y + row) * width + x) * 4;
+      if (z === 0) pixels.copy(screen, to, from, from + size.width * 4);
+      else for (let at = 0; at < size.width * 4; at += 4) if (pixels[from + at + 3] !== 0) pixels.copy(screen, to + at, from + at, from + at + 4);
     }
   }
   return frameOf(width, height, screen);

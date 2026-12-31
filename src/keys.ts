@@ -27,9 +27,11 @@ export const BINDINGS: readonly Binding[] = [
   { key: "]", modifier: "ctrl", command: NEWER },
 ];
 
-// While a text field has focus, a key without ctrl is typed into it, and alt+left moves its caret.
+// While a text field has focus, a key without ctrl is typed into it, and alt+left moves its caret. ctrl+shift+c copies
+// in terminals on Linux, and some pass it on, so it does not quit.
 export function commandFor({ kind, key, mods }: EngineKeyEvent, typing: boolean): Command | null {
   if (kind === "release" || mods.super || (mods.ctrl && mods.alt) || (typing && !mods.ctrl)) return null;
+  if (key === "c" && mods.shift) return null;
   const modifier = mods.ctrl ? "ctrl" : mods.alt ? "alt" : null;
   return BINDINGS.find((binding) => binding.key === key && binding.modifier === modifier)?.command ?? null;
 }
