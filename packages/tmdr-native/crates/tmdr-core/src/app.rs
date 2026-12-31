@@ -326,7 +326,10 @@ impl<'a> App<'a> {
             Awaiting::WorkerInstalled { id, call } => {
                 if !ok {
                     web.reply(call, Err(&format!("tmdr: the {id} worker's script failed: {json}")));
-                    self.close_worker(id);
+                    // Not close_worker, which answers the call too.
+                    if let Some(worker) = self.workers.remove(&id) {
+                        web.close(worker.view);
+                    }
                 } else if let Some(worker) = self.workers.get_mut(&id) {
                     worker.state = WorkerState::Ready;
                     web.reply(call, Ok("null"));
@@ -599,5 +602,22 @@ mod tests {
         app.open_worker(WorkerId(1), "mermaid", CallId(6));
         app.handle(WebEvent::Evaluated { request: asked, ok: true, json: "null".to_owned() });
         assert_eq!(app.workers[&WorkerId(1)].state, WorkerState::Loading { call: CallId(6) });
+    }
+
+    #[test]
+    fn a_worker_whose_script_fails_is_answered_once() {
+        let fake = Fake::default();
+        let mut app = App::new(fake.sys(), Mode::Preview, "/a.md");
+        app.open_worker(WorkerId(1), "mermaid", CallId(5));
+        let view = app.workers[&WorkerId(1)].view;
+        app.handle(WebEvent::NavFinished { view });
+        let request = *app.awaiting.last_key_value().unwrap().0;
+
+        app.handle(WebEvent::Evaluated { request, ok: false, json: "no".to_owned() });
+
+        let calls = fake.calls();
+        let replies: Vec<&String> = calls.iter().filter(|call| call.starts_with("reply 5")).collect();
+        assert_eq!(replies, [r#"reply 5 Err("tmdr: the 1 worker's script failed: no")"#]);
+        assert!(calls.contains(&format!("close view {}", view.0)) && app.workers.is_empty());
     }
 }

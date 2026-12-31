@@ -237,14 +237,16 @@ fn answer_call(app: &mut App<'_>, call: CallId, json: &str) -> Result<Reply, Rep
         Op::FsUnwatch => app.watches.remove(plat, WatchId(m.u64_arg(0)? as u32)),
         Op::PageEval => {
             let page = app.page.ok_or_else(no_page)?;
+            let script = m.str_arg(0)?;
             let request = app.await_reply(Awaiting::Engine(call));
-            web.eval(page, World::Isolated, Eval::Answer, &m.str_arg(0)?, request);
+            web.eval(page, World::Isolated, Eval::Answer, &script, request);
             return Ok(Reply::Later);
         }
         Op::PageLoad => {
             let page = app.page.ok_or_else(no_page)?;
+            let url = m.str_arg(0)?;
             app.hold_frames();
-            web.load_url(page, &m.str_arg(0)?);
+            web.load_url(page, &url);
         }
         Op::PageReload => {
             if let Some(page) = app.page {
@@ -280,9 +282,9 @@ fn answer_call(app: &mut App<'_>, call: CallId, json: &str) -> Result<Reply, Rep
             if w.state != WorkerState::Ready {
                 return Err(Reply::Err(format!("tmdr: worker {id} is not ready")));
             }
-            let view = w.view;
+            let (view, script) = (w.view, m.str_arg(1)?);
             let request = app.await_reply(Awaiting::Engine(call));
-            web.eval(view, World::Page, Eval::Answer, &m.str_arg(1)?, request);
+            web.eval(view, World::Page, Eval::Answer, &script, request);
             return Ok(Reply::Later);
         }
         Op::WorkerClose => app.close_worker(WorkerId(m.u64_arg(0)? as u32)),
@@ -347,6 +349,20 @@ fn answer_call(app: &mut App<'_>, call: CallId, json: &str) -> Result<Reply, Rep
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::ViewId;
+    use crate::sys::fake::Fake;
+
+    #[test]
+    fn a_call_without_its_arguments_leaves_nothing_behind() {
+        let fake = Fake::default();
+        let mut app = App::new(fake.sys(), Mode::Preview, "/a.md");
+        app.page = Some(ViewId(1));
+        for op in ["page.eval", "page.load"] {
+            answer(&mut app, CallId(1), &format!(r#"{{"op":"{op}","args":[]}}"#));
+            assert!(fake.calls().iter().all(|call| call.starts_with("reply 1 Err")), "{op}");
+            assert!(app.awaiting.is_empty() && !app.screen.held, "{op}");
+        }
+    }
 
     #[test]
     fn every_op_has_its_protocol_name_once() {
