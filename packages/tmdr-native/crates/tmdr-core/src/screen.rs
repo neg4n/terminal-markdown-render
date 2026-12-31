@@ -9,6 +9,7 @@ use crate::engine::tells::{Colors, Tell};
 use crate::frames::ahead::Ahead;
 use crate::frames::bands::Bands;
 use crate::frames::present::{Presenter, Sprite, TMUX_ACK, cell_image_id};
+use crate::split::{TmuxViewers, tmux_viewers};
 use crate::sys::plat::{SIGHUP, SIGINT, SIGTERM, SIGWINCH};
 use crate::sys::{
     Env, Errno, Eval, Fd, KeyInput, Plat, PointerInput, PointerKind, RequestId, ViewSize, Winsize, World,
@@ -191,6 +192,8 @@ pub struct Screen {
     pub parent_checked: f64,
     /// Printed after the terminal is reset, for an exit 1 the terminal caused.
     pub message: Option<&'static str>,
+    /// Who looked at this pane of tmux at the last look.
+    pub tmux_viewers: Option<TmuxViewers>,
     /// Uploads the terminal answered with an error (q=1 leaves only errors).
     pub upload_errors: u64,
     /// TMDR_PERF_LOG: one line per frame and per wheel read.
@@ -257,6 +260,7 @@ impl Screen {
             parent: 0,
             parent_checked: 0.0,
             message: None,
+            tmux_viewers: None,
             upload_errors: 0,
             perf: None,
         }
@@ -888,6 +892,7 @@ impl App<'_> {
             self.screen.term.write(self.sys.plat, &self.screen.term.tmux_queries);
         }
         if now - self.screen.parent_checked >= PARENT_CHECK_MS {
+            self.look_at_tmux();
             self.screen.parent_checked = now;
             if self.sys.plat.ppid() != self.screen.parent {
                 self.exit.get_or_insert(0);
@@ -897,6 +902,23 @@ impl App<'_> {
         self.frame(now);
         self.flush_wheel();
         self.take_ahead(now);
+    }
+
+    /// tmux drops the images of a pane that no terminal shows. When one shows it again, or another one does, the last
+    /// frame goes once more.
+    fn look_at_tmux(&mut self) {
+        let presenter = &mut self.screen.presenter;
+        if presenter.cells.is_none() || presenter.ack.is_some() {
+            return;
+        }
+        let pane = self.sys.env.var_non_empty("TMUX_PANE").unwrap_or_default();
+        let Some(viewers) = tmux_viewers(self.sys.process, &pane) else { return };
+        let before = self.screen.tmux_viewers.replace(viewers);
+        if before.is_some() && before != self.screen.tmux_viewers && !viewers.is_none() {
+            presenter.lost = true;
+            presenter.front.clear();
+            presenter.front_w = 0;
+        }
     }
 
     /// A frame is due and the pane may still get its own size.

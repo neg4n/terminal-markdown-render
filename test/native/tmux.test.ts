@@ -173,6 +173,27 @@ test.skipIf(!hasTmux)('a split in a tmux window nobody looks at draws once someb
   expect(panes()).toBe(2);
 });
 
+test.skipIf(!hasTmux)('a file saved while another tmux window is in front shows on the way back', async () => {
+  const file = document('notes.md', '# Before\n');
+  const { terminal, tmux, transmitted, transmission } = realTmux(binary(), file);
+  await transmission();
+  const { cols, rows } = DEFAULT_SETUP;
+  const shown = () => terminal.fromCells(CellGrid.fromLines(tmux('capture-pane', '-p', '-e', '-t', 'tmdr:0'), cols, rows))!.rgba;
+  const before = shown();
+
+  tmux('new-window', 'sleep 60');
+  await sleep(300);
+  fs.writeFileSync(file, '# AFTER THE SAVE, A LONGER HEADING\n');
+  await sleep(1500);
+  const sent = transmitted();
+  expect(shown().equals(before)).toBe(true);
+  tmux('select-window', '-t', 'tmdr:0');
+
+  await transmission(sent + 1);
+  // The image comes in many reads, which a check that decodes the screen holds up.
+  await expect.poll(() => shown().equals(before), { interval: 700, timeout: 8000 }).toBe(false);
+});
+
 test.skipIf(!hasTmux)('a preview beside the pane with the keys types nothing into it', async () => {
   const file = document('notes.md', '# Before\n');
   const { ready, tmux, transmission } = realTmux('cat');

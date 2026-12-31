@@ -490,6 +490,26 @@ pub fn tmux_passthrough_off(process: &dyn Process, env: &EnvView) -> bool {
     run_tool(process, "tmux", &args, None).is_ok_and(|setting| text::trim(&setting) == "off")
 }
 
+/// How many terminals show a tmux pane, and when one last attached to its session, in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TmuxViewers {
+    showing: u32,
+    attached: u64,
+}
+
+impl TmuxViewers {
+    pub fn is_none(self) -> bool {
+        self.showing == 0
+    }
+}
+
+pub fn tmux_viewers(process: &dyn Process, pane: &str) -> Option<TmuxViewers> {
+    let format = "#{window_active_clients} #{session_last_attached}";
+    let answer = run_tool(process, "tmux", &["display-message", "-p", "-t", pane, format], None).ok()?;
+    let (showing, attached) = text::trim(&answer).split_once(' ')?;
+    Some(TmuxViewers { showing: showing.parse().ok()?, attached: attached.parse().ok()? })
+}
+
 /// How often a preview in a tmux pane out of sight looks whether that has changed.
 const TMUX_LOOK_MS: u32 = 200;
 
