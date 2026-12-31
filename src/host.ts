@@ -1,3 +1,5 @@
+import "./trackpad";
+
 import path from "node:path";
 
 import { app, screen } from "@zenbu-labs/pixel/electron";
