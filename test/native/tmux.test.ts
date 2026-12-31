@@ -196,6 +196,27 @@ test.skipIf(!hasTmux)('a file saved while another tmux window is in front shows 
   await expect.poll(() => shown().equals(before), { interval: 700, timeout: 8000 }).toBe(false);
 });
 
+// tmux drops the pictures of a pane that something covers, although its window is on the screen.
+test.skipIf(!hasTmux).each([
+  { what: 'the pane beside it is zoomed', cover: ['resize-pane', '-Z', '-t', 'tmdr:0.1'], uncover: ['resize-pane', '-Z', '-t', 'tmdr:0.1'] },
+  { what: 'its pane is in copy mode', cover: ['copy-mode', '-t', 'tmdr:0.0'], uncover: ['send-keys', '-t', 'tmdr:0.0', '-X', 'cancel'] },
+])('a file saved while $what shows afterwards', async ({ cover, uncover }) => {
+  const file = document('notes.md', '# Before\n');
+  const { tmux, transmitted, transmission } = realTmux([binary(), file], ['shm']);
+  await transmission();
+  tmux('split-window', '-h', '-t', 'tmdr:0', 'sleep 60');
+  await sleep(1500);
+
+  tmux(...cover);
+  await sleep(1500);
+  fs.writeFileSync(file, '# AFTER THE SAVE, A LONGER HEADING\n');
+  await sleep(1500);
+  const sent = transmitted();
+  tmux(...uncover);
+
+  await transmission(sent + 1);
+});
+
 test.skipIf(!hasTmux)('a preview beside the pane with the keys types nothing into it', async () => {
   const file = document('notes.md', '# Before\n');
   const { ready, tmux, transmission } = realTmux(['cat'], ['shm']);

@@ -501,13 +501,23 @@ impl TmuxViewers {
     pub fn is_none(self) -> bool {
         self.showing == 0
     }
+
+    /// What tmux says for TMUX_VIEWERS. No terminal shows a pane behind a zoomed one or in a mode such as copy-mode,
+    /// although its window is on the screen.
+    fn read(answer: &str) -> Option<TmuxViewers> {
+        let words: Vec<&str> = text::trim(answer).split(' ').collect();
+        let [showing, attached, zoomed, active, modes] = words[..] else { return None };
+        let covered = zoomed == "1" && active == "0" || modes != "0";
+        Some(TmuxViewers { showing: if covered { 0 } else { showing.parse().ok()? }, attached: attached.parse().ok()? })
+    }
 }
 
+const TMUX_VIEWERS: &str =
+    "#{window_active_clients} #{session_last_attached} #{window_zoomed_flag} #{pane_active} #{pane_in_mode}";
+
 pub fn tmux_viewers(process: &dyn Process, pane: &str) -> Option<TmuxViewers> {
-    let format = "#{window_active_clients} #{session_last_attached}";
-    let answer = run_tool(process, "tmux", &["display-message", "-p", "-t", pane, format], None).ok()?;
-    let (showing, attached) = text::trim(&answer).split_once(' ')?;
-    Some(TmuxViewers { showing: showing.parse().ok()?, attached: attached.parse().ok()? })
+    let answer = run_tool(process, "tmux", &["display-message", "-p", "-t", pane, TMUX_VIEWERS], None).ok()?;
+    TmuxViewers::read(&answer)
 }
 
 /// How often a preview in a tmux pane out of sight looks whether that has changed.
@@ -544,6 +554,18 @@ mod tests {
     use super::fake::{Answer, QUOTED, answering, calls, env_of, in_a_terminal, run, said, split};
     use super::*;
     use Answer::{Fails, Killed, NotRun, Prints};
+
+    #[test]
+    fn a_covered_tmux_pane_has_no_viewers() {
+        let none = |answer: &str| TmuxViewers::read(answer).map(TmuxViewers::is_none);
+        assert_eq!(none("1 1767170000 0 0 0\n"), Some(false));
+        assert_eq!(none("0 1767170000 0 1 0\n"), Some(true));
+        // Behind a zoomed pane, zoomed itself, and in copy-mode.
+        assert_eq!(none("1 1767170000 1 0 0\n"), Some(true));
+        assert_eq!(none("1 1767170000 1 1 0\n"), Some(false));
+        assert_eq!(none("1 1767170000 0 1 1\n"), Some(true));
+        assert_eq!(none(""), None);
+    }
 
     #[test]
     fn terminals_are_recognised_in_pixels_order() {
