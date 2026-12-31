@@ -346,6 +346,25 @@ fn marker_directory(plat: &dyn Plat, env: &EnvView) -> String {
     plat.mkdtemp(&prefix).unwrap_or_else(|_| format!("{prefix}{}", plat.pid() * 7919 % 1_000_000_000))
 }
 
+/// The pane that reports the directory `marker`, looked for twice.
+fn marked_pane<'a>(
+    ghostty: &Ghostty<'_>,
+    before: &'a [GhosttyPane],
+    marker: &str,
+) -> Result<Option<&'a GhosttyPane>, CannotSplit> {
+    for attempt in 0..2 {
+        if attempt > 0 {
+            ghostty.plat.sleep_ms(120);
+        }
+        let listed = ghostty.command("list", &[])?;
+        let mut marked = listed.split('\n').rev().filter_map(ListRow::parse).filter(|row| row.dir == marker);
+        if let Some(pane) = marked.find_map(|row| before.iter().find(|pane| pane.id == row.id)) {
+            return Ok(Some(pane));
+        }
+    }
+    Ok(None)
+}
+
 /// pixel's getCurrentPane for Ghostty: the pane that reports this tty; else mark the tty with a directory through
 /// OSC 7 and look for the pane that reports that directory.
 fn ghostty_current(ghostty: &Ghostty<'_>, env: &EnvView, tty: &str, cwd: &str) -> Result<GhosttyPane, CannotSplit> {
@@ -356,23 +375,14 @@ fn ghostty_current(ghostty: &Ghostty<'_>, env: &EnvView, tty: &str, cwd: &str) -
     }
     // mapTtys([tty], before, () => cwd)
     let marker = marker_directory(plat, env);
-    let mut mapped = None;
+    let mut mapped = Ok(None);
     if set_pane_directory(plat, tty, &marker) {
-        for attempt in 0..2 {
-            if mapped.is_some() {
-                break;
-            }
-            if attempt > 0 {
-                plat.sleep_ms(120);
-            }
-            let listed = ghostty.command("list", &[])?;
-            let mut marked = listed.split('\n').rev().filter_map(ListRow::parse).filter(|row| row.dir == marker);
-            mapped = marked.find_map(|row| before.iter().find(|pane| pane.id == row.id));
-        }
-        set_pane_directory(plat, tty, mapped.map_or(cwd, |pane| &pane.dir));
+        mapped = marked_pane(ghostty, &before, &marker);
+        let own = mapped.as_ref().ok().copied().flatten();
+        set_pane_directory(plat, tty, own.map_or(cwd, |pane| &pane.dir));
     }
     let _ = plat.rmdir(&marker);
-    mapped.cloned().ok_or_else(|| {
+    mapped?.cloned().ok_or_else(|| {
         CannotSplit::new(format!(
             "could not find this pane in Ghostty — we marked {tty} and no Ghostty pane reported it back, so {tty} is not a Ghostty pane (a shell inside tmux or a remote session looks like this)"
         ))
@@ -669,6 +679,16 @@ mod tests {
         let marker = "/var/t/pixel-pane-42-332598";
         assert_eq!(message, GONE);
         assert_eq!(calls[calls.len() - 2..], [mark(marker), format!("rmdir {marker}")]);
+    }
+
+    #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "Ghostty can be scripted on macOS only")]
+    fn a_ghostty_pane_keeps_no_mark_when_the_script_fails() {
+        let before = Prints("w1\tt1\tP1\t\t\t/a\n");
+        let system = in_a_terminal(&[&PARENT[..], &[before, Fails("Error: no\n")]].concat());
+        let (message, calls) = split(&system, &GHOSTTY, Direction::Right, None);
+        assert_eq!(message, "controlling Ghostty failed: Error: no");
+        assert_eq!(calls[calls.len() - 2..], [mark("/real/."), "rmdir /var/t/pixel-pane-42-abc123".into()]);
     }
 
     #[test]
