@@ -172,3 +172,20 @@ test.skipIf(!hasTmux)('a split in a tmux window nobody looks at draws once someb
   await transmission();
   expect(panes()).toBe(2);
 });
+
+test.skipIf(!hasTmux)('a preview beside the pane with the keys types nothing into it', async () => {
+  const file = document('notes.md', '# Before\n');
+  const { ready, tmux, transmission } = realTmux('cat');
+  await ready();
+  tmux('split-window', '-h', `'${binary()}' '${file}'`);
+  await transmission();
+  tmux('select-pane', '-t', 'tmdr:0.0');
+
+  for (let save = 0; save < 3; save++) {
+    fs.appendFileSync(file, `\nLine ${save}\n`);
+    await transmission(save + 2);
+  }
+  await sleep(1000);
+
+  expect(tmux('capture-pane', '-p', '-t', 'tmdr:0.0').trim()).toBe('');
+});

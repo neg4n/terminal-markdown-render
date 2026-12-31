@@ -33,6 +33,8 @@ use crate::term::{ImageId, Medium};
 
 pub const ACK_BASE: u32 = 5000;
 pub const ACK_SPAN: u32 = 4000;
+/// The ack of a frame inside tmux, which has no id of its own.
+pub const TMUX_ACK: ImageId = ImageId(ACK_BASE + ACK_SPAN);
 /// An ack that never comes stops holding frames after this long, doubled for each miss in a row.
 pub const ACK_TIMEOUT_MS: f64 = 1500.0;
 pub const ACK_MAX_MISSES: u32 = 3;
@@ -380,13 +382,20 @@ impl Presenter {
     pub fn ask_ack(&mut self, out: &mut String) -> ImageId {
         self.next_ack = (self.next_ack + 1) % ACK_SPAN;
         let id = ImageId(ACK_BASE + self.next_ack);
-        push_apc(out, &format!("a=q,i={id},t=d,f=24,s=1,v=1;AAAA"), self.cells.is_some());
+        push_apc(out, &format!("a=q,i={id},t=d,f=24,s=1,v=1;AAAA"), false);
         id
     }
 
-    /// Ends a frame: the `a=q` query whose OK is its ack, and the end of the synchronized update.
+    /// Ends a frame: the query whose answer is its ack, and the end of the synchronized update. Inside tmux that is a
+    /// question tmux answers itself: it gives what the terminal outside answers to the pane that has the keys, where
+    /// a shell or an editor reads it as typed.
     fn finish_frame(&mut self, now: f64, out: &mut String) {
-        self.ack = Some(self.ask_ack(out));
+        self.ack = if self.cells.is_some() {
+            out.push_str("\x1b[5n");
+            Some(TMUX_ACK)
+        } else {
+            Some(self.ask_ack(out))
+        };
         self.ack_since = now;
         out.push_str("\x1b[?2026l");
         self.frames += 1;
@@ -495,7 +504,21 @@ mod tests {
 
     use super::super::bands::{Band, PlaceId};
     use super::*;
+    use crate::sys::fake::Fake;
     use crate::sim_tests::any_plat;
+
+    #[test]
+    fn inside_tmux_no_frame_asks_the_terminal_outside_for_an_answer() {
+        let plat = Fake::default();
+        let mut p = Presenter { rgba: vec![7; 4 * 96 * 4], ..Presenter::default() };
+        p.use_cells(ImageId(40));
+        let frame = FlatFrame { w: 4, h: 96, cols: 2, rows: 6, medium: Medium::Shm, resend: false };
+        let mut out = String::new();
+        p.frame(&plat, frame, 0.0, &mut out);
+        assert!(out.contains("a=T,U=1") && out.contains("q=2") && !out.contains("a=q"), "{out:?}");
+        assert!(out.ends_with("\x1b[5n\x1b[?2026l"), "{out:?}");
+        assert!(p.busy(1.0) && p.acked(&plat, TMUX_ACK) && !p.busy(1.0));
+    }
 
     #[test]
     fn placeholder_cells() {

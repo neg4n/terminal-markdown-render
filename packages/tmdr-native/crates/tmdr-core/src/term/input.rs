@@ -46,6 +46,8 @@ pub enum Input {
     Focus {
         gained: bool,
     },
+    /// The answer to CSI 5 n: everything written before it is taken.
+    Status,
     InbandSize {
         rows: u32,
         cols: u32,
@@ -322,6 +324,7 @@ fn csi(buf: &[u8], out: &mut Vec<Input>) -> Option<usize> {
         (Some(b'?'), b'c') => out.push(Input::DeviceAttrs),
         (Some(_), _) => {}
         (None, b'I') if p.is_empty() => out.push(Input::Focus { gained: true }),
+        (None, b'n') if p.get(0, 9) == 0 => out.push(Input::Status),
         (None, b'O') if p.is_empty() => out.push(Input::Focus { gained: false }),
         (None, b't') => match p.get(0, 0) {
             48 => out.push(Input::InbandSize {
