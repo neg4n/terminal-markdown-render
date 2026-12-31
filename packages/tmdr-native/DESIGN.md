@@ -260,6 +260,10 @@ frame waits up to 600 ms for the real size. The lexer and Mermaid start only whe
 does not need the engine, so `q` works while it is busy, and before its table has arrived. The page itself says when a text
 field has the focus, so that letters are typed there.
 
+**Text size.** The page's scale follows the height of the terminal's text cells, which the runtime asks for after every resize
+(`CSI 16 t`). So the page grows with the terminal's text, and keeps its size when the terminal moves to a display with another
+scale. A scale within 4% of a whole one becomes that one, because only whole scales scroll in bands.
+
 **Pointer.** Positions are divided by the scale. The runtime counts clicks (500 ms, 4 pixels) and asks the page for the
 cursor's shape, one question at a time. Losing the focus moves the pointer out of the page.
 

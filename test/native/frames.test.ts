@@ -7,6 +7,7 @@ import { CELL } from '../e2e/support/terminal.ts';
 import type { Frame } from '../e2e/support/terminal.ts';
 import type { App, StartOptions } from './harness.ts';
 import { document, sleep, start, within } from './harness.ts';
+import { inkBox } from './pixels.ts';
 
 const size = ({ width, height }: Frame) => ({ width, height });
 const pane = (cols: number, rows: number) => ({ width: cols * CELL.width, height: rows * CELL.height });
@@ -149,3 +150,18 @@ describe('a signal while the terminal reads nothing', () => {
 function ps(columns: string, ...which: readonly string[]): string {
   return spawnSync('ps', ['-o', columns, ...which], { encoding: 'utf8' }).stdout.trim();
 }
+
+test('the text of the page grows with the text of the terminal', async () => {
+  const app = start(document('notes.md', '# Notes\n'), { size: { cols: 100, rows: 40 } });
+  const before = await app.settle();
+  const height = (frame: Frame) => {
+    const ink = inkBox(frame, { left: 0, right: frame.width - 1, top: 0, bottom: frame.height - 1 })!;
+    return ink.bottom - ink.top;
+  };
+
+  // Cells half as high again, as after cmd and plus.
+  app.send(`\x1b[6;${CELL.height * 1.5};${CELL.width * 1.5}t`);
+
+  const after = await app.waitForFrame((frame) => frame.width === before.width * 1.5, 3000);
+  expect(height(after) / height(before)).toBeCloseTo(1.5, 1);
+});

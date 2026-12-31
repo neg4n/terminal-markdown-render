@@ -1195,3 +1195,30 @@ fn a_paste_whose_end_never_comes_holds_the_keys_back_for_a_second_at_most() {
     stage.pass(&mut app, 50.0);
     assert_eq!(app.exit, Some(0));
 }
+
+#[test]
+fn the_page_grows_and_shrinks_with_the_terminals_text() {
+    let stage = Stage::in_rex(OWN_SIZE);
+    let mut app = stage.started();
+    let mut scale_at = |cell: u32| {
+        stage.sim().type_now(format!("\x1b[6;{cell};2t"));
+        stage.pass(&mut app, 20.0);
+        (app.screen.scale, app.page_size.css_h)
+    };
+    assert_eq!(scale_at(16), (1.0, 160));
+    assert_eq!(scale_at(24), (1.5, 106));
+    // Moved to a display with twice the scale, where the cells are not twice as high to the pixel.
+    assert_eq!(scale_at(33), (2.0, 80));
+    assert_eq!(scale_at(16), (1.0, 160));
+}
+
+#[test]
+fn a_size_that_was_no_panes_own_says_nothing_about_the_text() {
+    let stage = Stage::in_rex(STAND_IN);
+    let mut app = stage.started();
+    stage.sim().type_now("\x1b[6;16;8t");
+    stage.pass(&mut app, 20.0);
+    stage.sim().type_now("\x1b[48;60;90;2160;1620t\x1b[6;36;18t");
+    stage.pass(&mut app, 20.0);
+    assert_eq!(app.screen.scale, 1.0);
+}

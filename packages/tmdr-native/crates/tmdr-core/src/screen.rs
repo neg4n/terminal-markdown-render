@@ -36,6 +36,8 @@ pub const FILM_MIN_MS: f64 = 50.0;
 pub const FILM_REST: f64 = 4.0;
 /// An animated image that shows the same for one round of its frames and this long has ended.
 pub const FILM_ENDED_MS: f64 = 1000.0;
+/// CSI 16 t: how many pixels a text cell has.
+const ASK_CELL_SIZE: &str = "\x1b[16t";
 pub const PARENT_CHECK_MS: f64 = 1000.0;
 /// A hold that no page.present ends lets frames through after this long, so the pane never freezes.
 pub const HOLD_MAX_MS: f64 = 3000.0;
@@ -194,6 +196,8 @@ pub struct Screen {
     pub message: Option<&'static str>,
     /// Who looked at this pane of tmux at the last look.
     pub tmux_viewers: Option<TmuxViewers>,
+    /// The height of the terminal's text cells when the page's scale was chosen, and that scale.
+    pub text: Option<(u32, f64)>,
     /// Uploads the terminal answered with an error (q=1 leaves only errors).
     pub upload_errors: u64,
     /// TMDR_PERF_LOG: one line per frame and per wheel read.
@@ -261,6 +265,7 @@ impl Screen {
             parent_checked: 0.0,
             message: None,
             tmux_viewers: None,
+            text: None,
             upload_errors: 0,
             perf: None,
         }
@@ -327,6 +332,33 @@ impl App<'_> {
         let _ = self.sys.plat.write_all(log, format!("{} {line}\n", float(self.sys.web.now_ms())).as_bytes());
     }
 
+    /// The page's text grows and shrinks with the terminal's, whose cells are now `cell_h` pixels high. That is also
+    /// right when the terminal moves to a display with another scale: its text keeps its size to the eye.
+    fn fit_text(&mut self, cell_h: u32) {
+        if cell_h == 0 {
+            return;
+        }
+        let Some((first, scale)) = self.screen.text else {
+            self.screen.text = Some((cell_h, self.screen.scale));
+            return;
+        };
+        let fitting = scale * f64::from(cell_h) / f64::from(first);
+        // Cells have whole pixels, so a display with half the scale may halve them only nearly. A whole scale is also
+        // the one that scrolls fast.
+        let whole = fitting.round();
+        let near = whole >= 1.0 && (fitting - whole).abs() <= whole * 0.04;
+        let scale = if near { whole } else { fitting }.clamp(0.5, 8.0);
+        if scale == self.screen.scale {
+            return;
+        }
+        self.screen.scale = scale;
+        self.sys.web.set_scale(scale);
+        // The pane is laid out anew, also when it has as many pixels as before.
+        self.screen.pane_w = 0;
+        self.screen.change = true;
+        self.screen.aligned = false;
+    }
+
     /// Sizes the page view to the pane: CSS size = pane pixels / scale. Only a change resizes. A pane an odd number of
     /// pixels wide keeps its last column empty: a snapshot of 2737 pixels for 1368 CSS pixels would be resampled, and
     /// its rows would be no document rows that a scroll can move.
@@ -342,6 +374,7 @@ impl App<'_> {
         if std::mem::take(&mut self.screen.stand_in) {
             // The cells of a stand-in size are nobody's.
             self.measure_scale();
+            self.screen.text = None;
         }
         self.screen.pane_w = px_w;
         self.screen.pane_h = px_h;
@@ -521,6 +554,7 @@ impl App<'_> {
             self.screen.term.size = size;
         }
         self.apply_size();
+        self.screen.term.write(self.sys.plat, ASK_CELL_SIZE);
     }
 
     fn on_input(&mut self, input: Input) {
@@ -572,10 +606,12 @@ impl App<'_> {
                 if self.screen.term.is_stream() {
                     self.screen.presenter.forget_shown();
                 }
+                self.screen.term.write(sys.plat, ASK_CELL_SIZE);
             }
             Input::CellSize { w, h } => {
                 self.screen.term.cell_w = w;
                 self.screen.term.cell_h = h;
+                self.fit_text(h);
                 self.apply_size();
             }
             Input::WindowSize { .. } => {}
