@@ -19,6 +19,11 @@ const LIMIT_MS: f64 = 60000.0;
 pub fn main(sys: Sys<'_>, args: &[String]) -> u8 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
+        // For src/native-binary.ts: exits 0 when the web engine starts on this machine, else 1. Leaves the terminal alone.
+        ["--can-draw"] => match sys.web.start() {
+            Ok(()) => 0,
+            Err(why) => cli_fail(sys.stdio, why),
+        },
         ["--smoke", ..] => match sys.web.start() {
             Ok(()) => smoke(sys.web, sys.stdio),
             Err(why) => cli_fail(sys.stdio, why),

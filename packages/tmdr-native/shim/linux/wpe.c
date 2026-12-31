@@ -1,6 +1,7 @@
 // web.h on Linux: WPE WebKit in views of a display that is only this process's memory. There is no window, so no
 // Wayland compositor and no X server is needed, and none is asked.
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -486,6 +487,8 @@ static GLogWriterOutput on_log(GLogLevelFlags level, const GLogField *fields, gs
 
 int32_t web_start(void) {
     if (!sandbox_works()) return -1;
+    // WebKit draws with it but does not link it, and Debian's package does not ask for it. It loads this by this name.
+    if (!dlopen("libGLESv2.so.2", RTLD_LAZY)) return -3;
     forget_missing_bus();
     g_log_set_writer_func(on_log, NULL, NULL);
     display = g_object_new(tmdr_display_get_type(), NULL);

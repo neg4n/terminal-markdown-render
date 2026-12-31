@@ -1,5 +1,5 @@
-//! The command line, as src/cli.ts and src/args.ts read it: node's parseArgs rules, the same usage text but for
-//! --renderer, the same error strings and exit codes.
+//! The command line, as src/cli.ts and src/args.ts read it: node's parseArgs rules, the same usage text, error
+//! strings and exit codes. The npm package's launcher reads --renderer and takes it off the command line.
 
 use crate::hostfs::{fs_realpath, fs_stat};
 use crate::sys::{Plat, Stdio};
@@ -18,6 +18,11 @@ AI agents: run terminal-markdown-render --skill to print the usage guidelines.
 Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
 heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
 the outline's filter field, q types.
+
+The system's WebKit draws the page on Apple silicon Macs with macOS 15 or later
+and on x64 Linux with WPE WebKit 2.54 or later. Chromium does everywhere else.
+--renderer native or --renderer pixel (Chromium), or TMDR_RENDERER with the same
+word, overrides that.
 ";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

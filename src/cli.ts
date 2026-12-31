@@ -34,9 +34,10 @@ Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
 heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
 the outline's filter field, q types.
 
---renderer native draws with the system's WebKit instead of Electron. It is an
-experiment, for Apple silicon Macs with macOS 15 or later and for x64 Linux with
-WPE WebKit 2.54 or later. TMDR_RENDERER=native does the same.
+The system's WebKit draws the page on Apple silicon Macs with macOS 15 or later
+and on x64 Linux with WPE WebKit 2.54 or later. Chromium does everywhere else.
+--renderer native or --renderer pixel (Chromium), or TMDR_RENDERER with the same
+word, overrides that.
 `;
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
@@ -62,14 +63,13 @@ async function main(): Promise<void> {
   const options = parseOptions(commandLine);
   const where = placement(options, process.stdout.isTTY);
   if (where.kind === "invalid") fail(where.reason);
-  // Before a pane opens, so the command to fix it reaches whoever ran this one.
-  if (!(await ensureRuntime())) process.exit(1);
   if (where.kind === "pane") {
     await openPane(options);
     return;
   }
   const images = imageProblem();
   if (images) fail(images);
+  if (!ensureRuntime()) process.exit(1);
   process.exit(await preview(options.file));
 }
 
@@ -140,6 +140,8 @@ async function openPane({ file, split, size }: Options): Promise<void> {
   if (!terminal?.split || !terminal.getCurrentPane) fail(cannotOpenPanes(terminal));
   // In the new pane this message would close with it, unread.
   if (!graphicsUnchecked() && terminal.passthroughAllowed?.() === false) fail(NO_PASSTHROUGH);
+  // Before a pane opens, so what it says reaches whoever ran this one.
+  if (!ensureRuntime()) process.exit(1);
   const tty = callerTty().path;
   const from = await terminal.getCurrentPane({ tty, cwd: process.cwd() });
   if (!from) fail(`could not work out which ${terminal.name} pane this is`);

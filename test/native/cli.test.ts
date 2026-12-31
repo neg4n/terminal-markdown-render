@@ -18,12 +18,28 @@ AI agents: run terminal-markdown-render --skill to print the usage guidelines.
 Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
 heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
 the outline's filter field, q types.
+
+The system's WebKit draws the page on Apple silicon Macs with macOS 15 or later
+and on x64 Linux with WPE WebKit 2.54 or later. Chromium does everywhere else.
+--renderer native or --renderer pixel (Chromium), or TMDR_RENDERER with the same
+word, overrides that.
 `;
 
 const failure = (message: string) => ({ status: 1, stdout: '', stderr: `terminal-markdown-render: ${message}\n` });
 
 test('-h prints the usage and exits 0', () => {
   expect(run(['-h'])).toEqual({ status: 0, stdout: USAGE, stderr: '' });
+});
+
+test('--can-draw answers by its exit code and prints nothing', () => {
+  expect(run(['--can-draw'])).toEqual({ status: 0, stdout: '', stderr: '' });
+});
+
+test.runIf(process.platform === 'linux')('--can-draw fails without bubblewrap, and says so', () => {
+  const { status, stdout, stderr } = run(['--can-draw'], ROOT, { PATH: tempDir() });
+
+  expect({ status, stdout }).toEqual({ status: 1, stdout: '' });
+  expect(stderr).toMatch(/^terminal-markdown-render: the native renderer cannot start its sandbox\.\nInstall bubblewrap/);
 });
 
 test('a missing file is reported by its absolute path', () => {

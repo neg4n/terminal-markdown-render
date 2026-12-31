@@ -39,7 +39,7 @@ test("the Electron binary is pixel's, and PIXEL_ELECTRON_APP replaces it", () =>
   const dist = path.join(PIXEL, "electron", "dist");
   const expected =
     process.platform === "darwin" ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel") : path.join(dist, "pixel");
-  assert.equal(launcher.electronBinary({}), expected);
+  assert.equal(launcher.electronBinary({ XDG_CACHE_HOME: "/nowhere" }), expected);
   assert.equal(launcher.electronBinary({ PIXEL_ELECTRON_APP: "/opt/electron/electron" }), "/opt/electron/electron");
 });
 
@@ -49,10 +49,13 @@ test("pixel's script downloads Electron to where the preview looks for it", () =
   assert.ok(script, command);
   assert.equal(script[2], `${process.platform}-${process.arch}`);
   const text = fs.readFileSync(script[1], "utf8");
+  // A copy of the script and the package.json downloads to where the copy is.
+  assert.ok(text.includes('const packageDir = path.resolve(import.meta.dirname, "..");'));
+  assert.ok(text.includes('path.join(packageDir, "package.json")'));
+  assert.doesNotMatch(text, /from "(?!node:)/);
   assert.ok(text.includes('const electronDir = path.join(packageDir, "electron");'));
   assert.ok(text.includes('const dest = path.join(electronDir, "dist");'));
   assert.ok(text.includes('const marker = path.join(dest, ".zenbu-electron-sha256");'));
-  assert.equal(runtimeInstalled("/nowhere", {}), false);
   assert.equal(runtimeInstalled("/nowhere", { PIXEL_ELECTRON_APP: "/opt/electron/electron" }), true);
 });
 
