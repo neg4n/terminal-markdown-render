@@ -90,7 +90,7 @@ bun add -g terminal-markdown-render
 
 The preview needs a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
-On an Apple silicon Mac with macOS 15 or later there is nothing else to install. On Linux, [two system packages](#linux) give you the native renderer. Without them the first preview downloads Chromium, once.
+On an Apple silicon Mac with macOS 15 or later there is nothing else to install. On Linux, [two system packages](#linux) give you the native renderer. Without them the first preview downloads Chromium, once. That download needs `unzip`.
 
 To run from a checkout:
 
@@ -207,7 +207,7 @@ require("plugins.terminal-markdown-render.rex").setup()
 rex.bind("shift+cmd+m", "terminal_markdown_render")
 ```
 
-Preview one file in a terminal first, with `terminal-markdown-render README.md`. That run sets up what a block cannot ask you for, such as a missing download. Then run `rex config reload`. There are three ways to open a file:
+Then run `rex config reload`. Where the preview draws with Chromium, open one file in a terminal first, with `terminal-markdown-render README.md`. That run downloads Chromium, which a block cannot do. There are three ways to open a file:
 
 - `shift+cmd+m`, or whichever key you bind, lists the Markdown files in the focused pane's folder and opens the one you pick.
 - **Preview Markdown File** in Rex's command palette does the same.
