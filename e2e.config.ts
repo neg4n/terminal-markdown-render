@@ -4,7 +4,7 @@ import path from 'node:path';
 import { electron } from '@e2e-dev/electron';
 import type { E2EConfig } from 'e2e';
 
-// The app runs on pixel's patched Electron, which pixel's install script downloads next to the package.
+// The app runs on pixel's patched Electron, which `pnpm electron` downloads next to pixel's package.
 const pixel = fs.realpathSync(path.join(import.meta.dirname, 'node_modules', '@zenbu-labs', 'pixel'));
 const executablePath =
   process.platform === 'darwin'
