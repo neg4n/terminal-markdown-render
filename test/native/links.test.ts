@@ -101,6 +101,25 @@ test('a click on an https link leaves the page where it is and opens the URL out
   expect(boxes(await app.settle(), BLUE)).toEqual(boxes(before, BLUE));
 });
 
+// A step to another document holds the picture until that document is ready. Within one document nothing gets ready, so
+// the picture stood still for the 3 s that end a hold nobody ends.
+test.each([
+  { older: ['o', 'ctrl'], newer: ['i', 'ctrl'], name: 'ctrl+o and ctrl+i' },
+  { older: ['left', 'alt'], newer: ['right', 'alt'], name: 'alt+left and alt+right' },
+] as const)('$name between two places of one document show at once', async ({ older, newer }) => {
+  const app = open(page('long.md', `# Top\n\n[Jump to the end](#the-end)\n\n${filler(1, 60)}\n\n## The end\n\n> [!CAUTION]\n> Reached.\n`));
+  await clickLink(app);
+  await app.waitForFrame((frame) => boxes(frame, RED).length > 0, 3000);
+  await app.settle();
+
+  app.press(older[0], [older[1]]);
+  await app.waitForFrame((frame) => boxes(frame, RED).length === 0, 1500);
+  await app.settle();
+
+  app.press(newer[0], [newer[1]]);
+  await app.waitForFrame((frame) => boxes(frame, RED).length > 0, 1500);
+});
+
 // A document is shown once it is ready: its tabs drawn and its scroll offset in place, as Chromium holds the last frame
 // until the next document paints. Before, the page WebKit kept in its page cache showed for a frame, then the same page
 // served again with a header, then the header's tabs.
