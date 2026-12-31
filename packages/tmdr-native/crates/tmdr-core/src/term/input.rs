@@ -2,8 +2,8 @@
 //! paste, in-band resize, colour reports, mode reports, and Kitty graphics replies. Pure: bytes in, inputs out.
 
 use super::keys::{
-    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME, KEY_INSERT, KEY_LEFT,
-    KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, KeyKind, MOD_ALT, MOD_CTRL, MOD_SHIFT,
+    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_F13, KEY_HOME, KEY_INSERT,
+    KEY_LEFT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, KeyKind, MOD_ALT, MOD_CTRL, MOD_SHIFT,
 };
 use super::{ImageId, Rgb};
 
@@ -93,6 +93,21 @@ pub const WHEEL_STEP: i32 = 40;
 /// Longer than this, a CSI without an end is dropped; a string sequence (OSC, APC, DCS) after `STRING_MAX`.
 const CSI_MAX: usize = 4096;
 const STRING_MAX: usize = 65536;
+/// Bytes of a paste that count. The rest is dropped.
+const PASTE_MAX: usize = 1 << 20;
+const PASTE_START: &[u8] = b"\x1b[200~";
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// How long nothing more has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quiet {
+    /// More may be on its way.
+    No,
+    /// Long enough that ESC, alone or with one more byte, was typed.
+    Short,
+    /// Long enough that the end of what is cut off never comes.
+    Long,
+}
 
 impl Input {
     /// A key press that types no text of its own.
@@ -102,43 +117,85 @@ impl Input {
 }
 
 /// Decodes complete sequences from `buf` into `out` and answers how many bytes it used. A sequence cut off at the end
-/// is left for the next read, unless `settled` (nothing more came in time), when a lone ESC is the escape key.
-pub fn decode_input(buf: &[u8], out: &mut Vec<Input>, settled: bool) -> usize {
+/// is left for the next read, unless `quiet` says that its end does not come.
+pub fn decode_input(buf: &[u8], out: &mut Vec<Input>, quiet: Quiet) -> usize {
     let mut at = 0;
     while at < buf.len() {
-        let Some(used) = decode_one(&buf[at..], out, settled) else { break };
+        let Some(used) = decode_one(&buf[at..], out, quiet) else { break };
         at += used;
     }
     at
 }
 
-/// Decodes what `buf`, which is not empty, starts with. Answers the bytes used, or none when it is cut off, as do the
-/// functions below.
-fn decode_one(buf: &[u8], out: &mut Vec<Input>, settled: bool) -> Option<usize> {
+/// Decodes what `buf`, which is not empty, starts with. Answers the bytes used, or none when it is cut off.
+fn decode_one(buf: &[u8], out: &mut Vec<Input>, quiet: Quiet) -> Option<usize> {
+    if let Some(used) = sequence(buf, out, quiet) {
+        return Some(used);
+    }
+    match (quiet, buf) {
+        (Quiet::No, _) => None,
+        (_, [0x1b]) => {
+            out.push(Input::press(KEY_ESCAPE, 0));
+            Some(1)
+        }
+        (_, [0x1b, 0x1b]) => {
+            out.push(Input::press(KEY_ESCAPE, MOD_ALT));
+            Some(2)
+        }
+        (_, [0x1b, b'[' | b']' | b'_' | b'P' | b'O']) => alt_key(buf, out),
+        // A character that is cut off.
+        (_, [first, ..]) if *first != 0x1b => Some(buf.len()),
+        (Quiet::Short, _) => None,
+        (Quiet::Long, _) => {
+            if let Some(text) = buf.strip_prefix(PASTE_START) {
+                out.push(pasted(text));
+            }
+            Some(buf.len())
+        }
+    }
+}
+
+/// `decode_one` for what is whole. The functions below also answer the bytes used, or none when `buf` is cut off.
+fn sequence(buf: &[u8], out: &mut Vec<Input>, quiet: Quiet) -> Option<usize> {
     if buf[0] != 0x1b {
         return plain_key(buf, false, out);
     }
-    let Some(next) = buf.get(1) else {
-        if !settled {
-            return None;
-        }
-        out.push(Input::press(KEY_ESCAPE, 0));
-        return Some(1);
-    };
-    match next {
+    match buf.get(1)? {
+        0x1b => esc_esc(buf, out, quiet),
         b'[' => csi(buf, out),
         b']' => string_seq(buf, StringSeq::Osc, out),
         b'_' => string_seq(buf, StringSeq::Apc, out),
         b'P' => string_seq(buf, StringSeq::Dcs, out),
-        b'O' => {
-            if let Some(code) = letter_code(*buf.get(2)?) {
+        b'O' => match letter_code(*buf.get(2)?) {
+            Some(code) => {
                 out.push(Input::press(code, 0));
+                Some(3)
             }
-            Some(3)
-        }
-        // ESC before a key: alt.
-        _ => Some(plain_key(&buf[1..], true, out)? + 1),
+            None => alt_key(buf, out),
+        },
+        _ => alt_key(buf, out),
     }
+}
+
+/// ESC before a key: alt.
+fn alt_key(buf: &[u8], out: &mut Vec<Input>) -> Option<usize> {
+    Some(plain_key(&buf[1..], true, out)? + 1)
+}
+
+/// ESC before a key that is a sequence itself is alt too. Before anything else it is the escape key.
+fn esc_esc(buf: &[u8], out: &mut Vec<Input>, quiet: Quiet) -> Option<usize> {
+    let rest = &buf[1..];
+    if matches!(rest.get(1)?, b'[' | b'O') && !rest.starts_with(PASTE_START) {
+        let mut inner = Vec::new();
+        let used = decode_one(rest, &mut inner, quiet)?;
+        if let [Input::Key { mods, .. }] = &mut inner[..] {
+            *mods |= MOD_ALT;
+            out.append(&mut inner);
+            return Some(used + 1);
+        }
+    }
+    out.push(Input::press(KEY_ESCAPE, 0));
+    Some(1)
 }
 
 /// The key a final letter names, after SS3 and in a CSI alike.
@@ -169,19 +226,19 @@ fn plain_key(buf: &[u8], alt: bool, out: &mut Vec<Input>) -> Option<usize> {
         0 => (KEY_SPACE, MOD_CTRL),
         1..32 => (u32::from(c) + 96, MOD_CTRL),
         _ => {
-            let need = match c {
-                0xF0.. => 4,
-                0xE0.. => 3,
-                0xC0.. => 2,
-                _ => 1,
+            // No character is longer than four bytes.
+            let chunk = buf[..buf.len().min(4)].utf8_chunks().next()?;
+            let Some(first) = chunk.valid().chars().next() else {
+                // A character cut short types nothing, and what follows it counts. At the end the rest may still come.
+                let bad = chunk.invalid().len();
+                let whole = bad < buf.len() || std::str::from_utf8(buf).is_err_and(|e| e.error_len().is_some());
+                return whole.then_some(bad);
             };
-            let text = String::from_utf8_lossy(buf.get(..need)?);
-            let first = text.chars().next().unwrap_or(char::REPLACEMENT_CHARACTER);
             let shift = if first.is_ascii_uppercase() { MOD_SHIFT } else { 0 };
-            let text = if alt { String::new() } else { text.into_owned() };
+            let text = if alt { String::new() } else { first.into() };
             let code = first.to_ascii_lowercase().into();
             out.push(Input::Key { code, mods: shift | alt_mod, kind: KeyKind::Press, text });
-            return Some(need);
+            return Some(first.len_utf8());
         }
     };
     out.push(Input::press(code, mods | alt_mod));
@@ -248,6 +305,10 @@ fn csi(buf: &[u8], out: &mut Vec<Input>) -> Option<usize> {
     let Some(&fin) = buf.get(last) else {
         return (last > CSI_MAX).then_some(last);
     };
+    if !matches!(fin, 0x40..=0x7E) {
+        // No final byte: ESC [ was typed, or something else cut the sequence short.
+        return if last == 2 { alt_key(buf, out) } else { Some(last) };
+    }
     let inter = buf[end..last].last();
     let used = last + 1;
     let p = Params(&buf[start..end]);
@@ -276,8 +337,9 @@ fn csi(buf: &[u8], out: &mut Vec<Input>) -> Option<usize> {
         (None, b'~') if p.get(0, 0) == 200 => return paste(buf, used, out),
         (None, b'u') => {
             let typed = p.subs(2).into_iter().flatten();
+            let Some(code) = kitty_code(p.get(0, 0)) else { return Some(used) };
             out.push(Input::Key {
-                code: kitty_code(p.get(0, 0)),
+                code,
                 mods: mods_of(p.sub(1, 0, 1)),
                 kind: kind_of(p.sub(1, 1, 1)),
                 text: typed.filter(|cp| *cp > 0).filter_map(char::from_u32).collect(),
@@ -295,13 +357,22 @@ fn csi(buf: &[u8], out: &mut Vec<Input>) -> Option<usize> {
     Some(used)
 }
 
-/// Kitty's functional key numbers, where they differ from tmdr's codes.
-fn kitty_code(code: u32) -> u32 {
-    match code {
-        57399 => '0'.into(),
+/// Kitty's number of a key as tmdr's code. None for keys the page has no use for, such as caps lock and F13.
+fn kitty_code(code: u32) -> Option<u32> {
+    const PAD_SIGNS: [u32; 5] = ['.' as u32, '/' as u32, '*' as u32, '-' as u32, '+' as u32];
+    const PAD_MOVES: [u32; 10] =
+        [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_HOME, KEY_END, KEY_INSERT, KEY_DELETE];
+    Some(match code {
+        57399..=57408 => code - 57399 + u32::from('0'),
+        57409..=57413 => PAD_SIGNS[(code - 57409) as usize],
         57414 => KEY_ENTER,
+        57415 => '='.into(),
+        57416 => ','.into(),
+        57417..=57426 => PAD_MOVES[(code - 57417) as usize],
+        KEY_INSERT..=KEY_END | KEY_F1..KEY_F13 => code,
+        57344..=63743 => return None,
         _ => code,
-    }
+    })
 }
 
 fn legacy_code(fin: u8, n: u32) -> Option<u32> {
@@ -355,10 +426,31 @@ fn sgr_mouse(p: Params<'_>, release: bool) -> Input {
 
 /// ESC [ 200 ~ text ESC [ 201 ~, where the text starts at `start`.
 fn paste(buf: &[u8], start: usize, out: &mut Vec<Input>) -> Option<usize> {
-    const END: &[u8] = b"\x1b[201~";
-    let len = buf[start..].windows(END.len()).position(|w| w == END)?;
-    out.push(Input::Paste { text: String::from_utf8_lossy(&buf[start..start + len]).into_owned() });
-    Some(start + len + END.len())
+    let len = paste_end(&buf[start..])?;
+    out.push(pasted(&buf[start..start + len]));
+    Some(start + len + PASTE_END.len())
+}
+
+fn paste_end(text: &[u8]) -> Option<usize> {
+    text.windows(PASTE_END.len()).position(|w| w == PASTE_END)
+}
+
+fn pasted(text: &[u8]) -> Input {
+    Input::Paste { text: String::from_utf8_lossy(&text[..text.len().min(PASTE_MAX)]).into_owned() }
+}
+
+/// Whether what is left of the input is a paste whose end has not come.
+fn in_paste(left: &[u8]) -> bool {
+    left.starts_with(PASTE_START)
+}
+
+/// Drops what is too much of a paste whose end has not come, but for the last bytes, which may start that end.
+pub fn shorten_paste(left: &mut Vec<u8>) {
+    let most = PASTE_START.len() + PASTE_MAX;
+    let keep = PASTE_END.len() - 1;
+    if in_paste(left) && left.len() > most + keep {
+        left.drain(most..left.len() - keep);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,12 +460,27 @@ enum StringSeq {
     Dcs,
 }
 
-/// OSC, APC and DCS: up to ST (ESC \) or, for OSC, BEL.
+impl StringSeq {
+    /// Whether an answer of the terminal can start with `c`. If not, the two bytes before it were alt with a key.
+    fn starts_with(self, c: u8) -> bool {
+        match self {
+            StringSeq::Osc => c.is_ascii_digit(),
+            StringSeq::Apc => c == b'G',
+            StringSeq::Dcs => matches!(c, b'0'..=b'9' | b'>' | b'!'),
+        }
+    }
+}
+
+/// OSC, APC and DCS: up to ST (ESC \) or, for OSC, BEL. Any other control byte ends it unheard and counts itself.
 fn string_seq(buf: &[u8], kind: StringSeq, out: &mut Vec<Input>) -> Option<usize> {
+    if !kind.starts_with(*buf.get(2)?) {
+        return alt_key(buf, out);
+    }
     for (i, c) in buf.iter().enumerate().skip(2) {
         let used = match c {
             0x07 if kind == StringSeq::Osc => i + 1,
             0x1b if *buf.get(i + 1)? == b'\\' => i + 2,
+            0..0x20 => return Some(i),
             _ => continue,
         };
         match kind {
@@ -445,9 +552,9 @@ mod tests {
     use super::*;
 
     /// Decodes `s` as one read and answers the inputs and the bytes used.
-    fn decoded(s: &[u8], settled: bool) -> (Vec<Input>, usize) {
+    fn decoded(s: &[u8], quiet: Quiet) -> (Vec<Input>, usize) {
         let mut out = Vec::new();
-        let used = decode_input(s, &mut out, settled);
+        let used = decode_input(s, &mut out, quiet);
         (out, used)
     }
 
@@ -457,7 +564,7 @@ mod tests {
         let (mut buf, mut out) = (Vec::new(), Vec::new());
         for read in reads {
             buf.extend_from_slice(read);
-            let used = decode_input(&buf, &mut out, false);
+            let used = decode_input(&buf, &mut out, Quiet::No);
             buf.drain(..used);
         }
         (out, buf)
@@ -474,7 +581,7 @@ mod tests {
     #[test]
     fn kitty_keys_with_event_types_and_text() {
         let s = b"\x1b[113u\x1b[111;5u\x1b[113;1:3u\x1b[97;2;65u\x1b[1;3D\x1b[57350;1:2u";
-        let (out, used) = decoded(s, false);
+        let (out, used) = decoded(s, Quiet::No);
         assert_eq!(used, 52);
         assert_eq!(
             out,
@@ -491,7 +598,7 @@ mod tests {
 
     #[test]
     fn legacy_bytes() {
-        let (out, used) = decoded("q\u{3}Qé\r".as_bytes(), false);
+        let (out, used) = decoded("q\u{3}Qé\r".as_bytes(), Quiet::No);
         assert_eq!(used, 6);
         assert_eq!(
             out,
@@ -507,9 +614,134 @@ mod tests {
 
     #[test]
     fn a_cut_sequence_waits_and_a_lone_esc_is_escape_when_nothing_follows() {
-        assert_eq!(decoded(b"a\x1b[11", false), (vec![key(97, 0, KeyKind::Press, "a")], 1));
-        assert_eq!(decoded(b"\x1b", false), (vec![], 0));
-        assert_eq!(decoded(b"\x1b", true), (vec![key(27, 0, KeyKind::Press, "")], 1));
+        assert_eq!(decoded(b"a\x1b[11", Quiet::No), (vec![key(97, 0, KeyKind::Press, "a")], 1));
+        assert_eq!(decoded(b"\x1b", Quiet::No), (vec![], 0));
+        assert_eq!(decoded(b"\x1b", Quiet::Short), (vec![key(27, 0, KeyKind::Press, "")], 1));
+    }
+
+    fn typed(c: char) -> Input {
+        key(c.into(), 0, KeyKind::Press, c.encode_utf8(&mut [0; 4]))
+    }
+
+    fn alt(code: u32) -> Input {
+        key(code, MOD_ALT, KeyKind::Press, "")
+    }
+
+    #[test]
+    fn a_second_esc_before_a_key_is_alt() {
+        assert_eq!(decoded(b"\x1b\x1b[A", Quiet::No), (vec![alt(KEY_UP)], 4));
+        assert_eq!(decoded(b"\x1b\x1b[1;5D", Quiet::No).0, [key(KEY_LEFT, MOD_ALT | MOD_CTRL, KeyKind::Press, "")]);
+        assert_eq!(decoded(b"\x1b\x1bOB", Quiet::No).0, [alt(KEY_DOWN)]);
+        assert_eq!(decoded(b"\x1b\x1b[", Quiet::No), (vec![], 0));
+        assert_eq!(decoded(b"\x1b\x1b", Quiet::Short), (vec![alt(KEY_ESCAPE)], 2));
+        let escape = key(KEY_ESCAPE, 0, KeyKind::Press, "");
+        // Escape just before something the terminal sent by itself.
+        assert_eq!(decoded(b"\x1b\x1b[I", Quiet::No).0, [escape.clone(), Input::Focus { gained: true }]);
+        let reply = Input::ImageReply { id: ImageId(9), ok: true };
+        assert_eq!(decoded(b"\x1b\x1b_Gi=9;OK\x1b\\", Quiet::No).0, [escape, reply]);
+    }
+
+    #[test]
+    fn alt_with_a_key_that_could_start_a_sequence_takes_no_other_key_along() {
+        for (c, mods) in [('[', 0), (']', 0), ('_', 0), ('P', MOD_SHIFT), ('O', MOD_SHIFT)] {
+            let pressed = [0x1b, c as u8];
+            let alt = key(c.to_ascii_lowercase().into(), MOD_ALT | mods, KeyKind::Press, "");
+            assert_eq!(decoded(&pressed, Quiet::No), (vec![], 0), "alt+{c}");
+            assert_eq!(decoded(&pressed, Quiet::Short), (vec![alt.clone()], 2), "alt+{c}");
+            // Enter and the arrow are in no reply of a terminal.
+            assert_eq!(
+                decoded(&[&pressed, b"\r\x1b[A".as_slice()].concat(), Quiet::No).0,
+                [alt.clone(), key(KEY_ENTER, 0, KeyKind::Press, ""), key(KEY_UP, 0, KeyKind::Press, "")],
+                "alt+{c}"
+            );
+            if c != '[' {
+                assert_eq!(decoded(&[&pressed, b"q".as_slice()].concat(), Quiet::No).0, [alt, typed('q')], "alt+{c}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sequence_that_another_one_or_a_control_key_cuts_short_is_dropped() {
+        let up = key(KEY_UP, 0, KeyKind::Press, "");
+        let ctrl_c = key('c'.into(), MOD_CTRL, KeyKind::Press, "");
+        for cut in ["\x1b[1;", "\x1b]11;rgb", "\x1b_Gi=9", "\x1bP1+r"] {
+            assert_eq!(
+                decoded(format!("{cut}\x1b[A\x03").as_bytes(), Quiet::No).0,
+                [up.clone(), ctrl_c.clone()],
+                "{cut:?}"
+            );
+            assert_eq!(decoded(cut.as_bytes(), Quiet::Short), (vec![], 0), "{cut:?}");
+            assert_eq!(decoded(cut.as_bytes(), Quiet::Long), (vec![], cut.len()), "{cut:?}");
+        }
+    }
+
+    #[test]
+    fn a_character_cut_short_takes_no_other_byte_along() {
+        assert_eq!(decoded(b"\xe2\x82a", Quiet::No), (vec![typed('a')], 3));
+        assert_eq!(decoded(b"\xe2a\x82b\xff", Quiet::No), (vec![typed('a'), typed('b')], 5));
+        assert_eq!(decoded(b"\x1b\xc3z", Quiet::No).0, [typed('z')]);
+        assert_eq!(decoded(b"\xe2\x82", Quiet::No), (vec![], 0));
+        assert_eq!(decoded(b"\xe2\x82", Quiet::Short), (vec![], 2));
+        assert_eq!(decoded("\x1bé€".as_bytes(), Quiet::No).0, [alt('é'.into()), typed('€')]);
+    }
+
+    #[test]
+    fn a_paste_without_an_end_goes_through_when_nothing_more_comes() {
+        let cut = b"\x1b[200~ab";
+        assert_eq!(decoded(cut, Quiet::No), (vec![], 0));
+        assert_eq!(decoded(cut, Quiet::Short), (vec![], 0));
+        assert_eq!(decoded(cut, Quiet::Long), (vec![Input::Paste { text: "ab".to_owned() }], cut.len()));
+    }
+
+    #[test]
+    fn of_a_paste_that_is_too_long_the_start_is_kept_and_nothing_is_typed() {
+        let mut buf = PASTE_START.to_vec();
+        let mut out = Vec::new();
+        for _ in 0..40 {
+            buf.extend_from_slice(&[b'q'; 65536]);
+            assert_eq!(decode_input(&buf, &mut out, Quiet::No), 0);
+            shorten_paste(&mut buf);
+            assert!(buf.len() < PASTE_MAX + 100, "{}", buf.len());
+        }
+        for end in [b"q\x1b[20".as_slice(), b"1~x"] {
+            buf.extend_from_slice(end);
+            let used = decode_input(&buf, &mut out, Quiet::No);
+            buf.drain(..used);
+            shorten_paste(&mut buf);
+        }
+        assert_eq!(out, [Input::Paste { text: "q".repeat(PASTE_MAX) }, typed('x')]);
+    }
+
+    #[test]
+    fn the_number_pad() {
+        let digits = (0..10).map(|n| (57399 + n, u32::from('0') + n));
+        let signs = ".\u{2f}*-+".chars().zip(57409..).map(|(c, code)| (code, u32::from(c)));
+        let moves = [
+            KEY_LEFT,
+            KEY_RIGHT,
+            KEY_UP,
+            KEY_DOWN,
+            KEY_PAGE_UP,
+            KEY_PAGE_DOWN,
+            KEY_HOME,
+            KEY_END,
+            KEY_INSERT,
+            KEY_DELETE,
+        ];
+        let rest = [(57414, KEY_ENTER), (57415, '='.into()), (57416, ','.into())];
+        for (sent, code) in digits.chain(signs).chain(rest).chain((57417..).zip(moves)) {
+            // With num lock on, which is no modifier here.
+            assert_eq!(
+                decoded(format!("\x1b[{sent};129u").as_bytes(), Quiet::No).0,
+                [key(code, 0, KeyKind::Press, "")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_the_page_has_no_use_for_types_nothing() {
+        // Caps lock, F13, volume up.
+        assert_eq!(decoded(b"\x1b[57358u\x1b[57376u\x1b[57439u", Quiet::No).0, []);
     }
 
     #[test]
@@ -517,7 +749,7 @@ mod tests {
         let s = b"\x1b[<0;10;20M\x1b[<0;10;20m\x1b[<35;5;6M\x1b[<32;7;8M\x1b[<65;3;4M\x1b[<64;3;4M\x1b[<20;1;1M";
         let wheel = |dy| Input::Wheel { x: 2, y: 3, dx: 0, dy, mods: 0, pixels: false };
         assert_eq!(
-            decoded(s, false).0,
+            decoded(s, Quiet::No).0,
             [
                 mouse(MouseKind::Press, 9, 19, 0),
                 mouse(MouseKind::Release, 9, 19, 0),
@@ -533,7 +765,7 @@ mod tests {
     #[test]
     fn replies_colours_sizes_modes_graphics_da1_focus_paste() {
         let s = b"\x1b]11;rgb:0d0d/1111/1717\x1b\\\x1b]10;rgb:e6/ed/f3\x07\x1b]4;3;rgb:cdcd/cdcd/0000\x1b\\\x1b_Gi=4207;OK\x1b\\\x1b_Gi=9;ENOENT:x\x1b\\\x1b[?2031;2$y\x1b[48;40;100;1600;1800t\x1b[6;32;16t\x1b[?997;1n\x1b[?62;22c\x1b[I\x1b[200~a\nb\x1b[201~";
-        let (out, used) = decoded(s, false);
+        let (out, used) = decoded(s, Quiet::No);
         assert_eq!(used, s.len());
         assert_eq!(
             out,
@@ -572,7 +804,7 @@ mod tests {
 
     #[test]
     fn rexs_palette_reply_whole_and_cut_into_two_reads_at_every_byte() {
-        let (whole, used) = decoded(REX_PALETTE_REPLY, false);
+        let (whole, used) = decoded(REX_PALETTE_REPLY, Quiet::No);
         assert_eq!(used, REX_PALETTE_REPLY.len());
         let palette = palette_of(&whole);
         assert_eq!(palette[12], Some(Rgb(0x7aa6da)));
@@ -607,11 +839,11 @@ mod tests {
     #[test]
     fn a_sequence_without_an_end_is_dropped_at_its_limit() {
         let csi = |digits| [b"\x1b[".as_slice(), &vec![b'1'; digits]].concat();
-        assert_eq!(decoded(&csi(4094), false), (vec![], 0));
-        assert_eq!(decoded(&csi(4095), false), (vec![], 4097));
-        let osc = |len| [b"\x1b]".as_slice(), &vec![b'x'; len]].concat();
-        assert_eq!(decoded(&osc(65534), false), (vec![], 0));
-        assert_eq!(decoded(&osc(65535), false), (vec![], 65537));
+        assert_eq!(decoded(&csi(4094), Quiet::No), (vec![], 0));
+        assert_eq!(decoded(&csi(4095), Quiet::No), (vec![], 4097));
+        let osc = |len| [b"\x1b]".as_slice(), &vec![b'1'; len]].concat();
+        assert_eq!(decoded(&osc(65534), Quiet::No), (vec![], 0));
+        assert_eq!(decoded(&osc(65535), Quiet::No), (vec![], 65537));
     }
 
     /// Input with sequences in it, whole and cut off, between any bytes at all.
@@ -632,27 +864,31 @@ mod tests {
         proptest::collection::vec(piece, 0..8).prop_map(|pieces| pieces.concat())
     }
 
+    fn quiet() -> impl Strategy<Value = Quiet> {
+        prop_oneof![Just(Quiet::No), Just(Quiet::Short), Just(Quiet::Long)]
+    }
+
     proptest! {
         #[test]
         fn input_cut_in_two_decodes_as_in_one_read(bytes in input_bytes(), cut in any::<prop::sample::Index>()) {
-            let (whole, used) = decoded(&bytes, false);
+            let (whole, used) = decoded(&bytes, Quiet::No);
             let (head, tail) = bytes.split_at(cut.index(bytes.len() + 1));
             prop_assert_eq!(decoded_in_reads([head, tail]), (whole, bytes[used..].to_vec()));
         }
 
         #[test]
-        fn any_bytes_decode(bytes in proptest::collection::vec(any::<u8>(), 0..200), settled: bool) {
-            prop_assert!(decoded(&bytes, settled).1 <= bytes.len());
+        fn any_bytes_decode(bytes in proptest::collection::vec(any::<u8>(), 0..200), quiet in quiet()) {
+            prop_assert!(decoded(&bytes, quiet).1 <= bytes.len());
         }
 
         #[test]
         fn any_bytes_after_the_start_of_a_sequence_decode(
             lead in "\x1b(\\[[<?]?|\\]|_G|P|O|\\[200~)",
             bytes in proptest::collection::vec(any::<u8>(), 0..60),
-            settled: bool,
+            quiet in quiet(),
         ) {
             let bytes = [lead.as_bytes(), &bytes].concat();
-            prop_assert!(decoded(&bytes, settled).1 <= bytes.len());
+            prop_assert!(decoded(&bytes, quiet).1 <= bytes.len());
         }
     }
 }

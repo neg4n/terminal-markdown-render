@@ -3,7 +3,7 @@
 
 use std::fmt::{self, Write as _};
 
-use super::input::{Input, decode_input};
+use super::input::{Input, Quiet, decode_input, shorten_paste};
 use super::{ImageId, Medium};
 use crate::engine::tells::Colors;
 use crate::frames::present::{cell_image_id, cells_reset};
@@ -311,11 +311,12 @@ impl Terminal {
         }
     }
 
-    /// Decodes what is complete; `settled` treats a cut-off sequence (a lone ESC) as typed.
-    pub fn decode(&mut self, settled: bool) -> Vec<Input> {
+    /// Decodes what is complete, and what is cut off when it has been `quiet` for long enough.
+    pub fn decode(&mut self, quiet: Quiet) -> Vec<Input> {
         let mut out = Vec::new();
-        let used = decode_input(&self.input, &mut out, settled);
+        let used = decode_input(&self.input, &mut out, quiet);
         self.input.drain(..used);
+        shorten_paste(&mut self.input);
         out
     }
 
@@ -494,9 +495,9 @@ mod tests {
         let mut term = entered(&fake);
         fake.reads.borrow_mut().extend([Ok(b"\x1b[".to_vec()), Err(Errno::EINTR), Ok(b"I".to_vec())]);
         assert!(term.read_all(&fake, 1.0));
-        assert_eq!(term.decode(false), []);
+        assert_eq!(term.decode(Quiet::No), []);
         assert!(term.read_all(&fake, 2.0));
-        assert_eq!(term.decode(false), [Input::Focus { gained: true }]);
+        assert_eq!(term.decode(Quiet::No), [Input::Focus { gained: true }]);
         assert_eq!((term.input.as_slice(), term.last_read), (b"".as_slice(), 2.0));
         fake.reads.borrow_mut().push_back(Ok(vec![]));
         assert!(!term.read_all(&fake, 3.0));

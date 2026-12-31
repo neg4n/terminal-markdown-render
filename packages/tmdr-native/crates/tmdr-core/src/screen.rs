@@ -13,7 +13,7 @@ use crate::sys::plat::{SIGHUP, SIGINT, SIGTERM, SIGWINCH};
 use crate::sys::{
     Env, Errno, Eval, Fd, KeyInput, Plat, PointerInput, PointerKind, RequestId, ViewSize, Winsize, World,
 };
-use crate::term::input::{Input, MouseKind};
+use crate::term::input::{Input, MouseKind, Quiet};
 use crate::term::keys::{KeyKind, MOD_ALT, MOD_CTRL, MOD_SUPER, Verdict};
 use crate::term::session::{
     FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID, Terminal,
@@ -40,8 +40,10 @@ pub const PARENT_CHECK_MS: f64 = 1000.0;
 pub const HOLD_MAX_MS: f64 = 3000.0;
 /// A new Rex pane has a stand-in size until a window takes it: the first frame waits this long for its own.
 pub const SIZE_WAIT_MS: f64 = 600.0;
-/// A sequence cut off for this long is what was typed (a lone ESC).
+/// ESC, alone or with one more byte, was typed when nothing more came for this long.
 pub const INPUT_SETTLE_MS: f64 = 50.0;
+/// The end of anything longer, such as a paste, does not come any more after this long.
+pub const INPUT_GIVE_UP_MS: f64 = 1000.0;
 
 /// Rows [y0, y1) in CSS pixels; none when y1 <= y0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -497,11 +499,11 @@ impl App<'_> {
             self.exit.get_or_insert(0);
             return;
         }
-        self.decode_terminal(false);
+        self.decode_terminal(Quiet::No);
     }
 
-    fn decode_terminal(&mut self, settled: bool) {
-        for input in self.screen.term.decode(settled) {
+    fn decode_terminal(&mut self, quiet: Quiet) {
+        for input in self.screen.term.decode(quiet) {
             self.on_input(input);
         }
         self.send_wheel();
@@ -866,8 +868,9 @@ impl App<'_> {
         }
         self.screen.told_wheel = false;
         let term = &self.screen.term;
-        if !term.input.is_empty() && now - term.last_read >= INPUT_SETTLE_MS && !term.owes_replies(now) {
-            self.decode_terminal(true);
+        let quiet_ms = now - term.last_read;
+        if !term.input.is_empty() && quiet_ms >= INPUT_SETTLE_MS && !term.owes_replies(now) {
+            self.decode_terminal(if quiet_ms >= INPUT_GIVE_UP_MS { Quiet::Long } else { Quiet::Short });
         }
         let term = &self.screen.term;
         if term.probe == Probe::Waiting && now - term.probe_started > PROBE_TIMEOUT_MS {

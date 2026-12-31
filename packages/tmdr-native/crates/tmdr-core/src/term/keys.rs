@@ -22,6 +22,8 @@ pub const KEY_PAGE_DOWN: u32 = 57355;
 pub const KEY_HOME: u32 = 57356;
 pub const KEY_END: u32 = 57357;
 pub const KEY_F1: u32 = 57364;
+/// The first function key that has no code here.
+pub const KEY_F13: u32 = KEY_F1 + 12;
 
 /// Bits of a modifier set.
 pub const MOD_SHIFT: u8 = 1;
