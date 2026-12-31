@@ -13,7 +13,7 @@ use std::io::ErrorKind;
 
 use crate::cli::Direction;
 use crate::engine::json::{BadJson, Json, JsonKind, jnum, jstr};
-use crate::sys::{Assets, Env, Exit, Plat, Process};
+use crate::sys::{Assets, Env, Exit, Plat, Process, Stdio};
 use crate::term::session::TMUX_MESSAGE;
 use crate::text;
 
@@ -490,6 +490,35 @@ pub fn tmux_passthrough_off(process: &dyn Process, env: &EnvView) -> bool {
     run_tool(process, "tmux", &args, None).is_ok_and(|setting| text::trim(&setting) == "off")
 }
 
+/// How often a preview in a tmux pane out of sight looks whether that has changed.
+const TMUX_LOOK_MS: u32 = 200;
+
+/// Waits until the keys typed in some terminal go to this tmux pane. Before that no terminal can say whether it shows
+/// images: tmux drops the question of a pane out of sight, or with `allow-passthrough all` passes it on and gives the
+/// answer to the pane that has the keys. A tmux that does not say counts as on this pane.
+pub fn wait_for_tmux_pane(plat: &dyn Plat, process: &dyn Process, stdio: &dyn Stdio, env: &EnvView) {
+    if !env.set("TMUX") || !env.set("TMUX_PANE") {
+        return;
+    }
+    let format = "#{window_active_clients} #{pane_active}";
+    let args = ["display-message", "-p", "-t", env.get("TMUX_PANE"), format];
+    let mut told = false;
+    loop {
+        let answer = run_tool(process, "tmux", &args, None).unwrap_or_default();
+        match text::trim(&answer).split_once(' ') {
+            Some(("0", _)) => {}
+            Some((_, "0")) => {
+                if !told {
+                    stdio.print_err("terminal-markdown-render: the preview starts when you select this pane");
+                }
+                told = true;
+            }
+            _ => return,
+        }
+        plat.sleep_ms(TMUX_LOOK_MS);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::fake::{Answer, QUOTED, answering, calls, env_of, in_a_terminal, run, said, split};
@@ -746,5 +775,26 @@ mod tests {
                 run("tmux", &["show-options", "-Apv", "allow-passthrough"]),
             ]
         );
+    }
+
+    #[test]
+    fn a_preview_in_tmux_waits_until_its_pane_has_the_keys() {
+        let look = run("tmux", &["display-message", "-p", "-t", "%3", "#{window_active_clients} #{pane_active}"]);
+        let sleep = "sleep_ms 200".to_owned();
+        let waits = |answers: &[Answer<'_>], env: &[(&str, &str)]| {
+            let system = answering(answers);
+            wait_for_tmux_pane(&system, &system, &system, &env_of(env));
+            calls(&system)
+        };
+        assert_eq!(waits(&[Prints("1 1\n")], &TMUX), std::slice::from_ref(&look));
+        let hidden = waits(&[Prints("0 1\n"), Prints("0 0\n"), Prints("2 1\n")], &TMUX);
+        assert_eq!(hidden, [&look, &sleep, &look, &sleep, &look].map(String::clone));
+        let beside = waits(&[Prints("1 0\n"), Prints("1 0\n"), Prints("1 1\n")], &TMUX);
+        assert_eq!(beside.iter().filter(|call| call.contains("when you select this pane")).count(), 1);
+        // A tmux before 3.1 does not know the first name.
+        for unsaid in [Prints(" 1\n"), Prints(""), Fails("no server"), NotRun(ErrorKind::NotFound)] {
+            assert_eq!(waits(&[unsaid], &TMUX), std::slice::from_ref(&look), "{unsaid:?}");
+        }
+        assert_eq!(waits(&[], &[]), [""; 0]);
     }
 }

@@ -880,6 +880,10 @@ impl App<'_> {
                 self.colors_answered();
             }
         }
+        if self.screen.term.asks_again_in(now).is_some_and(|wait| wait <= 0.0) {
+            self.screen.term.tmux_asked = now;
+            self.screen.term.write(self.sys.plat, &self.screen.term.tmux_queries);
+        }
         if now - self.screen.parent_checked >= PARENT_CHECK_MS {
             self.screen.parent_checked = now;
             if self.sys.plat.ppid() != self.screen.parent {
@@ -909,6 +913,9 @@ impl App<'_> {
         }
         if screen.term.probe == Probe::Waiting {
             wait = wait.min(PROBE_TIMEOUT_MS - (now - screen.term.probe_started));
+        }
+        if let Some(due) = screen.term.asks_again_in(now) {
+            wait = wait.min(due);
         }
         if screen.held {
             wait = wait.min(HOLD_MAX_MS - (now - screen.held_since) + 1.0);

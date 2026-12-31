@@ -91,19 +91,21 @@ const hasTmux = spawnSync('tmux', ['-V']).status === 0;
 
 // A real tmux between the app and the fake terminal: tmux takes the passthrough off and hands the graphics commands
 // to the terminal outside, and keeps the placeholder cells as text, which `capture-pane` reads back.
-test.skipIf(!hasTmux)('in a real tmux the cells it keeps show the page', async () => {
+function realTmux(...command: string[]) {
   const dir = tempDir();
-  const file = document('notes.md', '# Notes\n\nSome text under a heading.\n');
-  const socket = `tmdr-test-${process.pid}`;
+  const socket = path.join(dir, 'tmux');
   const config = path.join(dir, 'tmux.conf');
   fs.writeFileSync(config, 'set -g allow-passthrough on\nset -g status off\n');
-  const tmux = (...args: string[]) => spawnSync('tmux', ['-L', socket, ...args], { encoding: 'utf8' });
-  onTestFinished(() => void tmux('kill-server'));
+  const tmux = (...args: string[]) => {
+    const { stdout, stderr } = spawnSync('tmux', ['-S', socket, ...args], { encoding: 'utf8' });
+    expect(stderr, args.join(' ')).toBe('');
+    return stdout;
+  };
 
   const { cols, rows } = DEFAULT_SETUP;
   const raw: string[] = [];
   let code: number | undefined;
-  const pty = spawn('tmux', ['-L', socket, '-f', config, 'new-session', '-s', 'tmdr', '-x', `${cols}`, '-y', `${rows}`, binary(), file], {
+  const pty = spawn('tmux', ['-S', socket, '-f', config, 'new-session', '-s', 'tmdr', '-x', `${cols}`, '-y', `${rows}`, ...command], {
     cols,
     rows,
     cwd: dir,
@@ -122,24 +124,51 @@ test.skipIf(!hasTmux)('in a real tmux the cells it keeps show the page', async (
   });
   pty.onExit(({ exitCode }) => (code = exitCode));
   onTestFinished(() => {
+    spawnSync('tmux', ['-S', socket, 'kill-server']);
     if (code === undefined) pty.kill('SIGKILL');
   });
 
   // tmux hands the transmission to the terminal outside without the passthrough around it.
-  const transmitted = () => /\x1b_G[^;\x1b]*a=T[^;\x1b]*U=1/.test(raw.join(''));
-  for (let waited = 0; !transmitted(); waited += 50) {
-    if (waited > 10_000 || code !== undefined) throw new Error(`no transmission came through tmux: ${JSON.stringify(raw.join('').slice(-400))}`);
-    await sleep(50);
-  }
-  await sleep(500);
+  const transmitted = () => (raw.join('').match(/\x1b_G[^;\x1b]*a=T[^;\x1b]*U=1/g) ?? []).length;
+  const transmission = async (count = 1) => {
+    for (let waited = 0; transmitted() < count; waited += 50) {
+      if (waited > 10_000 || code !== undefined) throw new Error(`no transmission came through tmux: ${JSON.stringify(raw.join('').slice(-400))}`);
+      await sleep(50);
+    }
+    await sleep(500);
+  };
+  const ready = () => expect.poll(() => spawnSync('tmux', ['-S', socket, 'has-session']).status, { timeout: 5000 }).toBe(0);
+  return { terminal, ready, tmux, transmitted, transmission };
+}
+
+test.skipIf(!hasTmux)('in a real tmux the cells it keeps show the page', async () => {
+  const { terminal, tmux, transmission } = realTmux(binary(), document('notes.md', '# Notes\n\nSome text under a heading.\n'));
+  const { cols, rows } = DEFAULT_SETUP;
+  await transmission();
 
   const captured = tmux('capture-pane', '-p', '-e', '-t', 'tmdr');
-  expect(captured.stderr).toBe('');
-  const frame = terminal.fromCells(CellGrid.fromLines(captured.stdout, cols, rows));
+  const frame = terminal.fromCells(CellGrid.fromLines(captured, cols, rows));
   expect(frame && size(frame)).toEqual(pane(cols, rows));
   expect(brightness(frame!)).toBeLessThan(50);
   // The heading is ink on the dark page.
   let ink = 0;
   for (let y = 0; y < 200; y++) for (let x = 0; x < 400; x++) if ((frame!.pixel(x, y)[0] ?? 0) > 150) ink++;
   expect(ink).toBeGreaterThan(200);
+});
+
+test.skipIf(!hasTmux)('a split in a tmux window nobody looks at draws once somebody does', async () => {
+  const { ready, tmux, transmitted, transmission } = realTmux('sh');
+  await ready();
+  tmux('new-window', '-d', `'${binary()}' '${document('notes.md', '# Notes\n')}' --split right; sleep 60`);
+  const panes = () => tmux('list-panes', '-t', 'tmdr:1').trim().split('\n').length;
+  await expect.poll(panes, { timeout: 2000 }).toBe(2);
+  // Longer than a terminal without graphics is waited for.
+  await sleep(3000);
+  expect(panes()).toBe(2);
+  expect(transmitted()).toBe(0);
+
+  tmux('select-window', '-t', 'tmdr:1');
+
+  await transmission();
+  expect(panes()).toBe(2);
 });

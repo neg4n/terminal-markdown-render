@@ -171,8 +171,6 @@ Each npm package has the licence of tmdr, `THIRD-PARTY-NOTICES.md` for the npm p
   announced that its next release removes the `surface` commands that `--split` uses.
 - `--split` differs from the Node CLI, where pixel's commands do the wrong thing: `--size` in WezTerm, in kitty for left and up, and in
   herdr for right and down, and in kitty the window to split when another one has the focus.
-- In tmux, a preview that `--split` opens in a window you are not looking at closes again at once, without a word. The Node CLI does
-  the same. The cause is not known; `allow-passthrough all` does not help.
 - In kitty, `--split` puts the pane on the asked side only when `enabled_layouts` has `splits`, as it does by default.
 - When a terminal's command line answers something that is not JSON, the message names the problem but not always
   the same way JavaScript's `JSON.parse` does, and a missing field reads as empty where JavaScript would throw.

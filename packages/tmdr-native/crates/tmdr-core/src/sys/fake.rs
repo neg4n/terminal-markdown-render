@@ -328,8 +328,11 @@ impl Process for Fake {
 }
 
 impl Stdio for Fake {
+    fn print_err(&self, line: &str) {
+        self.called(format!("print_err {line}"));
+    }
+
     unused! {
         fn print_out(&self, _: &str);
-        fn print_err(&self, _: &str);
     }
 }
