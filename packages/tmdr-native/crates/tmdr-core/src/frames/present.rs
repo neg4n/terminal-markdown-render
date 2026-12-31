@@ -144,7 +144,7 @@ pub struct BandFrame<'a> {
     /// The upload; its width is the placements' too.
     pub image: Pixels<'a>,
     pub cmds: &'a [Cmd],
-    /// Placed above the bands, after an upload from `sprite_rgba` when `sprite_new`.
+    /// Placed above the bands in every frame, after an upload from `sprite_rgba` when `sprite_new`.
     pub sprite: Sprite,
     pub sprite_new: bool,
     pub sprite_rgba: &'a [u8],
@@ -154,6 +154,21 @@ pub struct BandFrame<'a> {
     pub cell_h: u32,
     pub medium: Medium,
     pub resend: bool,
+}
+
+/// The sprite's pixels with clear ones left of it and above it, so that the image begins at the corner of a cell, and
+/// its size. WezTerm paints cell by cell: what an offset pushes into the next cell row goes under that row's bands.
+fn from_whole_cell(sprite: Sprite, rgba: &[u8], cell_w: u32, cell_h: u32) -> (Vec<u8>, u32, u32) {
+    let (left, above) = (sprite.x0 % cell_w, sprite.y0 % cell_h);
+    let row_len = (sprite.x1 - sprite.x0) as usize * 4;
+    let w = left + sprite.x1 - sprite.x0;
+    let h = above + sprite.y1 - sprite.y0;
+    let mut out = vec![0; w as usize * h as usize * 4];
+    let rows = out.chunks_exact_mut(w as usize * 4).skip(above as usize);
+    for (to, from) in rows.zip(rgba.chunks_exact(row_len)) {
+        to[left as usize * 4..].copy_from_slice(from);
+    }
+    (out, w, h)
 }
 
 /// The hash of each row of a `w` x `h` RGBA image (shim/frame.c).
@@ -447,6 +462,13 @@ impl Presenter {
         let cell_w = frame.cell_w.max(1);
         let cell_h = frame.cell_h.max(1);
         let mut places = 0;
+        // The sprite goes before any band comes, as the old bands do (Bands::commit).
+        if let Some(old) = frame.sprite_free {
+            push_free(out, old);
+        }
+        if let Some(id) = sprite.id.filter(|_| !frame.sprite_new) {
+            let _ = write!(out, "\x1b_Ga=d,d=i,i={id},p=1,q=2\x1b\\");
+        }
         for cmd in cmds {
             match cmd {
                 Cmd::Unplace { img, place } => {
@@ -469,22 +491,15 @@ impl Presenter {
                 }
             }
         }
-        if let Some(id) = sprite.id.filter(|_| frame.sprite_new) {
-            let pixels = Pixels { rgba: frame.sprite_rgba, w: sprite.x1 - sprite.x0, h: sprite.y1 - sprite.y0 };
-            let head = format!("a=t,f=32,s={},v={},i={id},q=1", pixels.w, pixels.h);
-            self.transmit(plat, pixels, &head, Medium::Direct, out);
-            let _ = write!(
-                out,
-                "\x1b[{};{}H\x1b_Ga=p,i={id},p=1,X={},Y={},z=1,C=1,q=2\x1b\\",
-                sprite.y0 / cell_h + 1,
-                sprite.x0 / cell_w + 1,
-                sprite.x0 % cell_w,
-                sprite.y0 % cell_h,
-            );
+        if let Some(id) = sprite.id {
+            if frame.sprite_new {
+                let (rgba, w, h) = from_whole_cell(sprite, frame.sprite_rgba, cell_w, cell_h);
+                let head = format!("a=t,f=32,s={w},v={h},i={id},q=1");
+                self.transmit(plat, Pixels { rgba: &rgba, w, h }, &head, Medium::Direct, out);
+            }
+            let (row, col) = (sprite.y0 / cell_h + 1, sprite.x0 / cell_w + 1);
+            let _ = write!(out, "\x1b[{row};{col}H\x1b_Ga=p,i={id},p=1,z=1,C=1,q=2\x1b\\");
             places += 1;
-        }
-        if let Some(old) = frame.sprite_free {
-            push_free(out, old);
         }
         if let Some(old) = self.image.take() {
             push_free(out, old);
@@ -661,13 +676,13 @@ mod tests {
         assert_eq!(
             before,
             "\x1b[?2026h\x1b_Ga=t,f=32,s=4,v=160,i=20013,q=1,t=s,S=2560;L3RtZHItNDItMTE=\x1b\\\
-             \x1b_Ga=d,d=i,i=20008,p=7,q=2\x1b\\\
+             \x1b_Ga=d,d=I,i=20007,q=2\x1b\\\x1b_Ga=d,d=i,i=20008,p=7,q=2\x1b\\\
              \x1b[1;1H\x1b_Ga=p,i=20013,p=8,x=0,y=0,w=4,h=160,Y=0,C=1,q=2\x1b\\\
-             \x1b_Ga=t,f=32,s=2,v=24,i=20012,q=1,t=d,"
+             \x1b_Ga=t,f=32,s=3,v=38,i=20012,q=1,t=d,"
         );
         assert_eq!(
             after,
-            "\x1b[2;1H\x1b_Ga=p,i=20012,p=1,X=1,Y=14,z=1,C=1,q=2\x1b\\\x1b_Ga=d,d=I,i=20007,q=2\x1b\\\
+            "\x1b[2;1H\x1b_Ga=p,i=20012,p=1,z=1,C=1,q=2\x1b\\\
              \x1b_Ga=q,i=5013,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[?2026l"
         );
     }

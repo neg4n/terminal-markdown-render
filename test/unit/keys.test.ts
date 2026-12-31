@@ -39,6 +39,7 @@ describe("key bindings", () => {
     ["tab", { ctrl: true }],
     ["o", {}],
     ["c", {}],
+    ["c", { ctrl: true, shift: true }],
     ["q", { ctrl: true }],
     ["q", { alt: true }],
     ["q", { super: true }],

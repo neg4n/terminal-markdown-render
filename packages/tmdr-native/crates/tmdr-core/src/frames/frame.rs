@@ -18,10 +18,10 @@ use std::fmt;
 
 use super::ahead::MARGIN_CSS;
 use super::bands::{
-    Cmd, FILM_BANDS, MAX_BANDS, Plan, Run, SETTLED_BANDS, clip_bands, compact_run, keep_places, merge_runs, run_bands,
-    run_segs, sort_bands,
+    Cmd, FILM_BANDS, MAX_BANDS, Plan, Run, SETTLED_BANDS, clip_bands, compact_run, merge_runs, run_bands, run_segs,
+    sort_bands,
 };
-use super::present::{BandFrame, FlatFrame, Pixels, Sprite, row_hashes, split_hashes};
+use super::present::{BandFrame, FlatFrame, Pixels, Sprite, push_frees, row_hashes, split_hashes};
 use crate::app::{App, Awaiting};
 use crate::engine::json::{json_field_f64, json_field_str};
 use crate::screen::{CssRows, HOLD_MAX_MS, TRAILING_MS};
@@ -441,7 +441,6 @@ impl App<'_> {
             next.extend(run_bands(image, &runs));
             id = Some(image);
         }
-        let next = keep_places(&self.screen.bands.bands, next);
         if next.len() > MAX_BANDS {
             self.screen.bands.valid = false;
             if id.is_some() {
@@ -635,9 +634,13 @@ impl App<'_> {
                 // Images the page change made stale go now, though no pane row changed. The rows are those of the
                 // snapshot's offset: the bands may hold one that a scroll expected and the page did not take.
                 self.screen.aligned = aligned;
-                let same = self.screen.bands.bands.clone();
-                let cmds = self.screen.bands.commit(same, y, budget);
+                let cmds = self.screen.bands.stay(y, budget);
                 self.forget_pixels(&cmds);
+                let mut out = String::new();
+                push_frees(&mut out, &cmds);
+                if !out.is_empty() {
+                    self.write_frame(&out);
+                }
             }
             if self.screen.aligned {
                 self.screen.bands.keep_shown();

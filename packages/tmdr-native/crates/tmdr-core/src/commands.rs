@@ -81,12 +81,12 @@ fn cli(sys: Sys<'_>, args: &[String]) -> Result<u8, String> {
     if size.is_some() {
         return Err("--size needs --split, without it the preview takes over this pane".to_owned());
     }
-    // As src/cli.ts's imageProblem, before the terminal is taken.
-    if !graphics_unchecked(&env) && tmux_passthrough_off(process, &env) {
-        return Err(TMUX_MESSAGE.to_owned());
-    }
     // At the other end of a socket is no pane of tmux, whatever the environment says.
     if Device::given(sys.env) == Device::Tty {
+        // As src/cli.ts's imageProblem, before the terminal is taken.
+        if !graphics_unchecked(&env) && tmux_passthrough_off(process, &env) {
+            return Err(TMUX_MESSAGE.to_owned());
+        }
         wait_for_tmux_pane(plat, process, stdio, &env);
     }
     preview(sys, &file)

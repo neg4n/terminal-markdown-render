@@ -64,15 +64,9 @@ impl Device {
         }
     }
 
-    /// Writes the last bytes and closes the terminal.
-    fn close(&self, plat: &dyn Plat, fd: Fd, last: &str) {
-        let written = plat.write_all(fd, last.as_bytes()).is_ok();
+    /// Restores the settings and closes the terminal.
+    fn close(&self, plat: &dyn Plat, fd: Fd) {
         if *self == Device::Tty {
-            // A terminal that reads nothing has no room for it until what it has not read is dropped.
-            if !written {
-                plat.tty_drop_output(fd);
-                let _ = plat.write_all(fd, last.as_bytes());
-            }
             plat.tty_restore(fd);
         }
         plat.close(fd);
@@ -200,7 +194,8 @@ impl Terminal {
         let (fd, size) = self.device.open(plat)?;
         self.fd = Some(fd);
         self.size = size.unwrap_or(self.size);
-        self.tmux = sys.env.var_non_empty("TMUX").is_some();
+        // At the other end of a socket is no pane of tmux, whatever the environment says.
+        self.tmux = self.device == Device::Tty && sys.env.var_non_empty("TMUX").is_some();
         if self.tmux {
             self.reset = cells_reset(cell_image_id(plat.pid())) + TERMINAL_RESET;
         } else {
@@ -357,11 +352,27 @@ impl Terminal {
         }
     }
 
-    /// Writes the reset and gives the terminal back. Safe to call twice.
+    /// Writes the reset, once. False when the terminal reads nothing.
+    pub fn hand_back(&mut self, plat: &dyn Plat) -> bool {
+        let Some(fd) = self.fd else { return false };
+        let reset = std::mem::take(&mut self.reset);
+        let written = self.write(plat, &reset);
+        // A terminal that reads nothing has no room for it until what it has not read is dropped.
+        if !written && self.device == Device::Tty {
+            plat.tty_drop_output(fd);
+            self.write(plat, &reset);
+        }
+        written
+    }
+
+    /// Writes the reset, if that is still to do, and gives the terminal back. Safe to call twice.
     pub fn leave(&mut self, plat: &dyn Plat) {
         self.drop_probes(plat);
+        if !self.reset.is_empty() {
+            self.hand_back(plat);
+        }
         if let Some(fd) = self.fd.take() {
-            self.device.close(plat, fd, &self.reset);
+            self.device.close(plat, fd);
         }
     }
 }
@@ -415,6 +426,16 @@ mod tests {
         );
         assert_eq!(term.cell(), (18, 40));
         assert!(term.owes_replies(3004.0) && !term.owes_replies(3005.0));
+    }
+
+    #[test]
+    fn a_socket_is_no_pane_of_tmux() {
+        let mut fake = Fake::default();
+        fake.env.insert("TMUX", "/tmp/tmux");
+        fake.env.insert("PIXEL_TERMINAL_STREAM", "/t.sock");
+        let term = entered(&fake);
+        assert!(!term.tmux);
+        assert_eq!(term.reset, TERMINAL_RESET);
     }
 
     #[test]

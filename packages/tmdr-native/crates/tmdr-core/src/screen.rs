@@ -15,7 +15,7 @@ use crate::sys::{
     Env, Errno, Eval, Fd, KeyInput, Plat, PointerInput, PointerKind, RequestId, ViewSize, Winsize, World,
 };
 use crate::term::input::{Input, MouseKind, Quiet};
-use crate::term::keys::{KeyKind, MOD_ALT, MOD_CTRL, MOD_SUPER, Verdict};
+use crate::term::keys::{KeyKind, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, Verdict};
 use crate::term::session::{
     FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID, Terminal,
     color_queries,
@@ -47,6 +47,8 @@ pub const SIZE_WAIT_MS: f64 = 600.0;
 pub const INPUT_SETTLE_MS: f64 = 50.0;
 /// The end of anything longer, such as a paste, does not come any more after this long.
 pub const INPUT_GIVE_UP_MS: f64 = 1000.0;
+/// On the way out, the terminal has this long to answer what it was sent.
+const LAST_REPLIES_MS: f64 = 1000.0;
 
 /// Rows [y0, y1) in CSS pixels; none when y1 <= y0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -109,6 +111,10 @@ impl Film {
     pub fn rest(&mut self, now: f64) {
         let Some(looked) = self.looked.take() else { return };
         self.next = (looked + self.every.max(FILM_MIN_MS)).max(now + FILM_REST * (now - looked));
+        // Whether it goes on shows only from the next look on, however long this one took.
+        if self.changed >= looked {
+            self.changed = self.next;
+        }
     }
 }
 
@@ -311,6 +317,9 @@ impl App<'_> {
             let _ = plat.watch_signal(signo);
         }
         self.apply_size();
+        if self.screen.term.is_stream() {
+            self.fit_text(self.screen.term.cell().1);
+        }
         let stand_in = Winsize { cols: 80, rows: 24, px_w: 640, px_h: 384 };
         // Rex does not tell a block's program that it runs in Rex.
         let in_rex = self.screen.term.is_stream() || env.var_non_empty("REX_BLOCK").is_some();
@@ -601,17 +610,24 @@ impl App<'_> {
             Input::SchemeChanged { .. } => self.ask_colors(),
             Input::InbandSize { rows, cols, px_h, px_w } => {
                 self.screen.term.size = Winsize { cols, rows, px_w, px_h };
+                // First, for the cells of a stand-in size do not count.
                 self.apply_size();
-                // Rex tells a plugin the size it has already when everything is to be drawn again.
                 if self.screen.term.is_stream() {
+                    self.fit_text(self.screen.term.cell().1);
+                    self.apply_size();
+                    // Rex tells a plugin the size it has already when everything is to be drawn again.
                     self.screen.presenter.forget_shown();
+                } else {
+                    self.screen.term.write(sys.plat, ASK_CELL_SIZE);
                 }
-                self.screen.term.write(sys.plat, ASK_CELL_SIZE);
             }
             Input::CellSize { w, h } => {
                 self.screen.term.cell_w = w;
                 self.screen.term.cell_h = h;
-                self.fit_text(h);
+                // The size of a socket's terminal has whole cells and says theirs.
+                if !self.screen.term.is_stream() {
+                    self.fit_text(h);
+                }
                 self.apply_size();
             }
             Input::WindowSize { .. } => {}
@@ -734,7 +750,9 @@ impl App<'_> {
             web.eval(page, World::Isolated, Eval::Run, "document.execCommand('selectAll')", request);
             return;
         }
-        if cmd && code == u32::from('c') {
+        // cmd+c on macOS, ctrl+shift+c on Linux.
+        let copies = cmd || mods & (MOD_CTRL | MOD_ALT | MOD_SHIFT) == MOD_CTRL | MOD_SHIFT;
+        if copies && code == u32::from('c') {
             let request = self.await_reply(Awaiting::Selection);
             let script = "globalThis.pageNative ? pageNative.selection() : String(getSelection())";
             web.eval(page, World::Isolated, Eval::Answer, script, request);
@@ -1012,6 +1030,36 @@ impl App<'_> {
         wait.max(0.0)
     }
 
+    /// Reads what the terminal still answers, or the shell would get it as typed text. The terminal may also not have
+    /// read the last frame from shared memory yet.
+    fn hear_replies(&mut self) {
+        let (web, plat) = (self.sys.web, self.sys.plat);
+        let end = web.now_ms() + LAST_REPLIES_MS;
+        while self.screen.presenter.ack.is_some() || self.screen.ahead.ack.is_some() || self.screen.term.colors_round {
+            let now = web.now_ms();
+            if now >= end {
+                return;
+            }
+            web.wait((end - now) as u32 + 1);
+            web.next_event();
+            if !self.screen.term.read_all(plat, now) {
+                return;
+            }
+            for input in self.screen.term.decode(Quiet::No) {
+                match input {
+                    Input::ImageReply { id, ok } if !self.ahead_reply(id, ok) => {
+                        self.screen.presenter.acked(plat, id);
+                    }
+                    Input::Status => {
+                        self.screen.presenter.acked(plat, TMUX_ACK);
+                    }
+                    Input::DeviceAttrs => self.screen.term.colors_round = false,
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// Gives the terminal back: the reset bytes and the tty's settings, then the message, if any.
     pub fn leave_screen(&mut self) {
         if !self.screen.active {
@@ -1022,6 +1070,9 @@ impl App<'_> {
             plat.close(log);
         }
         self.sys.web.peek_stop();
+        if self.screen.term.hand_back(plat) {
+            self.hear_replies();
+        }
         self.screen.ahead.release(plat);
         self.screen.presenter.release(plat);
         self.screen.term.leave(plat);

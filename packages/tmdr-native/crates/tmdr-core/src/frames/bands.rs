@@ -302,8 +302,7 @@ impl Bands {
         out
     }
 
-    /// The bands of the screen scrolled to `y2` with the pinned rows kept, and the pane rows no image holds. New bands
-    /// have `PlaceId::NEW`.
+    /// The bands of the screen scrolled to `y2` with the pinned rows kept, and the pane rows no image holds.
     pub fn plan_scroll(&self, y2: i64) -> Plan {
         let mut bands = Vec::new();
         let mut gaps = Vec::new();
@@ -346,7 +345,7 @@ impl Bands {
                 r = end;
             }
         }
-        Plan { bands: keep_places(&self.bands, bands), runs: gaps }
+        Plan { bands, runs: gaps }
     }
 
     /// Rows wanted above and below a screen of `h` rows: a pane and a half the way of the last scroll, a pane the other
@@ -498,7 +497,7 @@ impl Bands {
 
     /// The current bands without the rows of `runs`, cut where a run crosses them.
     pub fn clip_out(&self, runs: &[Run]) -> Vec<Band> {
-        keep_places(&self.bands, clip_bands(&self.bands, runs))
+        clip_bands(&self.bands, runs)
     }
 
     /// Adds an uploaded image: `segs` say which document rows its rows hold, `hashes` and `masked` hash its rows.
@@ -507,26 +506,32 @@ impl Bands {
         self.imgs.push(Img { id, h, segs, hashes, masked, cacheable: true, used: self.seq });
     }
 
-    /// Makes `next` the screen at offset `y2`: new bands get placement ids, the commands that turn the old screen into
-    /// the new one come out in order (unplace, place, free), the front hashes follow, and images past `budget` bytes
-    /// that no band shows are freed, the farthest from the screen first, as are images that are neither shown nor
-    /// cacheable.
+    /// Makes `next` the screen at offset `y2`. The commands that turn the old screen into the new one come out in order:
+    /// unplace, place, free. Every band is placed anew, also one that stays as it was. WezTerm doubles the images that
+    /// a cell already has whenever another is placed on it, so no band may stay under a new one.
     pub fn commit(&mut self, mut next: Vec<Band>, y2: i64, budget: u64) -> Vec<Cmd> {
         sort_bands(&mut next);
         let mut cmds: Vec<Cmd> = self.orphans.drain(..).map(|img| Cmd::Free { img }).collect();
-        for old in &self.bands {
-            if !next.iter().any(|n| n.place == old.place && n.img == old.img) {
-                cmds.push(Cmd::Unplace { img: old.img, place: old.place });
-            }
-        }
+        cmds.extend(self.bands.iter().map(|old| Cmd::Unplace { img: old.img, place: old.place }));
         for band in &mut next {
-            if band.place != PlaceId::NEW {
-                continue;
-            }
             band.place = PlaceId(self.next_place);
             self.next_place = if self.next_place >= LAST_ID { 1 } else { self.next_place + 1 };
             cmds.push(Cmd::Place { band: *band });
         }
+        self.show(next, y2, budget, &mut cmds);
+        cmds
+    }
+
+    /// The same bands show offset `y2`. The commands free what goes.
+    pub fn stay(&mut self, y2: i64, budget: u64) -> Vec<Cmd> {
+        let mut cmds = Vec::new();
+        self.show(self.bands.clone(), y2, budget, &mut cmds);
+        cmds
+    }
+
+    /// The front hashes follow `next`. Images past `budget` bytes that no band shows are freed, the farthest from the
+    /// screen first, as are images that are neither shown nor cacheable.
+    fn show(&mut self, next: Vec<Band>, y2: i64, budget: u64, cmds: &mut Vec<Cmd>) {
         self.seq += 1;
         let mut front = std::mem::take(&mut self.front);
         front.clear();
@@ -547,8 +552,7 @@ impl Bands {
         self.bands = next;
         self.y = y2;
         self.valid = true;
-        self.evict(budget, &mut cmds);
-        cmds
+        self.evict(budget, cmds);
     }
 
     /// After a diff frame the rows on screen are what the page shows: an image a change made stale is good again for
@@ -613,18 +617,6 @@ impl Bands {
     pub fn shows(&self, img: ImageId) -> bool {
         self.bands.iter().any(|band| band.img == img)
     }
-}
-
-/// Bands of `next` equal to one of `old` (same image and rows) keep its placement.
-pub fn keep_places(old: &[Band], next: Vec<Band>) -> Vec<Band> {
-    let kept = |n: Band| {
-        old.iter()
-            .rev()
-            .find(|o| o.img == n.img && o.src == n.src && o.dst == n.dst && o.h == n.h)
-            .copied()
-            .unwrap_or(n)
-    };
-    next.into_iter().map(kept).collect()
 }
 
 /// `bands` without the rows of `runs`, cut where a run crosses them.
@@ -812,7 +804,6 @@ mod tests {
         let same = b.plan_diff(&hashes_of(0, 100), &hashes_of(0, 100));
         assert!(same.runs.is_empty());
         assert_eq!(same.bands.len(), 1);
-        assert_ne!(same.bands[0].place, PlaceId::NEW);
     }
 
     #[test]
@@ -848,7 +839,7 @@ mod tests {
         b.commit(vec![new_band(d, 0, 0, 10)], 200, ROOMY);
         assert_eq!(b.imgs.len(), 2);
         b.invalidate();
-        let cmds = b.commit(b.bands.clone(), 200, ROOMY);
+        let cmds = b.stay(200, ROOMY);
         assert_eq!(b.imgs.len(), 1);
         assert_eq!(cmds, [Cmd::Free { img: c }]);
     }

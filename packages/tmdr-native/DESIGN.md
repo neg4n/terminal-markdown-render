@@ -170,7 +170,11 @@ commands.
 - **Limits.** A pane has at most 24 bands. More become one whole image, or the thinnest neighbours are joined. The settle
   frame joins them down to 12.
 - **Floating button.** The outline button over scrolling text is an image of its own above the bands. The hashes of the rows
-  below leave its columns out.
+  below leave its columns out. Its image begins at the corner of a cell, with clear pixels around the button. WezTerm paints
+  cell by cell, so a pixel offset would push a part of it under the bands of the next cell row.
+- **Placing.** Every frame takes all bands and the button away and places them again, also those that did not change. When
+  WezTerm places an image on a cell, it doubles the images the cell already has. With an animated image over kept bands it
+  used all memory within seconds.
 
 Inside tmux and with `TMDR_FLAT=1` every frame is one whole image. tmux's placeholders have no pixel offsets.
 
@@ -244,7 +248,7 @@ The runtime then looks at those rows (`film_waits` and `film_frame` in `frames/f
 - once for each frame of the image, and at most 20 times a second.
 - after a rest of four times as long as the last look took, the terminal's answer included.
 - only when no change, scroll or answer is pending. An animated image stands still during a scroll.
-- until nothing changed for one round and a second more. Then the image has ended.
+- until nothing changed for one round and a second more, counted from when the next look was due. Then the image has ended.
 
 A look that finds the same rows sends nothing. An animated image has at most three bands. Otherwise the parts of old frames
 would each keep a whole image in the terminal and push out the rows taken ahead.
@@ -257,12 +261,14 @@ for the page waits until the engine runs. In Rex a new pane says it has 80×24 c
 frame waits up to 600 ms for the real size. The lexer and Mermaid start only when the document needs them.
 
 **Keys.** The table from `chords.ts` says whether a key quits, is a command for the engine or belongs to the page. Quitting
-does not need the engine, so `q` works while it is busy, and before its table has arrived. The page itself says when a text
-field has the focus, so that letters are typed there.
+does not need the engine, so `q` works while it is busy, and before its table has arrived. cmd+c and ctrl+shift+c copy the
+selection. kitty and WezTerm keep ctrl+shift+c for themselves, and WezTerm keeps super+c too. cmd+a selects the page. In a
+terminal without Kitty's keyboard protocol, which passes no cmd on, alt+c and alt+a do the same. The page itself says when a
+text field has the focus, so that letters are typed there.
 
 **Text size.** The page's scale follows the height of the terminal's text cells, which the runtime asks for after every resize
-(`CSI 16 t`). So the page grows with the terminal's text, and keeps its size when the terminal moves to a display with another
-scale. A scale within 4% of a whole one becomes that one, because only whole scales scroll in bands.
+(`CSI 16 t`). A terminal on a socket says it with its size. So the page grows with the terminal's text, and keeps its size
+when the terminal moves to a display with another scale. A scale within 4% of a whole one becomes that one, because only whole scales scroll in bands.
 
 **Pointer.** Positions are divided by the scale. The runtime counts clicks (500 ms, 4 pixels) and asks the page for the
 cursor's shape, one question at a time. Losing the focus moves the pointer out of the page.
@@ -285,7 +291,7 @@ between light and dark.
 
 **End.** `q` and ctrl+c exit with code 0, TERM with 143, HUP with 129 and INT with 130. When the parent process ends or the
 terminal closes, tmdr exits with code 0. `App::stop` gives the terminal back first, then closes the socket, the watches and
-the views.
+the views. After the reset it waits up to a second for the answers to the last frame. The shell would get them as typed text.
 
 **Crash.** The handler in `shim/posix.c` removes the images it left in shared memory and temporary files, resets the
 terminal, prints why it crashed and raises the signal again. It has its own stack, so it also runs after a stack overflow. A
@@ -311,8 +317,11 @@ replaces the Node process. Otherwise Node stays as the parent and passes signals
 
 For x64 with glibc. On Debian unstable with WPE WebKit 2.54.6 it builds and passes `cargo test`, the
 self-test and `pnpm test:native`, in a container and with WebKit's own sandbox on. The binary built there also passes
-the self-test and `pnpm test:native` on Arch. Debian 13 has WPE WebKit 2.48, which is too old, and Ubuntu 26.04 and
-Fedora 45 do not package it.
+the self-test and `pnpm test:native` on Arch, and the self-test on Debian testing and openSUSE Tumbleweed. Debian 13 has WPE
+WebKit 2.48, which is too old, and Ubuntu 26.04, Fedora 45 and NixOS do not package it.
+
+On Arch it also ran in kitty 0.51.1, Ghostty 1.4.0 and WezTerm 20260716, under X11 and a Wayland compositor, at scales of 1,
+1.5 and 2. The screens were virtual and most runs drew without a GPU. Nobody has tried it on a real desktop.
 
 Docker's defaults do not let bubblewrap start in a container. It needs the capabilities `SYS_ADMIN` and `NET_ADMIN`, and
 seccomp and `systempaths` set to `unconfined`. `.github/workflows/native.yml` has the options, with AppArmor off too.
