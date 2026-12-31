@@ -168,6 +168,7 @@ fn crashes() {
         assert!(!out.status.success(), "{how}");
         assert!(shown.starts_with("<reset>"), "{how}: {shown:?}");
         assert_eq!(shown.contains("boom"), how == "panic", "{how}: {shown:?}");
+        assert_eq!(shown.matches('\n').count(), shown.matches("\r\n").count(), "{how}: {shown:?}");
     }
 }
 

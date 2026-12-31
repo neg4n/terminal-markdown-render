@@ -116,8 +116,8 @@ pub trait Plat {
     fn clipboard_write(&self, text: &str) -> Result<(), Errno>;
     fn open_url(&self, url: &str) -> Result<(), Errno>;
     fn reveal(&self, path: &str) -> Result<(), Errno>;
-    /// The backing scale of the display under the terminal; below 0.5 when nobody knows.
-    fn display_scale(&self) -> f64;
+    /// The backing scale of the display under the terminal, which has this size; below 0.5 when nobody knows.
+    fn display_scale(&self, terminal: Winsize) -> f64;
     /// Makes the POSIX shared memory object `name` with `data`.
     fn shm_put(&self, name: &str, data: &[u8]) -> Result<(), Errno>;
     fn shm_unlink(&self, name: &str) -> Result<(), Errno>;

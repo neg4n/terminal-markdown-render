@@ -560,7 +560,13 @@ void web_unwatch_fd(int32_t fd) {
 
 // ------------------------------------------------------------------ opening and closing
 
-void web_set_scale(double scale) { view_scale = scale; }
+void web_set_scale(double scale) {
+    view_scale = scale;
+    GHashTableIter at;
+    gpointer view;
+    g_hash_table_iter_init(&at, views);
+    while (g_hash_table_iter_next(&at, NULL, &view)) wpe_toplevel_scale_changed(((View *)view)->top, scale);
+}
 
 uint32_t web_open(uint32_t role, const WebGeometry *g, const uint8_t *scheme, size_t scheme_len, const uint8_t *user_script,
                   size_t user_script_len) {

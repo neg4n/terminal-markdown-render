@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { document, start, within } from './harness.ts';
 import type { App } from './harness.ts';
@@ -25,13 +25,15 @@ const WAYS: readonly { name: string; code: number; stop: (app: App) => void }[] 
   { name: 'SIGINT', code: 130, stop: (app) => app.signal('SIGINT') },
 ];
 
-test.each(WAYS)('$name exits with $code and resets the terminal', async ({ name, code, stop }) => {
-  const app = start(document('notes.md', '# Notes\n'));
-  await app.settle();
-  const before = app.output().length;
+describe.each([{ terminal: 'a tty', socket: false }, { terminal: 'a socket', socket: true }])('on $terminal', ({ socket }) => {
+  test.each(WAYS)('$name exits with $code and resets the terminal', async ({ name, code, stop }) => {
+    const app = start(document('notes.md', '# Notes\n'), { socket });
+    await app.settle();
+    const before = app.output().length;
 
-  stop(app);
+    stop(app);
 
-  expect(await within(app.exited, 5000, `an exit after ${name}`)).toBe(code);
-  await expect.poll(() => missing(app.output().slice(before)), { timeout: 1000 }).toEqual([]);
+    expect(await within(app.exited, 5000, `an exit after ${name}`)).toBe(code);
+    await expect.poll(() => missing(app.output().slice(before)), { timeout: 1000 }).toEqual([]);
+  });
 });

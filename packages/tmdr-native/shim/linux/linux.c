@@ -10,7 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
-#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -51,8 +50,11 @@ int32_t plat_open_url(const uint8_t *url, size_t len) {
     if (!has_desktop() || memchr(url, 0, len)) return -1;
     char *text = g_strndup((const char *)url, len);
     char *argv[] = {"xdg-open", text, NULL};
-    gboolean ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+    // The socket is this preview's terminal. A tmdr that runs in a terminal opened from here has its own.
+    char **env = g_environ_unsetenv(g_get_environ(), "PIXEL_TERMINAL_STREAM");
+    gboolean ok = g_spawn_async(NULL, argv, env, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                                 NULL, NULL, NULL, NULL);
+    g_strfreev(env);
     g_free(text);
     return ok ? 0 : -1;
 }
@@ -85,14 +87,9 @@ int32_t plat_reveal(const uint8_t *path, size_t len) {
 // is, XWayland may scale behind the terminal's back, and SSH has no display. The cells are right in all three: they
 // are what the person reads. A cell of 19 pixels counts as 1. A bit more than a whole scale is that scale with a bigger
 // font, and only a whole one moves frames by rows (App.whole_scale); what lies between goes in steps of 1/4.
-double plat_display_scale(void) {
-    int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (fd < 0) return 1;
-    struct winsize ws;
-    int rc = ioctl(fd, TIOCGWINSZ, &ws);
-    close(fd);
-    if (rc != 0 || ws.ws_row == 0 || ws.ws_ypixel == 0) return 1;
-    double scale = CLAMP((double)ws.ws_ypixel / ws.ws_row / 19.0, 1, 4), whole = floor(scale + 0.1 * ceil(scale));
+double plat_display_scale(uint32_t rows, uint32_t px_h) {
+    if (rows == 0 || px_h == 0) return 1;
+    double scale = CLAMP((double)px_h / rows / 19.0, 1, 4), whole = floor(scale + 0.1 * ceil(scale));
     return scale <= whole * 1.2 ? whole : round(scale * 4) / 4;
 }
 

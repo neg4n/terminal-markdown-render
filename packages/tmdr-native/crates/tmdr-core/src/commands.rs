@@ -10,7 +10,7 @@ use crate::hostfs::fs_realpath;
 use crate::smoke::smoke;
 use crate::split::{EnvView, graphics_unchecked, open_pane, tmux_passthrough_off};
 use crate::sys::{Asset, Fd, Sys};
-use crate::term::session::TMUX_MESSAGE;
+use crate::term::session::{Device, TMUX_MESSAGE};
 
 /// How long the runs without a terminal may take.
 const LIMIT_MS: f64 = 60000.0;
@@ -63,9 +63,10 @@ fn cli(sys: Sys<'_>, args: &[String]) -> Result<u8, String> {
         }
         None => None,
     };
-    let stdout_tty = plat.isatty(Fd::STDOUT);
+    // A socket is the terminal already, whatever stdout is.
+    let has_terminal = Device::given(env) != Device::Tty || plat.isatty(Fd::STDOUT);
     let env = EnvView::of_process(env);
-    if split.is_some() || !stdout_tty {
+    if split.is_some() || !has_terminal {
         // The new pane runs this binary on the file, and this process ends.
         let me = process.self_path().map_err(|why| format!("cannot find this program's path: {why}"))?;
         let direction = split.unwrap_or(Direction::Right);

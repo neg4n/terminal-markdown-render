@@ -36,6 +36,7 @@ pub struct Fake {
 impl Fake {
     pub const TTY: Fd = Fd(3);
     pub const LISTENER: Fd = Fd(4);
+    pub const CONNECTED: Fd = Fd(5);
 
     pub fn sys(&self) -> Sys<'_> {
         Sys { web: self, plat: self, assets: self, env: self, process: self, stdio: self }
@@ -156,6 +157,11 @@ impl Plat for Fake {
         Ok(Fake::LISTENER)
     }
 
+    fn unix_connect(&self, path: &str) -> Result<Fd, Errno> {
+        self.called(format!("unix_connect {path}"));
+        Ok(Fake::CONNECTED)
+    }
+
     fn unix_accept(&self, _: Fd) -> Result<Fd, Errno> {
         self.accepts.borrow_mut().pop_front().ok_or(Errno::EAGAIN)
     }
@@ -208,13 +214,12 @@ impl Plat for Fake {
         fn clipboard_write(&self, _: &str) -> Result<(), Errno>;
         fn open_url(&self, _: &str) -> Result<(), Errno>;
         fn reveal(&self, _: &str) -> Result<(), Errno>;
-        fn display_scale(&self) -> f64;
+        fn display_scale(&self, _: Winsize) -> f64;
         fn watch_signal(&self, _: i32) -> Result<(), Errno>;
         fn write_ended_by(&self) -> Option<i32>;
         fn readdir(&self, _: &str) -> Result<Vec<String>, Errno>;
         fn mkdir_all(&self, _: &str, _: u32) -> Result<(), Errno>;
         fn log_open(&self, _: &str) -> Option<Fd>;
-        fn unix_connect(&self, _: &str) -> Result<Fd, Errno>;
         fn ppid(&self) -> i32;
         fn alive(&self, _: i32) -> bool;
         fn cpu_ms(&self) -> f64;

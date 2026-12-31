@@ -410,7 +410,7 @@ unsafe extern "C" {
     pub fn plat_reveal(path: *const u8, len: usize) -> i32;
 }
 unsafe extern "C" {
-    pub fn plat_display_scale() -> f64;
+    pub fn plat_display_scale(rows: u32, px_h: u32) -> f64;
 }
 unsafe extern "C" {
     pub fn plat_shm_put(

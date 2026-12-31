@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -36,6 +37,8 @@ export interface StartOptions {
   readonly hangsAfterFirstImage?: boolean;
   readonly answersColours?: boolean;
   readonly pauseInReplies?: number;
+  /** The app's terminal is a Unix socket, as in a Rex block. The app has no tty, and its own output goes to `errors`. */
+  readonly socket?: boolean;
   /** Runs the app from a shell, which says `exit=<code>` once the app ended; `pid` is the shell's. */
   readonly fromShell?: boolean;
 }
@@ -51,14 +54,20 @@ export interface App {
   /** Turns the wheel over a pixel of the frame, one report for each tick. */
   wheel(x: number, y: number, direction: 'up' | 'down', ticks: number): void;
   resize(cols: number, rows: number): void;
+  /** Sends bytes that are no key and no mouse button, such as a focus report. */
+  send(bytes: string): void;
   signal(name: NodeJS.Signals): void;
   /** The terminal stops reading what the app writes, until `resume`. */
   pause(): void;
   resume(): void;
+  /** Closes the terminal's end of the socket, where the terminal is one. */
+  hangUp(): void;
   /** CPU time the process has used, in milliseconds. */
   cpuMs(): number;
   /** The exit code, or minus the signal's number when a signal ended the process before it could exit. */
   readonly exited: Promise<number>;
+  /** What the app wrote to its standard error, when its terminal is a socket. */
+  errors(): string;
   /** Everything the app wrote, image data included. */
   output(): string;
   /** The first frame, from the latest one on, that satisfies `predicate`. */
@@ -114,16 +123,83 @@ export function environment(extra: Readonly<Record<string, string>> = {}): Recor
 }
 
 /** Runs the binary with pipes rather than a terminal, for what it prints and exits with. */
-export function run(args: readonly string[], cwd: string = ROOT) {
+export function run(args: readonly string[], cwd: string = ROOT, env: Readonly<Record<string, string>> = {}) {
   const result = spawnSync(binary(), args, {
     cwd,
-    env: environment(),
+    env: environment(env),
     timeout: 10_000,
     killSignal: 'SIGKILL',
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error) throw new Error(`tmdr ${args.join(' ')}: ${result.error.message}`);
   return { status: result.status, stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
+}
+
+interface Program {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Record<string, string>;
+}
+
+/** What carries the bytes between the app and the fake terminal. */
+interface Line {
+  readonly pid: number;
+  write(bytes: Buffer): void;
+  onData(take: (bytes: Buffer) => void): void;
+  /** Called with the exit code, or minus the signal's number. */
+  onExit(take: (code: number) => void): void;
+  pause(): void;
+  resume(): void;
+  hangUp?(): void;
+  /** Where the size is no part of the line, the app learns it from the terminal's report. */
+  resize?(cols: number, rows: number): void;
+  errors?(): string;
+}
+
+function onPty({ command, args, cwd, env }: Program, { cols, rows }: Size): Line {
+  const pty = spawn(command, [...args], { cols, rows, cwd, encoding: null, env });
+  return {
+    pid: pty.pid,
+    write: (bytes) => pty.write(bytes),
+    onData: (take) => void pty.onData((chunk) => take(Buffer.from(chunk))),
+    onExit: (take) => void pty.onExit(({ exitCode, signal }) => take(signal ? -signal : exitCode)),
+    pause: () => pty.pause(),
+    resume: () => pty.resume(),
+    resize: (cols, rows) => pty.resize(cols, rows),
+  };
+}
+
+function onSocket({ command, args, cwd, env }: Program, { cols, rows }: Size): Line {
+  const address = path.join(tempDir(), 't.sock');
+  let take: (bytes: Buffer) => void = () => {};
+  let app: net.Socket | undefined;
+  let errors = '';
+  const server = net.createServer((socket) => {
+    app = socket;
+    socket.on('data', (bytes) => take(bytes));
+    socket.on('error', () => socket.destroy());
+  });
+  server.listen(address);
+  onTestFinished(() => void server.close());
+  const stream = {
+    PIXEL_TERMINAL_STREAM: address,
+    PIXEL_TERMINAL_SIZE: `${cols}x${rows},${cols * CELL.width}x${rows * CELL.height}`,
+  };
+  const child = spawnChild(command, args, { cwd, env: { ...env, ...stream }, stdio: ['ignore', 'ignore', 'pipe'] });
+  child.stderr.on('data', (bytes: Buffer) => (errors += bytes.toString('utf8')));
+  if (child.pid === undefined) throw new Error(`could not start ${command}`);
+  return {
+    pid: child.pid,
+    write: (bytes) => void app?.write(bytes),
+    onData: (handler) => (take = handler),
+    onExit: (handler) =>
+      void child.once('exit', (code, signal) => handler(signal ? -os.constants.signals[signal] : (code ?? 0))),
+    pause: () => void app?.pause(),
+    resume: () => void app?.resume(),
+    hangUp: () => void app?.destroy(),
+    errors: () => errors,
+  };
 }
 
 /** Starts the binary on a file in a terminal; the process is killed when the test ends. */
@@ -136,15 +212,15 @@ export function start(file: string, options: StartOptions = {}): App {
   const [command, commandArgs] = options.fromShell
     ? ['/bin/sh', ['-c', '"$0" "$@"; echo "exit=$?"', binary(), ...args]]
     : [binary(), args];
-  const pty = spawn(command, commandArgs, {
-    cols: setup.cols,
-    rows: setup.rows,
+  const program = {
+    command,
+    args: commandArgs,
     cwd: path.dirname(file),
-    encoding: null,
     env: environment({ ...(options.tmux ? FAKE_TMUX : {}), ...options.env }),
-  });
+  };
+  const line = options.socket ? onSocket(program, setup) : onPty(program, setup);
   const write = (bytes: string) => {
-    if (code === undefined) pty.write(Buffer.from(bytes, 'latin1'));
+    if (code === undefined) line.write(Buffer.from(bytes, 'latin1'));
   };
   let recorders: Frame[][] = [];
   const terminal = new Terminal({
@@ -160,22 +236,21 @@ export function start(file: string, options: StartOptions = {}): App {
     pauseInReplies: options.pauseInReplies,
     send: write,
     exitCode: () => code,
-    resize: (cols, rows) => pty.resize(cols, rows),
-    signal: (name) => process.kill(pty.pid, name),
+    resize: (cols, rows) => line.resize?.(cols, rows),
+    signal: (name) => process.kill(line.pid, name),
   });
-  pty.onData((chunk) => {
-    const bytes = Buffer.from(chunk);
+  line.onData((bytes) => {
     chunks.push(bytes.toString('latin1'));
     terminal.receive(bytes);
   });
   const exited = new Promise<number>((resolve) => {
-    pty.onExit(({ exitCode, signal }) => {
-      code = signal ? -signal : exitCode;
+    line.onExit((ended) => {
+      code = ended;
       resolve(code);
     });
   });
   onTestFinished(async () => {
-    if (code === undefined) pty.kill('SIGKILL');
+    if (code === undefined) process.kill(line.pid, 'SIGKILL');
     await within(exited, 2000, 'the process to die after SIGKILL');
   });
 
@@ -211,25 +286,28 @@ export function start(file: string, options: StartOptions = {}): App {
 
   return {
     terminal,
-    pid: pty.pid,
+    pid: line.pid,
     click: (x, y) => write(mouse(35, x, y) + mouse(0, x, y) + mouse(0, x, y, 'm')),
     move: (x, y) => write(mouse(35, x, y)),
     wheel: (x, y, direction, ticks) => write(mouse(direction === 'up' ? 64 : 65, x, y).repeat(ticks)),
+    send: write,
     exited,
+    errors: () => line.errors?.() ?? '',
     output,
     waitForFrame,
     press: (key, mods = []) => terminal.press([...mods, key].join('+')),
     resize: (cols, rows) => terminal.resize(cols, rows),
     signal: (name) => terminal.signal(name),
-    pause: () => pty.pause(),
-    resume: () => pty.resume(),
+    pause: () => line.pause(),
+    resume: () => line.resume(),
+    hangUp: () => line.hangUp?.(),
     cpuMs() {
       // Linux's ps counts whole seconds. The 14th and 15th fields are ticks of 10 ms, and the name before them has no space.
       if (process.platform === 'linux') {
-        const fields = fs.readFileSync(`/proc/${pty.pid}/stat`, 'utf8').split(' ');
+        const fields = fs.readFileSync(`/proc/${line.pid}/stat`, 'utf8').split(' ');
         return (Number(fields[13]) + Number(fields[14])) * 10;
       }
-      const [minutes = '0', seconds = '0'] = spawnSync('ps', ['-o', 'time=', '-p', String(pty.pid)], { encoding: 'utf8' }).stdout.trim().split(':');
+      const [minutes = '0', seconds = '0'] = spawnSync('ps', ['-o', 'time=', '-p', String(line.pid)], { encoding: 'utf8' }).stdout.trim().split(':');
       return (Number(minutes) * 60 + Number(seconds)) * 1000;
     },
     record() {

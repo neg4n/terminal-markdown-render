@@ -16,8 +16,8 @@ use crate::sys::{
 use crate::term::input::{Input, MouseKind};
 use crate::term::keys::{KeyKind, MOD_ALT, MOD_CTRL, MOD_SUPER, Verdict};
 use crate::term::session::{
-    FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID, Terminal,
-    color_queries,
+    Device, FILE_PROBE_ID, LAST_PROBE_ID, NO_GRAPHICS_MESSAGE, PROBE_ID, PROBE_TIMEOUT_MS, Probe, SHM_PROBE_ID,
+    Terminal, color_queries,
 };
 use crate::term::{ImageId, Medium};
 use crate::text::float;
@@ -262,14 +262,14 @@ impl Screen {
 }
 
 /// PIXEL_DISPLAY_SCALE, else the backing scale of the display under the terminal, else 1.
-pub fn display_scale(plat: &dyn Plat, env: &dyn Env) -> f64 {
+pub fn display_scale(plat: &dyn Plat, env: &dyn Env, terminal: Winsize) -> f64 {
     if let Some(set) = env.var_non_empty("PIXEL_DISPLAY_SCALE") {
         let scale = set.parse().unwrap_or(0.0);
         if (0.5..=8.0).contains(&scale) {
             return scale;
         }
     }
-    let found = plat.display_scale();
+    let found = plat.display_scale(terminal);
     if found >= 0.5 { found } else { 1.0 }
 }
 
@@ -282,8 +282,7 @@ impl App<'_> {
         let now = web.now_ms();
         self.screen.term.enter(self.sys, now)?;
         self.screen.active = true;
-        self.screen.scale = display_scale(plat, env);
-        web.set_scale(self.screen.scale);
+        self.measure_scale();
         self.screen.parent = plat.ppid();
         self.screen.parent_checked = now;
         if let Some(path) = env.var_non_empty("TMDR_PERF_LOG") {
@@ -304,6 +303,11 @@ impl App<'_> {
         let stand_in = Winsize { cols: 80, rows: 24, px_w: 640, px_h: 384 };
         self.screen.stand_in = env.var_non_empty("REX_BLOCK").is_some() && self.screen.term.size == stand_in;
         Ok(())
+    }
+
+    fn measure_scale(&mut self) {
+        self.screen.scale = display_scale(self.sys.plat, self.sys.env, self.screen.term.size);
+        self.sys.web.set_scale(self.screen.scale);
     }
 
     /// Appends `<ms> <line>` to the TMDR_PERF_LOG file, if there is one. The clock is mach_absolute_time in ms, the
@@ -327,7 +331,10 @@ impl App<'_> {
         if px_w == self.screen.pane_w && px_h == self.screen.pane_h {
             return;
         }
-        self.screen.stand_in = false;
+        if std::mem::take(&mut self.screen.stand_in) {
+            // The cells of a stand-in size are nobody's.
+            self.measure_scale();
+        }
         self.screen.pane_w = px_w;
         self.screen.pane_h = px_h;
         let scale = self.screen.scale;
@@ -481,7 +488,7 @@ impl App<'_> {
         }
     }
 
-    /// The tty has bytes: decode and route them.
+    /// The terminal has bytes: decode and route them.
     pub fn terminal_readable(&mut self) {
         let now = self.sys.web.now_ms();
         if !self.screen.term.read_all(self.sys.plat, now) {
@@ -550,6 +557,10 @@ impl App<'_> {
             Input::InbandSize { rows, cols, px_h, px_w } => {
                 self.screen.term.size = Winsize { cols, rows, px_w, px_h };
                 self.apply_size();
+                // Rex tells a plugin the size it has already when everything is to be drawn again.
+                if matches!(self.screen.term.device, Device::Stream { .. }) {
+                    self.screen.presenter.forget_shown();
+                }
             }
             Input::CellSize { w, h } => {
                 self.screen.term.cell_w = w;

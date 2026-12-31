@@ -22,7 +22,7 @@ typedef struct {
 int32_t plat_clipboard_write(const uint8_t *text, size_t len);
 int32_t plat_open_url(const uint8_t *url, size_t len);
 int32_t plat_reveal(const uint8_t *path, size_t len);
-double plat_display_scale(void);
+double plat_display_scale(uint32_t rows, uint32_t px_h);  // of the display under a terminal of this size
 int32_t plat_shm_put(const uint8_t *name, size_t name_len, const uint8_t *data, size_t len);
 // Removes a POSIX shared memory object that a terminal did not take.
 int32_t plat_shm_unlink(const uint8_t *name, size_t name_len);
