@@ -297,7 +297,7 @@ replaces the Node process. Otherwise Node stays as the parent and passes signals
 
 ## 9. Linux
 
-An experiment, for x64 with glibc. On Debian unstable with WPE WebKit 2.54.6 it builds and passes `cargo test`, the
+For x64 with glibc. On Debian unstable with WPE WebKit 2.54.6 it builds and passes `cargo test`, the
 self-test and `pnpm test:native`, in a container and with WebKit's own sandbox on. The binary built there also passes
 the self-test and `pnpm test:native` on Arch. Debian 13 has WPE WebKit 2.48, which is too old, and Ubuntu 26.04 and
 Fedora 45 do not package it.
