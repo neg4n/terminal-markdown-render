@@ -98,6 +98,9 @@ impl SyncSocket {
         // Cut lines as bytes, so a character split between reads decodes whole.
         let mut start = 0;
         while let Some(len) = client.input[start..].iter().position(|b| *b == b'\n') {
+            if len > SYNC_MAX_LINE {
+                break;
+            }
             let line = String::from_utf8_lossy(&client.input[start..start + len]).into_owned();
             tells.push(Tell::SyncLine { client: id, line });
             start += len + 1;
@@ -260,6 +263,17 @@ mod tests {
         assert_eq!(told(&fake, &mut sync, [b"a\nb".to_vec(), vec![]]), [line(1, "a"), closed(1)]);
         assert_eq!(fake.calls(), ["unwatch_fd 100", "close 100"]);
         assert_eq!(told(&fake, &mut sync, []), []);
+    }
+
+    #[test]
+    fn a_line_over_64_kib_ends_its_client_also_when_its_end_is_there() {
+        let whole =
+            |len: usize| [vec![b'x'; SYNC_MAX_LINE], [vec![b'x'; len - SYNC_MAX_LINE], b"\nb\n".to_vec()].concat()];
+        let fake = Fake::default();
+        let mut sync = with_clients(&fake, 1);
+        assert_eq!(told(&fake, &mut sync, whole(SYNC_MAX_LINE)).len(), 2);
+        let long = [vec![b"a\n".to_vec()], whole(SYNC_MAX_LINE + 1).to_vec()].concat();
+        assert_eq!(told(&fake, &mut sync, long), [line(1, "a"), closed(1)]);
     }
 
     #[test]
