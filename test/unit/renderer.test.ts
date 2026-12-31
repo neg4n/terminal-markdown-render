@@ -156,7 +156,7 @@ test("a native package counts as installed only with a binary that can run", () 
 test("both renderers print the same usage", () => {
   const root = path.join(__dirname, "..", "..");
   const usage = (file: string, literal: RegExp) => literal.exec(fs.readFileSync(path.join(root, file), "utf8"))?.[1];
-  const node = usage("src/cli.ts", /const USAGE = `([^`]+)`/);
+  const node = usage("src/usage.ts", /const USAGE = `([^`]+)`/);
   assert.ok(node);
   assert.equal(usage("packages/tmdr-native/crates/tmdr-core/src/cli.rs", /const USAGE: &str = "([^"]+)"/), node);
 });

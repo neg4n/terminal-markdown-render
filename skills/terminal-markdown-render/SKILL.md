@@ -17,7 +17,7 @@ When an agent runs the command, the preview opens in a new pane to the right of 
 
 - The file must exist, so write it first. It renders as Markdown whatever its extension.
 - `--split right|left|down|up` picks the side. `--size 0.4` sets the new pane's share of the split, from 0.2 to 0.95.
-- If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. Where the system has no WebKit that it can use, the first run downloads Chromium, about 260 MB, so tell the user before you start it. Macs with Apple silicon and macOS 15 or later download nothing.
+- If the command is not installed, run `npx --yes terminal-markdown-render path/to/file.md`. Where the system has no WebKit that it can use, the first run downloads Chromium, about 125 MB, so tell the user before you start it. Macs with Apple silicon and macOS 15 or later download nothing.
 
 ## Edit the file, do not reopen it
 

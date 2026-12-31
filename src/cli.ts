@@ -19,28 +19,7 @@ import type { PreviewOptions } from "./args";
 import { NO_GRAPHICS_EXIT, NO_PASSTHROUGH_EXIT } from "./graphics-probe";
 import { ensureRuntime } from "./runtime";
 import { previewShared } from "./shared-preview";
-
-const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
-       terminal-markdown-render --skill
-
-Previews a Markdown file in this terminal pane. With --split, or when stdout is
-not a terminal, the preview opens in a new pane next to this one.
-
-tmdr is a shorter name for the same command.
-
-AI agents: run terminal-markdown-render --skill to print the usage guidelines.
-
-Keys: q or ctrl+c quits. ctrl+o, alt+left or ctrl+[ goes back to the document or
-heading a link came from, and ctrl+i, alt+right or ctrl+] goes forward again. In
-the outline's filter field, q types.
-
-The system's WebKit draws the page on Apple silicon Macs with macOS 15 or later
-and on x64 Linux with WPE WebKit 2.54 or later. Chromium does everywhere else.
---renderer native or --renderer pixel (Chromium), or TMDR_RENDERER with the same
-word, overrides that.
-`;
-
-const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
+import { SKILL, USAGE } from "./usage";
 
 const NO_PASSTHROUGH = `tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  ${PASSTHROUGH_CONFIG_LINE}`;
 
@@ -113,11 +92,11 @@ async function openPane({ file, split, size }: PreviewOptions): Promise<void> {
   if (!terminal?.split || !terminal.getCurrentPane) fail(cannotOpenPanes(terminal));
   // In the new pane this message would close with it, unread.
   if (!graphicsUnchecked() && terminal.passthroughAllowed?.() === false) fail(NO_PASSTHROUGH);
-  // Before a pane opens, so what it says reaches whoever ran this one.
-  if (!ensureRuntime()) process.exit(1);
   const tty = callerTty().path;
   const from = await terminal.getCurrentPane({ tty, cwd: process.cwd() });
   if (!from) fail(`could not work out which ${terminal.name} pane this is`);
+  // Before a pane opens, so what it says reaches whoever ran this one.
+  if (!ensureRuntime()) process.exit(1);
   await terminal.split({
     from,
     direction: split ?? "right",

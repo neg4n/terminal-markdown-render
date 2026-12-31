@@ -47,6 +47,9 @@
     "electron": "node node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs",
     "changeset": "changeset"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@zenbu-labs/pixel": "0.6.11",
     "gemoji": "^8.1.0",
@@ -60,8 +63,8 @@
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "tmdr-native-darwin-arm64": "workspace:^0.1.0",
-    "tmdr-native-linux-x64": "workspace:^0.1.0"
+    "tmdr-native-darwin-arm64": "workspace:^",
+    "tmdr-native-linux-x64": "workspace:^"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",

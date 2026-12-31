@@ -101,8 +101,8 @@ a Debian container.
 3. Add its Rust target to `about.toml` and `deny.toml`.
 4. Add `npm/<platform>-<arch>/` with a `package.json` and a README, and how to tell its binary to
    `scripts/check-native-package.mjs`.
-5. Add it to `TARGETS` in `src/native-binary.ts`, to the root's `optionalDependencies` as `workspace:^<version>`, and to
-   the matrix in `.github/workflows/native.yml`.
+5. Add it to `TARGETS` in `src/native-binary.ts`, to the root's `optionalDependencies` as `workspace:^`, and to the
+   matrix in `.github/workflows/native.yml`.
 
 To build on Linux, install a C compiler, WPE WebKit 2.54 or later with its headers, and bubblewrap. Then run
 `pnpm build:native:bin` in the root. `cargo test` and `pnpm test:native` also need `clang`. DESIGN.md section 9

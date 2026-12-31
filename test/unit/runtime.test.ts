@@ -58,6 +58,11 @@ function ensure(extra: NodeJS.ProcessEnv = {}) {
 const hasUnzip = spawnSync("unzip", ["-v"]).error === undefined;
 
 describe.runIf(hasUnzip)("with unzip", () => {
+  test("does not hand an empty XDG_CACHE_HOME to the script, which would write to the current directory", () => {
+    script(`${install}\nconsole.log("cache:" + process.env.XDG_CACHE_HOME);`);
+    expect(ensure({ XDG_CACHE_HOME: "" }).said).toContain("cache:undefined");
+  });
+
   test("a missing Chromium is downloaded without a question, with one line and the script's own output", () => {
     script(`console.log("to stdout"); console.error("50 %");${install}`);
 

@@ -680,13 +680,19 @@ cleanup_bootstrap() {
 }
 
 # Approves exactly the staged version that package.json has on main, so a
-# placeholder is never approved by mistake, then removes the placeholder.
+# placeholder is never approved by mistake, then removes the placeholder. The
+# package at the repo root depends on the others, so it goes live last, and not
+# at all when one of them failed: an install would miss them.
 cmd_approve() {
     local dir name version ids id failed=0
     [[ "${1:-}" == "--yes" ]] && ASSUME_YES=true
     npm_login || return 1
     while IFS=$'\t' read -r -u 3 dir name version; do
         [[ -n "$name" ]] || continue
+        if [[ "$dir" == "." && $failed -gt 0 ]]; then
+            fail "${name}@${version} waits until the packages above are live. Run this again."
+            continue
+        fi
         ids=$("${NPM[@]}" stage list "$name" --json --registry="$REGISTRY" 2> /dev/null \
             | jq -r --arg v "$version" '.[]? | select(.version == $v) | .id')
         if [[ -z "$ids" ]]; then
@@ -700,7 +706,7 @@ cmd_approve() {
             fi
         done
         cleanup_bootstrap "$name"
-    done 3< <(packages)
+    done 3< <(packages | awk -F '\t' '$1 == "." { root = $0; next } { print } END { if (root) print root }')
     [[ $failed -eq 0 ]]
 }
 
