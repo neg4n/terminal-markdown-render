@@ -60,6 +60,8 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
   let lastInput = 0;
   let typing = false;
   let typingAsked = 0;
+  let typingAnswered = 0;
+  let clickAsked = 0;
   let closed = false;
   let report = spec.onClosed;
   // Undone in reverse when the root stops, so a pane that failed half way releases what it took.
@@ -70,6 +72,8 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
     onKey(event) {
       const command = commandFor(event, typing);
       if (command === null) return;
+      // The last click may have focused a field, which the page has not said yet. Then q belongs to the field.
+      if (command.kind === "quit" && !event.mods.ctrl && clickAsked > typingAnswered) return;
       if (command.kind === "quit") root.stop();
       else history.travel(command.travel);
       return true;
@@ -131,6 +135,7 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
       if (input.type === "mouseUp" || input.type === "rawKeyDown") {
         lastInput = Date.now();
         askTyping();
+        if (input.type === "mouseUp") clickAsked = typingAsked;
       }
       if (SCROLL_INPUTS.has(input.type)) scroll.userScrolled();
     });
@@ -205,12 +210,14 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
     }
   }
 
-  // The page answers whether a text field has focus. A later question overrides an earlier answer, and a hung page
-  // answers false, so q always quits from it.
+  // The page answers whether a text field has focus. A later question overrides an earlier answer, and a hung page counts
+  // as false after a while, so q always quits from it.
   function askTyping(): void {
     const asked = ++typingAsked;
     void page.typing().then((answer) => {
-      if (asked === typingAsked) typing = answer;
+      if (asked !== typingAsked) return;
+      typing = answer;
+      typingAnswered = asked;
     });
   }
 
