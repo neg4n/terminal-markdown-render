@@ -31,7 +31,6 @@ export type PaneTerminal =
       readonly kind: "device";
       readonly tty: TtyPath;
       readonly env: Readonly<Record<string, string>>;
-      readonly displayScale: number | null;
     };
 
 export interface PaneSpec {
@@ -66,7 +65,6 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
   // Undone in reverse when the root stops, so a pane that failed half way releases what it took.
   const taken: (() => void)[] = [() => shared.scheme.forget(spec.authority)];
 
-  const resizeListeners = process.listeners("SIGWINCH");
   const root = createRoot({
     ...terminalOptions(spec.terminal),
     onKey(event) {
@@ -87,13 +85,6 @@ export function openPane(spec: PaneSpec, shared: Shared): Pane {
   let scroll: ScrollSync;
   let preview: Preview;
   try {
-    // pixel resizes a root with a terminal device on the process's SIGWINCH and never stops listening. A pane on another
-    // process's terminal never gets that signal: its owner calls resized() instead.
-    if (spec.terminal.kind === "device") {
-      for (const listener of process.listeners("SIGWINCH")) {
-        if (!resizeListeners.includes(listener)) process.off("SIGWINCH", listener);
-      }
-    }
     reportScheme();
 
     const editors = startSync({
@@ -276,11 +267,7 @@ function terminalOptions(terminal: PaneTerminal): Pick<RootOptions, "tty" | "ses
     case "inherited":
       return {};
     case "device": {
-      const { tty, env, displayScale } = terminal;
-      return {
-        tty,
-        sessionEnv: displayScale === null ? { ...env } : { ...env, PIXEL_DISPLAY_SCALE: String(displayScale) },
-      };
+      return { tty: terminal.tty, sessionEnv: { ...terminal.env } };
     }
   }
 }
