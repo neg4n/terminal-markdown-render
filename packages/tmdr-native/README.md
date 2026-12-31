@@ -183,7 +183,6 @@ Each npm package has the licence of tmdr, `THIRD-PARTY-NOTICES.md` for the npm p
 
 Command line and panes:
 
-- A wrong value for `--split` or `--size` is reported only when the file exists. Otherwise the message is about the file.
 - In Rex and WezTerm, a list of panes that is not JSON gives the message that tmdr "could not work out which" pane this is.
 - Whole numbers from 2^63 up to 1e21 in a terminal's answer all read as 9223372036854775807.
 - In cmux, an id that is the text `0`, `false` or `NaN` counts as missing.
