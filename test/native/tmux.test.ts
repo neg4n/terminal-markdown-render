@@ -6,7 +6,7 @@ import { spawn } from '@lydell/node-pty';
 import { expect, onTestFinished, test } from 'vitest';
 
 import { CELL, CellGrid, DEFAULT_SETUP, Terminal } from '../e2e/support/terminal.ts';
-import type { Frame } from '../e2e/support/terminal.ts';
+import type { Connection, Frame } from '../e2e/support/terminal.ts';
 import { binary, document, environment, sleep, start, tempDir, within } from './harness.ts';
 
 // Inside tmux the app draws with Kitty's Unicode placeholders: graphics go through tmux's passthrough to the terminal
@@ -91,7 +91,8 @@ const hasTmux = spawnSync('tmux', ['-V']).status === 0;
 
 // A real tmux between the app and the fake terminal: tmux takes the passthrough off and hands the graphics commands
 // to the terminal outside, and keeps the placeholder cells as text, which `capture-pane` reads back.
-function realTmux(...command: string[]) {
+// `media` as in `Connection`: with shared memory a frame is a few bytes, and the fake terminal shows none of it.
+function realTmux(command: readonly string[], media?: Connection['media']) {
   const dir = tempDir();
   const socket = path.join(dir, 'tmux');
   const config = path.join(dir, 'tmux.conf');
@@ -114,7 +115,8 @@ function realTmux(...command: string[]) {
   });
   const terminal = new Terminal({
     setup: DEFAULT_SETUP,
-    placeholders: true,
+    placeholders: !media,
+    media,
     send: (bytes) => pty.write(Buffer.from(bytes, 'latin1')),
     exitCode: () => code,
   });
@@ -142,7 +144,7 @@ function realTmux(...command: string[]) {
 }
 
 test.skipIf(!hasTmux)('in a real tmux the cells it keeps show the page', async () => {
-  const { terminal, tmux, transmission } = realTmux(binary(), document('notes.md', '# Notes\n\nSome text under a heading.\n'));
+  const { terminal, tmux, transmission } = realTmux([binary(), document('notes.md', '# Notes\n\nSome text under a heading.\n')]);
   const { cols, rows } = DEFAULT_SETUP;
   await transmission();
 
@@ -157,7 +159,7 @@ test.skipIf(!hasTmux)('in a real tmux the cells it keeps show the page', async (
 });
 
 test.skipIf(!hasTmux)('a split in a tmux window nobody looks at draws once somebody does', async () => {
-  const { ready, tmux, transmitted, transmission } = realTmux('sh');
+  const { ready, tmux, transmitted, transmission } = realTmux(['sh'], ['shm']);
   await ready();
   tmux('new-window', '-d', `'${binary()}' '${document('notes.md', '# Notes\n')}' --split right; sleep 60`);
   const panes = () => tmux('list-panes', '-t', 'tmdr:1').trim().split('\n').length;
@@ -175,7 +177,7 @@ test.skipIf(!hasTmux)('a split in a tmux window nobody looks at draws once someb
 
 test.skipIf(!hasTmux)('a file saved while another tmux window is in front shows on the way back', async () => {
   const file = document('notes.md', '# Before\n');
-  const { terminal, tmux, transmitted, transmission } = realTmux(binary(), file);
+  const { terminal, tmux, transmitted, transmission } = realTmux([binary(), file]);
   await transmission();
   const { cols, rows } = DEFAULT_SETUP;
   const shown = () => terminal.fromCells(CellGrid.fromLines(tmux('capture-pane', '-p', '-e', '-t', 'tmdr:0'), cols, rows))!.rgba;
@@ -196,7 +198,7 @@ test.skipIf(!hasTmux)('a file saved while another tmux window is in front shows 
 
 test.skipIf(!hasTmux)('a preview beside the pane with the keys types nothing into it', async () => {
   const file = document('notes.md', '# Before\n');
-  const { ready, tmux, transmission } = realTmux('cat');
+  const { ready, tmux, transmission } = realTmux(['cat'], ['shm']);
   await ready();
   tmux('split-window', '-h', `'${binary()}' '${file}'`);
   await transmission();
