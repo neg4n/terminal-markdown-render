@@ -35,6 +35,10 @@ typedef void (*Evaluate)(id, SEL, id, id, id, id);
 static Evaluate evaluate;
 static void slow_evaluate(id self, SEL cmd, id script, id frame, id world, id done) {
     id then = [done copy];
+    if ([script containsString:@"pageNative.wheel("] && ++wheels == atoi(getenv("TMDR_TEST_SLOW_WHEEL"))) {
+        held = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, atoi(getenv("TMDR_TEST_SLOW_MS")) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ release(); });
+    }
     pass(^{ evaluate(self, cmd, script, frame, world, then); });
 }
 
@@ -42,10 +46,6 @@ typedef void (*Call)(id, SEL, id, id, id, id, id);
 static Call call;
 static void slow_call(id self, SEL cmd, id body, NSDictionary *arguments, id frame, id world, id done) {
     id then = [done copy];
-    if ([[arguments[@"__tmdr_src"] description] containsString:@"pageNative.wheel("] && ++wheels == atoi(getenv("TMDR_TEST_SLOW_WHEEL"))) {
-        held = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, atoi(getenv("TMDR_TEST_SLOW_MS")) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ release(); });
-    }
     pass(^{ call(self, cmd, body, arguments, frame, world, then); });
 }
 
@@ -123,17 +123,17 @@ void webkit_web_view_get_snapshot(WebKitWebView *view, WebKitSnapshotRegion regi
 
 void webkit_web_view_evaluate_javascript(WebKitWebView *view, const char *script, gssize len, const char *world, const char *uri,
                                          GCancellable *c, GAsyncReadyCallback done, void *data) {
-    pass((Request){.kind = 1, .view = view, .script = len < 0 ? g_strdup(script) : g_strndup(script, len), .world = g_strdup(world), .done = done, .data = data});
-}
-
-void webkit_web_view_call_async_javascript_function(WebKitWebView *view, const char *body, gssize len, GVariant *arguments,
-                                                    const char *world, const char *uri, GCancellable *c, GAsyncReadyCallback done, void *data) {
-    const char *source = "";
-    if (arguments) g_variant_lookup(g_variant_ref_sink(arguments), "__tmdr_src", "&s", &source);
+    char *source = len < 0 ? g_strdup(script) : g_strndup(script, len);
     if (strstr(source, "pageNative.wheel(") && ++wheels == atoi(getenv("TMDR_TEST_SLOW_WHEEL"))) {
         held = TRUE;
         g_timeout_add(atoi(getenv("TMDR_TEST_SLOW_MS")), release_all, NULL);
     }
+    pass((Request){.kind = 1, .view = view, .script = source, .world = g_strdup(world), .done = done, .data = data});
+}
+
+void webkit_web_view_call_async_javascript_function(WebKitWebView *view, const char *body, gssize len, GVariant *arguments,
+                                                    const char *world, const char *uri, GCancellable *c, GAsyncReadyCallback done, void *data) {
+    if (arguments) g_variant_ref_sink(arguments);
     pass((Request){.kind = 2, .view = view, .script = len < 0 ? g_strdup(body) : g_strndup(body, len), .arguments = arguments, .world = g_strdup(world), .done = done, .data = data});
 }
 `;

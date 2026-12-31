@@ -805,7 +805,7 @@ impl App<'_> {
     pub fn flush_wheel(&mut self) {
         let Some((request, script)) = self.screen.wheel_call.take() else { return };
         if let Some(page) = self.page {
-            self.sys.web.eval(page, World::Isolated, Eval::Answer, &script, request);
+            self.sys.web.eval(page, World::Isolated, Eval::Now, &script, request);
         }
     }
 

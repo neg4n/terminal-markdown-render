@@ -106,6 +106,7 @@ fn main() {
     assert_eq!(page.web.snapshot(ViewId(99), Rect::WHOLE, 0, &mut rgba).unwrap_err().code, -1);
 
     peek(&page, scale, &rgba);
+    what_the_page_said_is_there_with_the_snapshot(&page, &mut rgba);
     input(&page);
     page.web.close(view);
     println!("smoke: ok ({}x{} px, {:.1} ms)", info.width, info.height, info.ms);
@@ -151,6 +152,21 @@ fn peek(page: &Page, scale: u32, whole: &[u8]) {
     assert_ne!(hashes[0], hashes[half]);
     let again = page.web.peek_take(request, PeekShot { hashes: &mut hashes, masked: &mut masked, rgba: &mut [] });
     assert_eq!(again.unwrap_err().code, -1);
+}
+
+/// A frame trusts this order (App::page_moved_on): a script asked before a snapshot has answered, and what the page
+/// said meanwhile has arrived, when the snapshot is back.
+fn what_the_page_said_is_there_with_the_snapshot(page: &Page, rgba: &mut [u8]) {
+    for n in 0..20_u64 {
+        let request = RequestId(100 + n);
+        let script = format!("(webkit.messageHandlers.tmdr.postMessage({{ t: 'dirt', n: {n} }}), {n})");
+        page.web.eval(page.view, World::Isolated, Eval::Now, &script, request);
+        page.web.snapshot(page.view, Rect { x: 0, y: 0, w: 400, h: 20 }, 0, rgba).expect("a snapshot");
+        let there: Vec<WebEvent> = std::iter::from_fn(|| page.web.next_event()).collect();
+        let answered = there.iter().any(|e| *e == WebEvent::Evaluated { request, ok: true, json: n.to_string() });
+        let said = there.iter().any(|e| matches!(e, WebEvent::PageSaid { json, .. } if parsed(json)["n"] == json!(n)));
+        assert!(answered && said, "snapshot {n} came first: {there:?}");
+    }
 }
 
 fn input(page: &Page) {

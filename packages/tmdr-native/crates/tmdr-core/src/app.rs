@@ -1,7 +1,7 @@
 //! The runtime's state: the views, what the engine waits for, the watches and the socket, and the events for the
 //! engine. Each piece of state has one owner; this struct only routes between them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::mem;
 
@@ -117,6 +117,8 @@ pub struct App<'a> {
     pub tells: Vec<Tell>,
     pub awaiting: BTreeMap<RequestId, Awaiting>,
     pub next_request: u64,
+    /// Events that a frame took from the web backend to look at (App::page_moved_on). They are handled first.
+    pub looked_at: VecDeque<WebEvent>,
     pub watches: Watches,
     pub sync: SyncSocket,
     pub keys: KeyTable,
@@ -184,6 +186,7 @@ impl<'a> App<'a> {
             tells: Vec::new(),
             awaiting: BTreeMap::new(),
             next_request: 1,
+            looked_at: VecDeque::new(),
             watches: Watches::default(),
             sync: SyncSocket::default(),
             keys: KeyTable::initial(),
@@ -517,7 +520,7 @@ impl<'a> App<'a> {
 
     /// Drains the web backend's queue.
     pub fn drain_web(&mut self) {
-        while let Some(event) = self.sys.web.next_event() {
+        while let Some(event) = self.looked_at.pop_front().or_else(|| self.sys.web.next_event()) {
             if self.debug {
                 self.sys.stdio.print_err(&format!("tmdr event: {}", describe(&event)));
             }

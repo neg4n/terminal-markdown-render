@@ -104,9 +104,11 @@ int32_t web_go_to(uint32_t view, uint32_t index);
 int64_t web_history(uint32_t view, uint8_t *out, size_t cap);
 
 // ---- scripts and messages
-// world: 0 the page's own world, 1 the isolated "tmdr" world. raw: 1 runs the script for its effect and answers null;
-// 0 evaluates it as an expression, awaits a promise, and answers its JSON.
-void web_eval(uint32_t view, uint32_t world, uint32_t raw, const uint8_t *script, size_t script_len, uint64_t request);
+// world: 0 the page's own world, 1 the isolated "tmdr" world. how: WEB_EVAL_ANSWER evaluates the script as an expression,
+// awaits a promise, and answers its JSON; WEB_EVAL_RUN runs it for its effect and answers null; WEB_EVAL_NOW is
+// WEB_EVAL_ANSWER without waiting for a promise, and its answer is in the queue when a snapshot asked for after it returns.
+enum { WEB_EVAL_ANSWER = 0, WEB_EVAL_RUN = 1, WEB_EVAL_NOW = 2 };
+void web_eval(uint32_t view, uint32_t world, uint32_t how, const uint8_t *script, size_t script_len, uint64_t request);
 void web_post(uint32_t view, const uint8_t *events_json, size_t len);
 void web_reply(uint64_t call, uint32_t ok, const uint8_t *json, size_t len);
 

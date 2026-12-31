@@ -163,6 +163,9 @@ commands.
 - **Change.** The runtime takes a snapshot, hashes its rows and uploads those that differ from what the terminal shows. When
   the page named the rows, the snapshot covers only those and 16 CSS pixels around them. For a hover, `page.js` finds them
   from the `:hover` rules in the style sheets.
+- **A page that moved on.** WebKit does things in order, so what the page said before a snapshot is in the queue when the
+  snapshot is back, wheel answers included. When that says that the page changed or is at another offset, the rows do not
+  go next to older ones and a snapshot of the whole pane follows (`page_moved_on`).
 - **Settle.** The frame 100 ms after the last change compares the whole pane and corrects anything the others got wrong.
 - **Limits.** A pane has at most 24 bands. More become one whole image, or the thinnest neighbours are joined. The settle
   frame joins them down to 12.
