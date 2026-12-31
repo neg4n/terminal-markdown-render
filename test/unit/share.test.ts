@@ -11,7 +11,7 @@ function situation({ env = {}, build = {}, ...rest } = {}) {
     env: { TERMINAL_MARKDOWN_RENDER_SHARE: "1", XDG_STATE_HOME: STATE, ...env },
     platform: "darwin",
     onTerminal: true,
-    sandboxProblem: null,
+    machineProblem: null,
     build: { version: "1.1.0", entry: "/opt/tmr/dist/host.js", entryMtimeMs: 1000, pixelVersion: "0.4.1", ...build },
     ...rest,
   };
@@ -46,7 +46,7 @@ test("a preview runs alone on a platform pixel does not draw on", () => {
 });
 
 test("a preview runs alone when Chromium's sandbox cannot start", () => {
-  const sharing = sharingFor(situation({ platform: "linux", sandboxProblem: "AppArmor blocks user namespaces" }));
+  const sharing = sharingFor(situation({ platform: "linux", machineProblem: "AppArmor blocks user namespaces" }));
   assert.equal(sharing.kind, "alone");
   assert.match(sharing.because, /AppArmor blocks user namespaces/);
 });

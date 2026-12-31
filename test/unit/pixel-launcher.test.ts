@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "vitest";
 
 import * as launcher from "../../src/pixel-launcher";
-import { FRONTMOST_WINDOW } from "../../src/display-scale";
-import { createRequire } from "node:module";
+import { downloadCommand, runtimeInstalled } from "../../src/runtime";
 
 const require = createRequire(import.meta.url);
 
-// A shared host is started by hand, so what pixel's launcher does for an app it starts is copied here. These tests
-// read pixel's own files and fail when a copied line is no longer there, so a pixel upgrade cannot leave a copy behind.
+// The preview starts pixel's Electron itself, so some of what pixel does around it is copied here. These tests read
+// pixel's own files and fail when a copied line is no longer there, so a pixel upgrade cannot leave a copy behind.
 
 const PIXEL = path.dirname(require.resolve("@zenbu-labs/pixel/package.json"));
 const ROOT = path.join(__dirname, "..", "..");
@@ -22,22 +22,20 @@ test("the terminal reset is pixel's", () => {
   assert.ok(literal, "bin.js no longer defines TERMINAL_RESET");
   assert.equal(launcher.TERMINAL_RESET, new Function(`return ${literal[1]}`)());
   assert.match(bin, /execFileSync\)\("stty", \["sane"\], \{ stdio: \[fd, "ignore", "ignore"\] \}\)/);
-  assert.match(bin, /if \(signal && !streamed && !process\.env\.PIXEL_EMBED\)\s+resetTerminal\(tty\);/);
 });
 
-test("the crash line is pixel's, and pixel skips it after a hangup", () => {
+test("the crash line is pixel's", () => {
   assert.ok(bin.includes("process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\\n`);"));
   assert.equal(launcher.crashLine(3, "/x.log"), "pixel crashed (exit code 3). Full logs: /x.log\n");
-  assert.match(bin, /if \(signal === "SIGHUP"\)\s+terminalClosed = true;/);
-  assert.match(bin, /if \(terminalClosed\)\s+return resolve\(code \?\? 128\);/);
 });
 
 test("the Electron binary is pixel's, and PIXEL_ELECTRON_APP replaces it", () => {
-  assert.ok(bin.includes("const override = process.env.PIXEL_ELECTRON_APP;"));
-  assert.ok(bin.includes("return (0, app_executable_1.appExecutable)(override);"));
-  assert.ok(bin.includes('const dist = node_path_1.default.resolve(__dirname, "..", "electron", "dist");'));
-  assert.ok(bin.includes('? node_path_1.default.join(dist, "Electron.app", "Contents", "MacOS", "pixel")'));
-  assert.ok(bin.includes(': node_path_1.default.join(dist, "pixel");'));
+  const browser = source("browser.js");
+  assert.ok(
+    browser.includes(
+      'path_1.default.resolve(__dirname, "../electron/dist", process.platform === "darwin" ? "Electron.app/Contents/MacOS/pixel" : "pixel")',
+    ),
+  );
   const dist = path.join(PIXEL, "electron", "dist");
   const expected =
     process.platform === "darwin" ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel") : path.join(dist, "pixel");
@@ -45,16 +43,33 @@ test("the Electron binary is pixel's, and PIXEL_ELECTRON_APP replaces it", () =>
   assert.equal(launcher.electronBinary({ PIXEL_ELECTRON_APP: "/opt/electron/electron" }), "/opt/electron/electron");
 });
 
-test("Electron is started on pixel's bootstrap", () => {
-  assert.ok(bin.includes('const bootstrap = node_path_1.default.join(__dirname, "bootstrap.js");'));
-  assert.ok(bin.includes("(0, node_child_process_1.spawn)(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs]"));
-  assert.equal(launcher.bootstrapScript(), path.join(PIXEL, "dist", "bootstrap.js"));
+test("pixel's script downloads Electron to where the preview looks for it", () => {
+  const command = downloadCommand(PIXEL);
+  const script = /^node '(.+)' (\S+)$/.exec(command);
+  assert.ok(script, command);
+  assert.equal(script[2], `${process.platform}-${process.arch}`);
+  const text = fs.readFileSync(script[1], "utf8");
+  assert.ok(text.includes('const electronDir = path.join(packageDir, "electron");'));
+  assert.ok(text.includes('const dest = path.join(electronDir, "dist");'));
+  assert.ok(text.includes('const marker = path.join(dest, ".zenbu-electron-sha256");'));
+  assert.equal(runtimeInstalled("/nowhere", {}), false);
+  assert.equal(runtimeInstalled("/nowhere", { PIXEL_ELECTRON_APP: "/opt/electron/electron" }), true);
+});
+
+test("installing pixel downloads nothing", () => {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(PIXEL, "package.json"), "utf8"));
+  for (const name of ["preinstall", "install", "postinstall"]) assert.equal(scripts?.[name], undefined, name);
+});
+
+test("web views run in the Electron process that imports pixel/electron", () => {
+  assert.ok(source("electron/index.js").includes("provideBrowserHost)({ app: electron.app"));
+  assert.match(source("web/client.js"), /if \(provider_1\.browserHost\)\s+return new provider_1\.browserHost\.PageHost\(/);
 });
 
 test("on Linux without a display Chromium gets pixel's headless switches", () => {
   assert.match(
-    bin,
-    /if \(process\.platform === "linux"\) \{[\s\S]*if \(!process\.env\.DISPLAY && !process\.env\.WAYLAND_DISPLAY\) \{\s+chromiumArgs\.push\("--ozone-platform=headless", "--screen-info=\{8192x8192\}"\);/,
+    source("web/client.js"),
+    /if \(process\.platform === "linux" && !process\.env\.DISPLAY && !process\.env\.WAYLAND_DISPLAY\)\s+args\.push\("--ozone-platform=headless", "--screen-info=\{8192x8192\}"\);/,
   );
   assert.deepEqual(launcher.headlessSwitches("linux", {}), ["--ozone-platform=headless", "--screen-info={8192x8192}"]);
   assert.deepEqual(launcher.headlessSwitches("linux", { DISPLAY: ":0" }), []);
@@ -62,16 +77,14 @@ test("on Linux without a display Chromium gets pixel's headless switches", () =>
   assert.deepEqual(launcher.headlessSwitches("darwin", {}), []);
 });
 
-test("the Linux sandbox is checked with pixel's own function", () => {
-  assert.ok(bin.includes("let sandboxError = (0, sandbox_1.linuxSandboxError)(electron);"));
-  assert.equal(typeof require(path.join(PIXEL, "dist", "sandbox.js")).linuxSandboxError, "function");
+test("an Electron that is not there is a problem with the machine", () => {
+  assert.match(launcher.machineProblem({ PIXEL_ELECTRON_APP: "/nowhere/electron" }) ?? "", /\/nowhere\/electron/);
 });
 
-test("the log file is the one pixel's launcher writes for this package", () => {
+test("the log file is where pixel's launcher keeps an app's", () => {
   assert.ok(bin.includes('const state = process.env.XDG_STATE_HOME ?? node_path_1.default.join(node_os_1.default.homedir(), ".local", "state");'));
   assert.ok(bin.includes('const dir = node_path_1.default.join(state, "pixel", "logs");'));
   assert.ok(bin.includes("return node_path_1.default.join(dir, `${node_path_1.default.basename(appDir)}.stderr.log`);"));
-  assert.ok(bin.includes("const log = logFile(appDir(entry));"));
   assert.equal(
     launcher.launcherLog({ XDG_STATE_HOME: "/state" }),
     path.join("/state", "pixel", "logs", `${path.basename(ROOT)}.stderr.log`),
@@ -102,20 +115,6 @@ test("a host is started without the variables that describe one launch", () => {
   }
 });
 
-test("the terminal window is found the way pixel finds it, under pixel's condition", () => {
-  const root = source("root.js");
-  assert.ok(
-    root.includes(
-      "if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(scale_1.electronDisplays.scaleFactors()).size > 1) {",
-    ),
-  );
-  assert.ok(root.includes("const ratio = bounds && !stopping ? scaler.located(bounds) : null;"));
-  const scale = source("scale.js");
-  assert.ok(scale.includes("scaleAt: (bounds) => electron_1.screen.getDisplayMatching(bounds).scaleFactor,"));
-  assert.ok(scale.includes("const explicit = Number(env.PIXEL_DISPLAY_SCALE);"));
-  const window = source("terminal-window.js");
-  assert.ok(window.includes(`const FRONTMOST_WINDOW = \`${FRONTMOST_WINDOW}\`;`));
-  assert.ok(window.includes('const ancestors = processAncestors((await run("ps", ["-axo", "pid=,ppid="])).stdout, process.pid);'));
-  assert.ok(window.includes('await run("osascript", ["-l", "JavaScript", "-e", FRONTMOST_WINDOW, ...ancestors.map(String)]);'));
-  assert.ok(window.includes("for (let at = parents.get(pid); at && at > 1 && !ancestors.includes(at); at = parents.get(at)) {"));
+test("a root for another process's terminal stops listening for its resizes", () => {
+  assert.ok(source("root.js").includes('process.off("SIGWINCH", terminalResized);'));
 });

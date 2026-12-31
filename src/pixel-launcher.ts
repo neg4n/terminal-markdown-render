@@ -4,14 +4,16 @@ import os from "node:os";
 import path from "node:path";
 
 import { appExecutable } from "@zenbu-labs/pixel/app-executable";
+import { checkMachineWebViewSupport, installAppArmorProfile } from "@zenbu-labs/pixel/browser";
+import type { WebViewSupport } from "@zenbu-labs/pixel/browser";
 
 import { CLI_PID_ENV } from "./alive";
 import { pixelDirectory } from "./runtime";
 
-// What pixel's launcher (dist/bin.js, which exports none of it) does around an Electron it starts, copied for a host
-// that is started without it. test/unit/pixel-launcher.test.ts fails when pixel's copy of any of these changes.
-
-type PixelSandbox = typeof import("../node_modules/@zenbu-labs/pixel/dist/sandbox.js");
+// Starts Electron on this package's own scripts. pixel's launcher (dist/bin.js) runs an app in Node since 0.6 and keeps
+// Electron for the web views, in a process of its own. The preview needs both in one: its md: protocol, the paint events
+// and the page's webContents exist in Electron's process only. What is copied from pixel here is checked against pixel's
+// files by test/unit/pixel-launcher.test.ts.
 
 export const TERMINAL_RESET =
   "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[?2033l\x1b[0m\x1b[0 q" +
@@ -44,7 +46,7 @@ export function electronBinary(env: NodeJS.ProcessEnv): string {
 }
 
 export function bootstrapScript(): string {
-  return path.join(pixelDirectory(), "dist", "bootstrap.js");
+  return path.join(__dirname, "bootstrap.js");
 }
 
 // Headless ozone reports a 1x1 screen unless told otherwise.
@@ -54,16 +56,28 @@ export function headlessSwitches(platform: NodeJS.Platform, env: NodeJS.ProcessE
     : [];
 }
 
-export function sandboxProblem(env: NodeJS.ProcessEnv): string | null {
-  const sandbox: PixelSandbox = require(path.join(pixelDirectory(), "dist", "sandbox.js"));
-  try {
-    return sandbox.linuxSandboxError(electronBinary(env));
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+// Why Electron cannot start on this machine, or null. pixel's reason "loader" also means that there is no ldd to ask, so
+// Electron is tried then.
+export function machineProblem(env: NodeJS.ProcessEnv): string | null {
+  return problemIn(machineSupport(env));
 }
 
-// The file pixel's launcher appends a preview's stderr to, named after this package's directory.
+// As machineProblem, but Ubuntu's missing AppArmor profile is installed first, which asks for the sudo password.
+export function machineProblemAfterSetup(env: NodeJS.ProcessEnv): string | null {
+  const support = machineSupport(env);
+  if (support.available || !support.needsAppArmor) return problemIn(support);
+  return problemIn(installAppArmorProfile(electronBinary(env)));
+}
+
+function machineSupport(env: NodeJS.ProcessEnv): WebViewSupport {
+  return checkMachineWebViewSupport({ executable: electronBinary(env), sandbox: true });
+}
+
+function problemIn(support: WebViewSupport): string | null {
+  return support.available || support.reason === "loader" ? null : support.message;
+}
+
+// The file a preview's stderr is appended to: where pixel's launcher keeps an app's, named after this package's directory.
 export function launcherLog(env: NodeJS.ProcessEnv): string {
   const state = env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state");
   return path.join(state, "pixel", "logs", `${path.basename(path.join(__dirname, ".."))}.stderr.log`);
@@ -71,6 +85,15 @@ export function launcherLog(env: NodeJS.ProcessEnv): string {
 
 export function crashLine(code: number, log: string): string {
   return `pixel crashed (exit code ${code}). Full logs: ${log}\n`;
+}
+
+export function ownTty(): string | null {
+  try {
+    const found = execFileSync("tty", { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" }).trim();
+    return found.startsWith("/dev/") ? found : null;
+  } catch {
+    return null;
+  }
 }
 
 export function resetTerminal(tty: string): void {

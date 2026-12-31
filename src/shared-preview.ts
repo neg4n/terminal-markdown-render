@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -11,13 +10,13 @@ import { startHost } from "./host-launch";
 import type { StartedHost } from "./host-launch";
 import { ANSWER_WITHIN_MS, isTtyPath, requestPane } from "./pane-link";
 import type { RemotePane, TtyPath } from "./pane-link";
-import { crashLine, launcherLog, resetTerminal, sandboxProblem } from "./pixel-launcher";
+import { crashLine, launcherLog, machineProblem, ownTty, resetTerminal } from "./pixel-launcher";
 import { sharingAsked, sharingFor, thisBuild } from "./share";
 import type { HostAddress } from "./share";
 
 // Showing a preview through a shared host. Whatever this returns, the terminal is ready for what comes next:
-// "closed" means the preview ran and ended, "alone" that the caller shows it with pixel's own launcher, as before
-// sharing existed, on a cooked terminal on the main screen.
+// "closed" means the preview ran and ended, "alone" that the caller shows it in an Electron of its own,
+// on a cooked terminal on the main screen.
 
 export type SharedOutcome =
   | { readonly kind: "closed"; readonly code: number }
@@ -49,7 +48,7 @@ export interface Means {
   readonly graceMs: number;
 }
 
-// As long as the alone path gives pixel before SIGKILL.
+// As long as the alone path waits before SIGKILL.
 const GIVE_UP_AFTER_MS = 3000;
 // A cold Electron start takes about a second.
 const HOST_START_MS = 10_000;
@@ -70,12 +69,12 @@ export async function previewShared(file: string): Promise<SharedOutcome> {
       platform: process.platform,
       onTerminal: tty.isatty(0) && tty.isatty(1),
       build: thisBuild(),
-      sandboxProblem: process.platform === "linux" ? sandboxProblem(env) : null,
+      machineProblem: process.platform === "linux" ? machineProblem(env) : null,
     });
     if (sharing.kind === "off") return { kind: "alone", because: "sharing is off" };
     if (sharing.kind === "alone") return alone(sharing.because);
     const terminal = ownTty();
-    if (terminal === null) return alone("could not work out which tty this is");
+    if (terminal === null || !isTtyPath(terminal)) return alone("could not work out which tty this is");
     const outcome = await showInSharedHost(
       { file, tty: terminal, env: definedIn(env), pid: process.pid, signals: process },
       sharing.address,
@@ -254,15 +253,6 @@ function show(
       }
     });
   });
-}
-
-function ownTty(): TtyPath | null {
-  try {
-    const found = execFileSync("tty", { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8" }).trim();
-    return isTtyPath(found) ? found : null;
-  } catch {
-    return null;
-  }
 }
 
 function definedIn(env: NodeJS.ProcessEnv): Record<string, string> {

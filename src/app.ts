@@ -9,7 +9,7 @@ import { openPane } from "./pane";
 import { LOCAL, startShared } from "./shared";
 
 const file = process.argv[2];
-if (!file) throw new Error("usage: pixel dist/app.js -- <file.md>");
+if (!file) throw new Error("usage: <electron> dist/bootstrap.js dist/app.js <file.md>");
 
 const cliPid = parsePid(process.env[CLI_PID_ENV]);
 const pane = openPane(

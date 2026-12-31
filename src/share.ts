@@ -25,8 +25,8 @@ export interface Situation {
   readonly platform: NodeJS.Platform;
   readonly onTerminal: boolean;
   readonly build: Build;
-  // What pixel's linuxSandboxError says about the Electron binary, or null.
-  readonly sandboxProblem: string | null;
+  // Why Electron cannot start on this machine, or null.
+  readonly machineProblem: string | null;
 }
 
 export type Sharing =
@@ -36,7 +36,7 @@ export type Sharing =
 
 export const SHARE_ENV = "TERMINAL_MARKDOWN_RENDER_SHARE";
 
-// pixel's launcher acts on these for one launch; only it can.
+// These describe one launch, so a preview started with one runs alone.
 export const LAUNCHER_ONLY: readonly string[] = ["PIXEL_EMBED", "PIXEL_TERMINAL_STREAM", "PIXEL_SCREEN_SOCKET"];
 
 // What one Electron process does for every page in it depends on these, so their values are part of the address:
@@ -76,14 +76,14 @@ export function sharingAsked(env: NodeJS.ProcessEnv): boolean {
   return env[SHARE_ENV] === "1";
 }
 
-export function sharingFor({ env, platform, onTerminal, build, sandboxProblem }: Situation): Sharing {
+export function sharingFor({ env, platform, onTerminal, build, machineProblem }: Situation): Sharing {
   if (!sharingAsked(env)) return { kind: "off" };
   const launcherOnly = LAUNCHER_ONLY.find((name) => env[name] !== undefined);
-  if (launcherOnly) return { kind: "alone", because: `${launcherOnly} is set, which only pixel's launcher handles` };
+  if (launcherOnly) return { kind: "alone", because: `${launcherOnly} is set, which only a preview of its own handles` };
   if (!onTerminal) return { kind: "alone", because: "stdin or stdout is not a terminal" };
   if (env.TERM === "dumb") return { kind: "alone", because: "TERM is dumb" };
   if (platform !== "darwin" && platform !== "linux") return { kind: "alone", because: `${platform} is not supported` };
-  if (sandboxProblem !== null) return { kind: "alone", because: `Chromium's sandbox cannot start: ${sandboxProblem}` };
+  if (machineProblem !== null) return { kind: "alone", because: `Electron cannot start: ${machineProblem}` };
   const key = crypto
     .createHash("sha256")
     .update(JSON.stringify([build.version, build.entry, build.entryMtimeMs, build.pixelVersion, processWide(env)]))

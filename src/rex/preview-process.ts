@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 
 import { isAlive } from "../alive";
 import { readLines } from "../json-lines";
-import { sandboxProblem } from "../pixel-launcher";
+import { machineProblem } from "../pixel-launcher";
 import { pixelDirectory, runtimeInstalled } from "../runtime";
 import { stateDirectory } from "../sync";
 import type { Position } from "../sync";
@@ -80,7 +80,7 @@ function pixelProblem(env: NodeJS.ProcessEnv): string | null {
   if (!runtimeInstalled(pixelDirectory(), env)) {
     return "the Electron build that draws the preview is missing. Preview a file with terminal-markdown-render in a terminal once, which downloads it.";
   }
-  return process.platform === "linux" ? sandboxProblem(env) : null;
+  return process.platform === "linux" ? machineProblem(env) : null;
 }
 
 function failed(message: string): RunningPreview {

@@ -1,14 +1,13 @@
 // The app entry e2e's Electron engine starts: `<pixel's electron> <engine switches> main.cjs <launch arguments>`.
-// pixel's bootstrap reads the app script from argv[2] and the file to preview after it, so the arguments are
-// rearranged as pixel's own launcher passes them. The exit code the app chooses is written to TMR_E2E_EXIT_FILE,
+// dist/bootstrap.js reads the app script from argv[2] and the file to preview after it, so the arguments are
+// rearranged as the command line passes them. The exit code the app chooses is written to TMR_E2E_EXIT_FILE,
 // which is how a test reads it: the engine reports only that the app quit.
 const fs = require("node:fs");
 const path = require("node:path");
 const { app } = require("electron");
 
 const root = path.resolve(__dirname, "..", "..", "..");
-const pixel = path.dirname(require.resolve("@zenbu-labs/pixel/package.json", { paths: [root] }));
-const bootstrap = path.join(pixel, "dist", "bootstrap.js");
+const bootstrap = path.join(root, "dist", "bootstrap.js");
 
 const after = process.argv.slice(process.argv.indexOf(__filename) + 1);
 // macOS gets `-ApplePersistenceIgnoreState YES` from the engine; neither is a file to preview.
