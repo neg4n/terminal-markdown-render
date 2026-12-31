@@ -125,6 +125,8 @@ The file named on the command line renders as Markdown whatever its extension. R
 
 `ctrl+i` and `ctrl+[` need a terminal that tells them apart from `tab` and `escape` through the Kitty keyboard protocol, such as Kitty or Rex. In other terminals, use `alt+right` or follow the link again to go forward, and `ctrl+o` or `alt+left` to go back.
 
+To copy, select text with the mouse and press `cmd+c` on a Mac or `ctrl+shift+c` on Linux. kitty on Linux keeps `ctrl+shift+c` for itself, so press `super+c` there. In WezTerm, press `alt+c`.
+
 ## How it draws
 
 You always run the same command. It picks the renderer by itself:
@@ -146,10 +148,13 @@ The native renderer uses your distribution's WPE WebKit, and bubblewrap to keep 
 
 ```sh
 sudo pacman -S wpewebkit bubblewrap                      # Arch
-sudo apt install libwpewebkit-2.0-1 libgles2 bubblewrap  # Debian unstable
+sudo apt install libwpewebkit-2.0-1 libgles2 bubblewrap  # Debian testing and unstable
+sudo zypper install libWPEWebKit-2_0-1 bubblewrap        # openSUSE Tumbleweed
 ```
 
-Debian 13 has an older WPE WebKit, and Ubuntu 26.04 and Fedora 45 have none, so there the preview uses Chromium.
+Debian 13 has an older WPE WebKit, and Ubuntu and Fedora do not package it, so there the preview uses Chromium.
+
+It draws the same under X11, Wayland and SSH. It was tested in kitty 0.51, Ghostty 1.4 and a WezTerm build of July 2026.
 
 ### Windows
 
