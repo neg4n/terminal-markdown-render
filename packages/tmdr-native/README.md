@@ -185,16 +185,6 @@ Command line and panes:
 - In Rex and WezTerm, a list of panes that is not JSON gives the message that tmdr "could not work out which" pane this is.
 - Whole numbers from 2^63 up to 1e21 in a terminal's answer all read as 9223372036854775807.
 - In cmux, an id that is the text `0`, `false` or `NaN` counts as missing.
-- In Ghostty on macOS, when the script that lists the terminals fails, the pane keeps a temporary folder as its directory
-  and the folder stays on disk.
-
-Engine and editors:
-
-- A line over 64 KiB from an editor is accepted when its end arrives in the same read turn. The Pixel renderer closes the
-  connection.
-- `page.eval` and `worker.eval` without a script fail, but leave an entry in the table of waiting calls.
-- `page.load` without a URL fails, but holds the frames for up to 3 seconds.
-- A worker whose script fails gets two answers to its `worker.open`. The shim drops the second.
 
 Debugging:
 
