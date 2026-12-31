@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -15,12 +14,11 @@ import {
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction } from "@zenbu-labs/pixel/terminal";
 
-import { CLI_PID_ENV } from "./alive";
+import { previewAlone } from "./alone";
 import { fileProblem, placement } from "./args";
 import { NO_GRAPHICS_EXIT, NO_PASSTHROUGH_EXIT } from "./graphics-probe";
 import { ensureRuntime } from "./runtime";
 import { previewShared } from "./shared-preview";
-import { forwardSignals } from "./signals";
 
 const USAGE = `usage: terminal-markdown-render <file.md> [--split right|left|down|up] [--size <0.2-0.95>]
        terminal-markdown-render --skill
@@ -46,9 +44,6 @@ const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "
 const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
 
 const NO_PASSTHROUGH = `tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  ${PASSTHROUGH_CONFIG_LINE}`;
-
-const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGHUP", "SIGINT"];
-const KILL_AFTER_MS = 3000;
 
 interface Options {
   file: string;
@@ -173,23 +168,6 @@ function withRexSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 async function preview(file: string): Promise<number> {
   const shared = await previewShared(file);
   return shared.kind === "closed" ? shared.code : previewAlone(file);
-}
-
-function previewAlone(file: string): Promise<number> {
-  const pixel = path.join(path.dirname(require.resolve("@zenbu-labs/pixel/package.json")), "dist", "bin.js");
-  const app = path.join(__dirname, "app.js");
-  // Chromium corrupts its disk caches when two processes share one profile, so each preview gets its own. Chromium
-  // reads the switch anywhere on the command line; after the file, it leaves process.argv[2] to app.js.
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tmdr-profile-"));
-  const child = spawn(process.execPath, [pixel, app, "--", file, `--user-data-dir=${profile}`], {
-    stdio: "inherit",
-    env: { ...process.env, [CLI_PID_ENV]: String(process.pid) },
-  });
-  forwardSignals({ child, signals: FORWARDED_SIGNALS, source: process, graceMs: KILL_AFTER_MS });
-  return new Promise<number>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code) => resolve(code ?? 1));
-  }).finally(() => fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 }));
 }
 
 function fail(message: string): never {

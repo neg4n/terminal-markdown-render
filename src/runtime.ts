@@ -5,6 +5,8 @@ import readline from "node:readline/promises";
 
 // pixel writes this file once its patched Electron build is downloaded and verified.
 const MARKER = path.join("electron", "dist", ".zenbu-electron-sha256");
+// With a target, pixel's script downloads the runtime alone. Without one it also looks for newer type definitions.
+const TARGET = `${process.platform}-${process.arch}`;
 
 export function pixelDirectory(): string {
   return path.dirname(require.resolve("@zenbu-labs/pixel/package.json"));
@@ -14,21 +16,23 @@ export function runtimeInstalled(pixelDir: string, env: NodeJS.ProcessEnv = proc
   return Boolean(env.PIXEL_ELECTRON_APP) || fs.existsSync(path.join(pixelDir, MARKER));
 }
 
+// pixel has no install script since 0.6: nothing is downloaded until this runs.
+function downloadScript(pixelDir: string): string {
+  return path.join(pixelDir, "scripts", "download-engine.mjs");
+}
+
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 export function downloadCommand(pixelDir: string): string {
-  return `node ${shellQuote(path.join(pixelDir, "scripts", "postinstall.mjs"))}`;
+  return `node ${shellQuote(downloadScript(pixelDir))} ${TARGET}`;
 }
 
-// npm 12 and pnpm skip a dependency's install script unless it is allowed, and npx keeps
-// reusing an install made that way, so the one fix that always works is running the script.
 export function missingRuntimeMessage(pixelDir: string): string {
   return [
     "terminal-markdown-render: the Electron build that draws the preview is not installed.",
-    "Your package manager skipped the install script of @zenbu-labs/pixel, which downloads it.",
-    "npm 12 and pnpm skip install scripts unless you allow them. Download it once with:",
+    "Download it once with:",
     "",
     `  ${downloadCommand(pixelDir)}`,
     "",
@@ -44,7 +48,6 @@ export async function ensureRuntime(pixelDir = pixelDirectory()): Promise<boolea
   const answer = await prompt.question("Download it now? [y/N] ");
   prompt.close();
   if (!/^y(es)?$/i.test(answer.trim())) return false;
-  const script = path.join(pixelDir, "scripts", "postinstall.mjs");
-  const result = spawnSync(process.execPath, [script], { stdio: "inherit" });
+  const result = spawnSync(process.execPath, [downloadScript(pixelDir), TARGET], { stdio: "inherit" });
   return result.status === 0 && runtimeInstalled(pixelDir);
 }
