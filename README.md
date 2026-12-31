@@ -90,7 +90,7 @@ bun add -g terminal-markdown-render
 
 The preview needs a terminal with the Kitty graphics protocol. It is built for [Rex][rex] and also works in kitty, Ghostty and WezTerm, with no terminal plugin.
 
-On an Apple silicon Mac with macOS 15 or later there is nothing else to install. On Linux, [two system packages](#linux) give you the native renderer. Without them the first preview downloads Chromium, once. That download needs `unzip`.
+It needs Node.js 20 or later. On an Apple silicon Mac with macOS 15 or later there is nothing else to install. On Linux, [two system packages](#linux) give you the native renderer. Without them the first preview downloads Chromium, once. That download needs `unzip` and takes about 400 MB on disk. On a server or in WSL2, Chromium may also need some system libraries. If they are missing, the command lists them.
 
 To run from a checkout:
 
@@ -135,7 +135,7 @@ You always run the same command. It picks the renderer by itself:
 | --- | --- | --- |
 | macOS 15 or later on Apple silicon | WebKit | Nothing |
 | Linux x64 with WPE WebKit 2.54 or later | WebKit | [Two system packages](#linux) |
-| Any other macOS or Linux, x64 or arm64, WSL2 included | Chromium | A download of about 260 MB, once, on the first preview |
+| Any other macOS or Linux, x64 or arm64, WSL2 included | Chromium | A download of about 125 MB, once, on the first preview |
 | Windows without WSL2 | Not supported yet | |
 
 Both draw the same page, with the same keys, links, themes and scroll sync. The native renderer is one program with no Electron and no Node beside it. [Its README](packages/tmdr-native/README.md) explains how it works and lists what it does not do yet.

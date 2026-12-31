@@ -91,8 +91,13 @@ export function ensureRuntime(pixelDir = pixelDirectory(), env: NodeJS.ProcessEn
     return false;
   }
   const home = downloadHome(pixelDir, env);
-  say("Chromium draws the preview on this system and is not here yet. Downloading it once, about 260 MB.");
-  const { status } = spawnSync(process.execPath, [path.join(home, SCRIPT), TARGET], { stdio: ["ignore", 2, 2], env });
+  say("Chromium draws the preview on this system and is not here yet. Downloading it once, about 125 MB.");
+  // An empty XDG_CACHE_HOME means that it is not set, but pixel's script would then write to the current directory.
+  const { XDG_CACHE_HOME, ...rest } = env;
+  const { status } = spawnSync(process.execPath, [path.join(home, SCRIPT), TARGET], {
+    stdio: ["ignore", 2, 2],
+    env: XDG_CACHE_HOME ? env : rest,
+  });
   if (status === 0 && runtimeInstalled(pixelDir, env)) return true;
   say(`the Chromium that draws the preview could not be downloaded. Run this again, or download it with:\n\n  ${downloadCommand(home)}\n`);
   return false;
