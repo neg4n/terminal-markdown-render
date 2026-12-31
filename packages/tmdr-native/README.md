@@ -1,6 +1,6 @@
 # tmdr, native
 
-This folder is a second build of terminal-markdown-render. It makes one binary that does what `tmdr` does, without Node
+This folder is the native renderer of terminal-markdown-render, which `tmdr` uses by default where it runs. It makes one binary that does what `tmdr` does, without Node
 or Electron at run time. A small runtime written in Rust owns the terminal, the files and the processes. The TypeScript
 engine from `src/engine/` runs inside a hidden WebKit view and renders the page. DESIGN.md explains how the two parts
 work together.
@@ -121,7 +121,7 @@ pnpm pack:native
 ```
 
 `pnpm pack:native` builds the binary, puts it with its licence notices into the `npm/` package of this machine's system,
-and writes the tarball to `build/`. It publishes nothing. From then on `node dist/bin.js --renderer native README.md` runs
+and writes the tarball to `build/`. It publishes nothing. From then on `node dist/bin.js README.md` runs
 that binary. `build/tmdr` stays as it is.
 
 The native packages are released apart from terminal-markdown-render. A changeset that names `tmdr-native-darwin-arm64`
