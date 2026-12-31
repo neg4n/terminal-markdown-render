@@ -726,7 +726,15 @@ impl App<'_> {
         if kind == KeyKind::Release {
             return;
         }
-        if mods & MOD_SUPER != 0 && code == u32::from('c') {
+        // Cmd arrives only with Kitty's keyboard protocol. Elsewhere alt stands in for it.
+        let cmd = mods & MOD_SUPER != 0 || mods == MOD_ALT && !self.screen.term.kitty_keys;
+        if cmd && code == u32::from('a') {
+            // A menu does this in other programs, and this one has none.
+            let request = self.new_request();
+            web.eval(page, World::Isolated, Eval::Run, "document.execCommand('selectAll')", request);
+            return;
+        }
+        if cmd && code == u32::from('c') {
             let request = self.await_reply(Awaiting::Selection);
             let script = "globalThis.pageNative ? pageNative.selection() : String(getSelection())";
             web.eval(page, World::Isolated, Eval::Answer, script, request);

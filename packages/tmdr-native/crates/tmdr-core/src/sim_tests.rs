@@ -123,6 +123,8 @@ struct Sim {
     paints: VecDeque<At<Painted>>,
     said: Vec<At<WebEvent>>,
     strips: HashMap<RequestId, Vec<u8>>,
+    /// The scripts asked for.
+    scripts: Vec<String>,
 
     // ---- the terminal
     ack_ms: f64,
@@ -221,6 +223,7 @@ impl Sim {
             paints: VecDeque::new(),
             said: Vec::new(),
             strips: HashMap::new(),
+            scripts: Vec::new(),
             ack_ms,
             typed: Vec::new(),
             told_typed: false,
@@ -348,6 +351,7 @@ impl Sim {
                 self.paint(at, Painted::Rows { y0: block.min(left) * BLOCK, y1: (block.max(left) + 1) * BLOCK });
             }
             Ask::Eval { request, script } => {
+                self.scripts.push(script.clone());
                 let json = self.answer(&script);
                 self.said.push(At { at, what: WebEvent::Evaluated { request, ok: true, json } });
             }
@@ -1221,4 +1225,27 @@ fn a_size_that_was_no_panes_own_says_nothing_about_the_text() {
     stage.sim().type_now("\x1b[48;60;90;2160;1620t\x1b[6;36;18t");
     stage.pass(&mut app, 20.0);
     assert_eq!(app.screen.scale, 1.0);
+}
+
+#[test]
+fn everything_is_selected_and_the_selection_copied_with_cmd_or_with_alt_where_cmd_does_not_arrive() {
+    for (select, copy, kitty_keys) in
+        [("\x1b[97;9u", "\x1b[99;9u", true), ("\x1ba", "\x1bc", false), ("\x1b[97;3u", "\x1b[99;3u", true)]
+    {
+        let stage = Stage::in_rex(OWN_SIZE);
+        let mut app = stage.started();
+        if kitty_keys {
+            stage.sim().type_now("\x1b[?1u");
+        }
+        stage.pass(&mut app, 50.0);
+        let mut asks = |keys: &str, call: &str| {
+            stage.sim().scripts.clear();
+            stage.sim().type_now(keys);
+            stage.pass(&mut app, 20.0);
+            stage.sim().scripts.iter().any(|script| script.contains(call))
+        };
+        let expected = !(kitty_keys && copy.ends_with("3u"));
+        assert_eq!(asks(select, "selectAll"), expected, "{select:?}");
+        assert_eq!(asks(copy, "pageNative.selection()"), expected, "{copy:?}");
+    }
 }
