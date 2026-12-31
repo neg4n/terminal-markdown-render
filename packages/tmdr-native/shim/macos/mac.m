@@ -54,7 +54,9 @@ static pid_t parent_of(pid_t pid) {
 
 // The backing scale of the display under the terminal window: the first on-screen window owned by one of this
 // process's ancestors. Window bounds and owners need no Screen Recording permission.
-double plat_display_scale(void) {
+double plat_display_scale(uint32_t rows, uint32_t px_h) {
+    (void)rows;
+    (void)px_h;
     @autoreleasepool {
         pid_t chain[32];
         int n = 0;

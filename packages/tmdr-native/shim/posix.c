@@ -175,10 +175,21 @@ void plat_crash_owned(uint32_t slot, uint32_t shm, const uint8_t *name, size_t l
 
 static char crash_note[512];
 
+// Every line starts at the left edge, also where no tty turns a line feed into that.
+static size_t add_note(size_t at, const char *text) {
+    for (; *text && at + 2 < sizeof crash_note; text++) {
+        if (*text == '\n') crash_note[at++] = '\r';
+        crash_note[at++] = *text;
+    }
+    crash_note[at] = 0;
+    return at;
+}
+
 void plat_crash_note(const char *text) {
+    size_t at = add_note(add_note(0, "terminal-markdown-render: "), text);
     // Cut to leave room for the line's end.
-    snprintf(crash_note, sizeof crash_note - 1, "terminal-markdown-render: %s", text);
-    strcat(crash_note, "\n");
+    if (at > sizeof crash_note - 3) at = sizeof crash_note - 3;
+    add_note(at, "\n");
 }
 
 static void on_crash(int sig) {

@@ -279,6 +279,13 @@ impl Presenter {
         self.ack.is_some()
     }
 
+    /// What the terminal shows is unknown: the next frame is sent whole, also when it is the same.
+    pub fn forget_shown(&mut self) {
+        self.lost = true;
+        self.front.clear();
+        self.front_w = 0;
+    }
+
     /// A graphics reply: true when it was the ack of the last frame.
     pub fn acked(&mut self, plat: &dyn Plat, id: ImageId) -> bool {
         if self.ack != Some(id) {

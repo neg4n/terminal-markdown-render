@@ -72,9 +72,9 @@ impl Plat for LivePlat {
         done(unsafe { ffi::plat_reveal(path.as_ptr(), path.len()) })
     }
 
-    fn display_scale(&self) -> f64 {
-        // SAFETY: takes nothing; on the main thread, as AppKit wants.
-        unsafe { ffi::plat_display_scale() }
+    fn display_scale(&self, terminal: Winsize) -> f64 {
+        // SAFETY: takes numbers; on the main thread, as AppKit wants.
+        unsafe { ffi::plat_display_scale(terminal.rows, terminal.px_h) }
     }
 
     fn shm_put(&self, name: &str, data: &[u8]) -> Result<(), Errno> {

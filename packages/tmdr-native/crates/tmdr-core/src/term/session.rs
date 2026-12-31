@@ -7,7 +7,7 @@ use super::input::{Input, decode_input};
 use super::{ImageId, Medium};
 use crate::engine::tells::Colors;
 use crate::frames::present::{cell_image_id, cells_reset};
-use crate::sys::{Errno, Fd, OwnedSlot, Plat, Sys, Winsize};
+use crate::sys::{Env, Errno, Fd, OwnedSlot, Plat, Sys, Winsize};
 
 /// src/pixel-launcher.ts TERMINAL_RESET, byte for byte.
 pub const TERMINAL_RESET: &str = "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[?2033l\x1b[0m\x1b[0 q\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
@@ -28,6 +28,65 @@ pub const FILE_PROBE_ID: ImageId = ImageId(4209);
 pub const LAST_PROBE_ID: ImageId = ImageId(4210);
 pub const PROBE_TIMEOUT_MS: f64 = 3000.0;
 
+/// The size a terminal has before it says its own.
+const DEFAULT_SIZE: Winsize = Winsize { cols: 80, rows: 24, px_w: 0, px_h: 0 };
+
+/// What the preview draws on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Device {
+    /// The terminal this process belongs to.
+    Tty,
+    /// A Unix socket, with a program at its other end that shows the bytes, such as the Rex plugin. It has no settings
+    /// and no size of its own: the program says the first size at the start, and later ones as in-band reports.
+    Stream { socket: String, size: Winsize },
+}
+
+impl Device {
+    /// PIXEL_TERMINAL_STREAM and PIXEL_TERMINAL_SIZE (`80x24,640x384`, cells and pixels) name a socket, as they do for
+    /// the Pixel renderer.
+    pub fn given(env: &dyn Env) -> Device {
+        let Some(socket) = env.var_non_empty("PIXEL_TERMINAL_STREAM") else { return Device::Tty };
+        let size = env.var("PIXEL_TERMINAL_SIZE").and_then(|text| stream_size(&text)).unwrap_or(DEFAULT_SIZE);
+        Device::Stream { socket, size }
+    }
+
+    /// The open terminal, ready for raw bytes, and its size when it is known.
+    fn open(&self, plat: &dyn Plat) -> Result<(Fd, Option<Winsize>), Errno> {
+        match self {
+            Device::Tty => {
+                let fd = plat.tty_open()?;
+                plat.tty_raw(fd)?;
+                Ok((fd, plat.tty_size(fd).ok()))
+            }
+            Device::Stream { socket, size } => Ok((plat.unix_connect(socket)?, Some(*size))),
+        }
+    }
+
+    /// Writes the last bytes and closes the terminal.
+    fn close(&self, plat: &dyn Plat, fd: Fd, last: &str) {
+        let written = plat.write_all(fd, last.as_bytes()).is_ok();
+        if *self == Device::Tty {
+            // A terminal that reads nothing has no room for it until what it has not read is dropped.
+            if !written {
+                plat.tty_drop_output(fd);
+                let _ = plat.write_all(fd, last.as_bytes());
+            }
+            plat.tty_restore(fd);
+        }
+        plat.close(fd);
+    }
+}
+
+fn stream_size(text: &str) -> Option<Winsize> {
+    let pair = |text: &str| {
+        let (a, b) = text.split_once('x')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    };
+    let (cells, pixels) = text.split_once(',').unwrap_or((text, "0x0"));
+    let ((cols, rows), (px_w, px_h)) = (pair(cells)?, pair(pixels)?);
+    (cols > 0 && rows > 0).then_some(Winsize { cols, rows, px_w, px_h })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe {
     Waiting,
@@ -39,7 +98,7 @@ pub enum Probe {
 pub struct Terminal {
     /// None before `enter` and after `leave`.
     pub fd: Option<Fd>,
-    pub raw: bool,
+    pub device: Device,
     pub input: Vec<u8>,
     pub last_read: f64,
     pub probe: Probe,
@@ -102,7 +161,7 @@ impl Terminal {
     pub fn closed() -> Terminal {
         Terminal {
             fd: None,
-            raw: false,
+            device: Device::Tty,
             input: Vec::new(),
             last_read: 0.0,
             probe: Probe::Waiting,
@@ -113,7 +172,7 @@ impl Terminal {
             medium: Medium::Direct,
             probe_shm: None,
             probe_file: None,
-            size: Winsize { cols: 80, rows: 24, px_w: 0, px_h: 0 },
+            size: DEFAULT_SIZE,
             cell_w: 0,
             cell_h: 0,
             pixels: false,
@@ -126,13 +185,13 @@ impl Terminal {
         }
     }
 
-    /// Opens /dev/tty in raw mode, installs the crash reset, writes the mode list and every probe in one write.
+    /// Opens the terminal, installs the crash reset, writes the mode list and every probe in one write.
     pub fn enter(&mut self, sys: Sys<'_>, now: f64) -> Result<(), Errno> {
         let plat = sys.plat;
-        let fd = plat.tty_open()?;
+        self.device = Device::given(sys.env);
+        let (fd, size) = self.device.open(plat)?;
         self.fd = Some(fd);
-        plat.tty_raw(fd)?;
-        self.raw = true;
+        self.size = size.unwrap_or(self.size);
         self.tmux = sys.env.var_non_empty("TMUX").is_some();
         if self.tmux {
             self.reset = cells_reset(cell_image_id(plat.pid())) + TERMINAL_RESET;
@@ -140,9 +199,6 @@ impl Terminal {
             TERMINAL_RESET.clone_into(&mut self.reset);
         }
         plat.crash_reset(fd, &self.reset);
-        if let Ok(size) = plat.tty_size(fd) {
-            self.size = size;
-        }
         self.probe_started = now;
         self.asked_at = now;
         // 1x1 RGB pixels: what each medium probe hands over.
@@ -235,7 +291,7 @@ impl Terminal {
         (self.probe == Probe::Waiting || self.colors_round) && now - self.asked_at < PROBE_TIMEOUT_MS
     }
 
-    /// Reads what the terminal sent; false when the tty is gone.
+    /// Reads what the terminal sent; false when it is gone.
     pub fn read_all(&mut self, plat: &dyn Plat, now: f64) -> bool {
         let Some(fd) = self.fd else { return false };
         let mut chunk = [0; 65536];
@@ -280,21 +336,12 @@ impl Terminal {
         }
     }
 
-    /// Writes the reset and restores the tty's settings. Safe to call twice.
+    /// Writes the reset and gives the terminal back. Safe to call twice.
     pub fn leave(&mut self, plat: &dyn Plat) {
         self.drop_probes(plat);
-        let Some(fd) = self.fd else { return };
-        // A terminal that reads nothing has no room for it until what it has not read is dropped.
-        if !self.write(plat, &self.reset) {
-            plat.tty_drop_output(fd);
-            self.write(plat, &self.reset);
+        if let Some(fd) = self.fd.take() {
+            self.device.close(plat, fd, &self.reset);
         }
-        if self.raw {
-            plat.tty_restore(fd);
-        }
-        self.raw = false;
-        plat.close(fd);
-        self.fd = None;
     }
 }
 
@@ -334,8 +381,8 @@ mod tests {
             [
                 "tty_open",
                 "tty_raw 3",
-                &format!("crash_reset 3 {TERMINAL_RESET}"),
                 "tty_size 3",
+                &format!("crash_reset 3 {TERMINAL_RESET}"),
                 "shm_put /tmdr-probe-42 [0, 0, 0]",
                 "crash_owned ProbeShm true /tmdr-probe-42",
                 "temp_put [0, 0, 0]",
@@ -401,6 +448,40 @@ mod tests {
         term.leave(&fake);
         assert!(!term.write(&fake, "x"));
         assert_eq!(fake.calls(), [""; 0]);
+    }
+
+    #[test]
+    fn a_socket_is_a_terminal_without_settings() {
+        let mut fake = Fake::default();
+        fake.env.extend([("PIXEL_TERMINAL_STREAM", "/t.sock"), ("PIXEL_TERMINAL_SIZE", "90x30,810x600")]);
+        let mut term = entered(&fake);
+        assert_eq!(term.size, Winsize { cols: 90, rows: 30, px_w: 810, px_h: 600 });
+        let calls = fake.calls();
+        assert_eq!(calls[0], "unix_connect /t.sock");
+        assert_eq!(calls[1], format!("crash_reset 5 {TERMINAL_RESET}"));
+        assert!(calls.last().unwrap().starts_with(&format!("write_all 5 {TERMINAL_ENTER}")));
+        // A reader that takes nothing gets the reset once: there is no output to drop.
+        term.probes_done(&fake);
+        fake.calls();
+        fake.stuck_writes.set(1);
+        term.leave(&fake);
+        assert_eq!(fake.calls(), [&format!("write_all 5 {TERMINAL_RESET}"), "close 5"]);
+    }
+
+    #[test]
+    fn a_sockets_size_comes_with_its_name() {
+        for (text, size) in [
+            ("80x24,640x384", Winsize { cols: 80, rows: 24, px_w: 640, px_h: 384 }),
+            ("100x40", Winsize { cols: 100, rows: 40, px_w: 0, px_h: 0 }),
+            ("0x40", DEFAULT_SIZE),
+            ("wide", DEFAULT_SIZE),
+            ("", DEFAULT_SIZE),
+        ] {
+            let mut fake = Fake::default();
+            fake.env.extend([("PIXEL_TERMINAL_STREAM", "/t.sock"), ("PIXEL_TERMINAL_SIZE", text)]);
+            assert_eq!(Device::given(&fake), Device::Stream { socket: "/t.sock".to_owned(), size }, "{text}");
+        }
+        assert_eq!(Device::given(&Fake::default()), Device::Tty);
     }
 
     #[test]

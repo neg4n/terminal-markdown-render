@@ -697,7 +697,7 @@ impl Web for Stage {
 }
 
 impl Plat for Stage {
-    fn display_scale(&self) -> f64 {
+    fn display_scale(&self, _: Winsize) -> f64 {
         1.0
     }
 
@@ -824,7 +824,7 @@ impl Plat for Stage {
         Err(Errno(1))
     }
     fn unix_connect(&self, _: &str) -> Result<Fd, Errno> {
-        Err(Errno(1))
+        Ok(TTY)
     }
     fn alive(&self, _: i32) -> bool {
         false
@@ -1106,6 +1106,27 @@ fn a_rex_pane_that_keeps_its_first_size_is_shown_all_the_same() {
     stage.first_paint();
     stage.pass(&mut app, SIZE_WAIT_MS + 100.0);
     assert!(stage.frames() > 0);
+}
+
+// Rex tells a plugin the size it has already when it wants everything drawn again.
+#[test]
+fn a_size_report_on_a_socket_draws_everything_again() {
+    let mut stage = Stage::new(Sim::new(Clip::None, &[1.0], 3.0));
+    stage.vars.extend([("PIXEL_TERMINAL_STREAM", "/t.sock"), ("PIXEL_TERMINAL_SIZE", "2x10,4x160")]);
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.pass(&mut app, 1000.0);
+    assert_eq!(stage.sim().wrong_in_the_end(), [""; 0]);
+
+    stage.sim().images.clear();
+    stage.sim().placed.clear();
+    stage.sim().type_now("\x1b[48;10;2;160;4t");
+    stage.pass(&mut app, 100.0);
+    assert_eq!(stage.sim().wrong_in_the_end(), [""; 0]);
+
+    let frames = stage.frames();
+    stage.pass(&mut app, 1000.0);
+    assert_eq!(stage.frames(), frames, "once is enough");
 }
 
 // Terminals report a change between light and dark, and say nothing when one dark theme replaces another.
