@@ -174,6 +174,9 @@ commands.
 
 Inside tmux and with `TMDR_FLAT=1` every frame is one whole image. tmux's placeholders have no pixel offsets.
 
+tmux gives an answer of the terminal outside to the pane that has the keys, which reads it as typed. So a preview asks that
+terminal only at start, when its own pane has the keys, and tmux itself answers for each frame (`CSI 5 n`).
+
 `TMDR_VERIFY_BANDS=1` composes the bands after every diff frame and logs the rows that differ from the snapshot.
 `TMDR_PERF_LOG` logs every frame, and `scripts/perf` reports from it.
 

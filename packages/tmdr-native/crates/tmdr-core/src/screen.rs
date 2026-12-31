@@ -8,7 +8,7 @@ use crate::engine::json::{json_field_bool, json_field_f64, json_field_str, json_
 use crate::engine::tells::{Colors, Tell};
 use crate::frames::ahead::Ahead;
 use crate::frames::bands::Bands;
-use crate::frames::present::{Presenter, Sprite, cell_image_id};
+use crate::frames::present::{Presenter, Sprite, TMUX_ACK, cell_image_id};
 use crate::sys::plat::{SIGHUP, SIGINT, SIGTERM, SIGWINCH};
 use crate::sys::{
     Env, Errno, Eval, Fd, KeyInput, Plat, PointerInput, PointerKind, RequestId, ViewSize, Winsize, World,
@@ -539,6 +539,9 @@ impl App<'_> {
                 }
             },
             Input::DeviceAttrs => self.device_attrs(),
+            Input::Status => {
+                self.screen.presenter.acked(sys.plat, TMUX_ACK);
+            }
             Input::Foreground { rgb } => self.screen.term.reported.foreground = Some(rgb),
             Input::Background { rgb } => self.screen.term.reported.background = Some(rgb),
             Input::Palette { index, rgb } => {
