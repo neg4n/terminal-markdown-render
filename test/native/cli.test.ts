@@ -55,6 +55,17 @@ test('a directory is not a file', () => {
   expect(run(['folder'], dir)).toEqual(failure(`not a file: ${path.join(dir, 'folder')}`));
 });
 
+// The person who mistypes an option hears about it, whatever is wrong with the file. src/args.ts answers the same.
+test.each([
+  [['missing.md', '--split', 'sideways'], 'invalid --split sideways (right, left, down, up)'],
+  [['missing.md', '--split', 'right', '--size', '2'], 'invalid --size 2 (fraction between 0.2 and 0.95)'],
+  [['missing.md', '--split', 'sideways', '--size', '2'], 'invalid --split sideways (right, left, down, up)'],
+])('%j is refused for the option, not for the file', (args, message) => {
+  const dir = tempDir();
+
+  expect(run(args, dir)).toEqual(failure(message));
+});
+
 test('--size without --split is refused in a terminal', async () => {
   const app = start(document('notes.md', '# Notes\n'), { args: ['--size', '0.5'] });
 

@@ -54,8 +54,6 @@ fn cli(sys: Sys<'_>, args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     let [file] = &cl.positionals[..] else { return Err(USAGE.trim_end().to_owned()) };
-    let file = resolve_path(plat, file);
-    file_problem(plat, &file).map_err(|problem| problem.to_string())?;
     let split = match &cl.split {
         Some(raw) => {
             Some(Direction::parse(raw).ok_or_else(|| format!("invalid --split {raw} (right, left, down, up)"))?)
@@ -68,6 +66,8 @@ fn cli(sys: Sys<'_>, args: &[String]) -> Result<u8, String> {
         }
         None => None,
     };
+    let file = resolve_path(plat, file);
+    file_problem(plat, &file).map_err(|problem| problem.to_string())?;
     // A socket is the terminal already, whatever stdout is.
     let has_terminal = Device::given(env) != Device::Tty || plat.isatty(Fd::STDOUT);
     let env = EnvView::of_process(env);

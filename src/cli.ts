@@ -12,10 +12,10 @@ import {
   cannotOpenPanes,
   detect,
 } from "@zenbu-labs/pixel/terminal";
-import type { Direction } from "@zenbu-labs/pixel/terminal";
 
 import { previewAlone } from "./alone";
-import { fileProblem, placement } from "./args";
+import { placement, previewOptions } from "./args";
+import type { PreviewOptions } from "./args";
 import { NO_GRAPHICS_EXIT, NO_PASSTHROUGH_EXIT } from "./graphics-probe";
 import { ensureRuntime } from "./runtime";
 import { previewShared } from "./shared-preview";
@@ -42,15 +42,7 @@ word, overrides that.
 
 const SKILL = path.join(__dirname, "..", "skills", "terminal-markdown-render", "SKILL.md");
 
-const DIRECTIONS: readonly Direction[] = ["right", "left", "down", "up"];
-
 const NO_PASSTHROUGH = `tmux does not pass images through to the terminal. Add this line to ~/.tmux.conf and reload it:\n  ${PASSTHROUGH_CONFIG_LINE}`;
-
-interface Options {
-  file: string;
-  split: Direction | null;
-  size: number | null;
-}
 
 main().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
 
@@ -89,17 +81,14 @@ function graphicsUnchecked(): boolean {
   return Boolean(process.env[RENDERER_ENV] || process.env[GRAPHICS_SKIP_ENV]);
 }
 
-function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLine>): Options {
+function parseOptions({ values, positionals }: ReturnType<typeof parseCommandLine>): PreviewOptions {
   if (values.help) {
     process.stdout.write(USAGE);
     process.exit(0);
   }
   const [input, ...extra] = positionals;
   if (!input || extra.length > 0) fail(USAGE.trimEnd());
-  const file = path.resolve(input);
-  const problem = fileProblem(file);
-  if (problem) fail(problem);
-  return { file, split: parseDirection(values.split), size: parseSize(values.size) };
+  return previewOptions(input, values);
 }
 
 function parseCommandLine(argv: string[]) {
@@ -119,23 +108,7 @@ function parseCommandLine(argv: string[]) {
   }
 }
 
-function parseDirection(raw: string | undefined): Direction | null {
-  if (raw === undefined) return null;
-  const found = DIRECTIONS.find((candidate) => candidate === raw);
-  if (!found) fail(`invalid --split ${raw} (right, left, down, up)`);
-  return found;
-}
-
-function parseSize(raw: string | undefined): number | null {
-  if (raw === undefined) return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0.2 || value > 0.95) {
-    fail(`invalid --size ${raw} (fraction between 0.2 and 0.95)`);
-  }
-  return value;
-}
-
-async function openPane({ file, split, size }: Options): Promise<void> {
+async function openPane({ file, split, size }: PreviewOptions): Promise<void> {
   const terminal = detect(size === null ? process.env : withRexSession(process.env));
   if (!terminal?.split || !terminal.getCurrentPane) fail(cannotOpenPanes(terminal));
   // In the new pane this message would close with it, unread.
