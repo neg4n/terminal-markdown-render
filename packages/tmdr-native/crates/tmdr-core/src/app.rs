@@ -415,7 +415,14 @@ impl<'a> App<'a> {
                 self.tells.push(Tell::NavStarted);
             }
             WebEvent::NavCommitted { view, url } if of_page(view) => self.tells.push(Tell::NavCommitted { url }),
-            WebEvent::NavInPage { view, url } if of_page(view) => self.tells.push(Tell::NavInPage { url }),
+            WebEvent::NavInPage { view, url } if of_page(view) => {
+                // page.goTo holds the frames before it can know that the entry is a place in the same document. No
+                // document gets ready then, so no page.present comes.
+                if self.screen.held {
+                    self.present_page();
+                }
+                self.tells.push(Tell::NavInPage { url });
+            }
             WebEvent::NavFinished { view } => {
                 if of_page(view) {
                     self.tells.push(Tell::PageLoaded);
