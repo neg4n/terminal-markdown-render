@@ -1181,3 +1181,17 @@ fn focus_asks_for_the_colours_again() {
     stage.pass(&mut app, 100.0);
     assert_eq!(app.colors.background, Some(Rgb(0x0b1f2e)));
 }
+
+#[test]
+fn a_paste_whose_end_never_comes_holds_the_keys_back_for_a_second_at_most() {
+    let stage = Stage::in_rex(OWN_SIZE);
+    let mut app = stage.started();
+    stage.pass(&mut app, 100.0);
+    stage.sim().type_now("\x1b[200~quit");
+    stage.pass(&mut app, 900.0);
+    assert_eq!(app.exit, None);
+    stage.pass(&mut app, 200.0);
+    stage.sim().type_now("q");
+    stage.pass(&mut app, 50.0);
+    assert_eq!(app.exit, Some(0));
+}

@@ -190,16 +190,6 @@ Command line and panes:
 - In Ghostty on macOS, when the script that lists the terminals fails, the pane keeps a temporary folder as its directory
   and the folder stays on disk.
 
-Keyboard and paste:
-
-- Alt with an arrow key, sent as `ESC ESC [ A`, is read as three other keys.
-- In a terminal without Kitty's keyboard protocol, alt with `[`, `]`, `_`, `P` or `O` waits for more input and takes the
-  next keys with it.
-- A UTF-8 character that is cut short takes the bytes after it along. `E2 82 41` types a replacement character and `A` as
-  one key.
-- A paste whose end never comes holds back all later input. It has no size limit.
-- With Kitty's keyboard protocol, only 0 and enter of the number pad work.
-
 Engine and editors:
 
 - A line over 64 KiB from an editor is accepted when its end arrives in the same read turn. The Pixel renderer closes the
