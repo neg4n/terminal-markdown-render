@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { log } from "./log";
 import { servePlugin } from "./plugin";
-import { removeStaleDirectories, startPixelPreview } from "./preview-process";
+import { removeStaleDirectories, startPreview } from "./preview-process";
 
 // The program that Rex runs as the plugin tmdr: terminal-markdown-render --rex. Rex writes to fd 3 and reads fd 4.
 
@@ -20,7 +20,7 @@ removeStaleDirectories();
 servePlugin({
   input: new net.Socket({ fd: 3, readable: true, writable: false }),
   output: new net.Socket({ fd: 4, readable: false, writable: true }),
-  start: startPixelPreview,
+  start: startPreview,
   version,
   log,
   exit: (code) => process.exit(code),

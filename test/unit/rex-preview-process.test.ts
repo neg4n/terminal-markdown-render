@@ -21,7 +21,7 @@ const state = path.join(directory, "s");
 const stub = path.join(directory, "electron-stub");
 const systemTemporary = process.env.TMPDIR;
 
-// Stands in for Electron and the app: it connects to its terminal, answers with what it got, and serves the real sync
+// Stands in for Electron and the app, or for the native renderer: it connects to its terminal, answers with what it got, and serves the real sync
 // socket. A line typed into the terminal tells it what to do.
 beforeAll(() => {
   fs.mkdirSync(temporary);
@@ -38,7 +38,8 @@ beforeAll(() => {
 const fs = require("node:fs");
 const net = require("node:net");
 const { startSync } = require(${JSON.stringify(path.join(directory, "sync.js"))});
-const file = process.argv[4];
+const native = process.argv.length === 3;
+const file = process.argv[native ? 2 : 4];
 const terminal = net.createConnection(process.env.PIXEL_TERMINAL_STREAM);
 const say = (what) => terminal.write(JSON.stringify(what) + "\\n");
 const leave = (code) => terminal.end("LAST", () => process.exit(code));
@@ -50,13 +51,14 @@ const serve = () => (sync = startSync({
 say({ argv: process.argv.slice(2), env: process.env, pid: process.pid });
 if (!process.env.STUB_LATE) serve();
 if (process.env.STUB_STUBBORN) process.on("SIGTERM", () => {});
-else process.on("SIGTERM", () => leave(0));
+else process.on("SIGTERM", () => leave(native ? 143 : 0));
 terminal.on("data", (data) => {
   say({ got: data.toString() });
   for (const line of data.toString().split("\\n")) {
     const [command, argument] = line.split(" ");
     if (command === "quit") leave(0);
     if (command === "crash") leave(3);
+    if (command === "abort") process.kill(process.pid, "SIGKILL");
     if (command === "serve") serve();
     if (command === "scroll") sync.send({ file, line: Number(argument) });
     if (command === "open") sync.send({ file: argument });
@@ -98,13 +100,21 @@ interface Launched {
   said<Key extends string>(key: Key): any[];
 }
 
-function launch({ line = 1, env = {} }: { line?: number; env?: NodeJS.ProcessEnv } = {}): Launched {
+interface Launch {
+  readonly line?: number;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly renderer?: "native" | "pixel";
+  readonly terminalEnv?: Readonly<Record<string, string>>;
+}
+
+function launch({ line = 1, env = {}, renderer = "pixel", terminalEnv = { TERM: "xterm-256color" } }: Launch = {}): Launched {
   const shown: Place[] = [];
   const scrolled: Place[] = [];
   let stream: Duplex | null = null;
   let output = "";
   const preview = launchPreview(
-    { at: { file: FILE, line }, size: SIZE, terminalEnv: { TERM: "xterm-256color" } },
+    renderer === "native" ? { kind: "native", binary: stub } : { kind: "pixel" },
+    { at: { file: FILE, line }, size: SIZE, terminalEnv },
     {
       terminal(connected) {
         stream = connected;
@@ -153,6 +163,23 @@ describe("starting", () => {
     await app.preview.exited;
   });
 
+  it("runs the native renderer with the variables of the block's terminal, and none of the plugin's", async () => {
+    const app = launch({
+      renderer: "native",
+      env: { TMUX: "/tmp/tmux,1,0", TERM_PROGRAM: "ghostty", KITTY_WINDOW_ID: "7", REX_BLOCK: "block:other", PIXEL_TTY: "/dev/ttys001", LANG: "pl_PL.UTF-8" },
+      terminalEnv: { TERM: "xterm-rex", TERM_PROGRAM: "rex", REX_BLOCK: "block:own" },
+    });
+    await connected(app);
+    const [{ argv, env }] = app.said("argv");
+    expect(argv).toEqual([FILE]);
+    expect(env).toMatchObject({ TERM: "xterm-rex", TERM_PROGRAM: "rex", REX_BLOCK: "block:own", LANG: "pl_PL.UTF-8", XDG_STATE_HOME: state });
+    expect(env.PIXEL_TERMINAL_SIZE).toBe("80x24,640x384");
+    for (const name of ["TMUX", "KITTY_WINDOW_ID", "PIXEL_TTY", "PIXEL_TERMINAL_ENV"]) expect(env).not.toHaveProperty(name);
+    app.type("quit\n");
+    expect(await app.preview.exited).toEqual({ kind: "quit" });
+    expect(directories()).toEqual([]);
+  });
+
   it("uses /tmp when the temporary directory is too deep for a socket", async () => {
     process.env.TMPDIR = path.join(temporary, "d".repeat(90));
     const app = launch();
@@ -183,6 +210,19 @@ describe("the size", () => {
     app.preview.stop();
     await app.preview.exited;
   });
+});
+
+it("tells the native renderer a size once, also the one it has", async () => {
+  const app = launch({ renderer: "native" });
+  await connected(app);
+  app.preview.resize(SIZE);
+  const got = (): string => app.said("got").map((what) => what.got).join("");
+  await eventually(got).toBe(report(80));
+  // Longer than pixel's second size would take.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(got()).toBe(report(80));
+  app.preview.stop();
+  await app.preview.exited;
 });
 
 describe("the place on the page", () => {
@@ -242,8 +282,19 @@ describe("the end", () => {
     expect(exit).toMatchObject({ message: expect.stringContaining(launcherLog({ XDG_STATE_HOME: state })) });
   });
 
-  it("is asked for first, so that the app can leave the terminal as it was", async () => {
-    const app = launch();
+  it("names the signal that ended the native renderer, and its log", async () => {
+    const app = launch({ renderer: "native" });
+    await connected(app);
+    app.type("abort\n");
+    const log = path.join(state, "terminal-markdown-render", "native.stderr.log");
+    expect(await app.preview.exited).toEqual({
+      kind: "failed",
+      message: `the native renderer ended with SIGKILL. Full logs: ${log}`,
+    });
+  });
+
+  it.each(["pixel", "native"] as const)("is asked for first, so that %s can leave the terminal as it was", async (renderer) => {
+    const app = launch({ renderer });
     await connected(app);
     app.preview.stop(60_000);
     // A killed app would have failed.

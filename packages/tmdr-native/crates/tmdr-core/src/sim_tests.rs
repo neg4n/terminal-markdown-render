@@ -1100,6 +1100,19 @@ fn the_first_frame_in_a_new_rex_pane_waits_for_the_panes_own_size() {
 }
 
 #[test]
+fn a_block_waits_for_its_own_size_too() {
+    let mut stage = Stage::new(Sim::new(Clip::None, &[1.0], 3.0));
+    stage.vars.extend([("PIXEL_TERMINAL_STREAM", "/t.sock"), ("PIXEL_TERMINAL_SIZE", "80x24,640x384")]);
+    let mut app = stage.started();
+    stage.first_paint();
+    stage.pass(&mut app, 400.0);
+    assert_eq!(stage.frames(), 0);
+    stage.sim().type_now("\x1b[48;10;2;160;4t");
+    stage.pass(&mut app, 60.0);
+    assert!(stage.frames() > 0);
+}
+
+#[test]
 fn a_rex_pane_that_keeps_its_first_size_is_shown_all_the_same() {
     let stage = Stage::in_rex(STAND_IN);
     let mut app = stage.started();

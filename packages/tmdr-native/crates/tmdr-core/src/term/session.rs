@@ -242,6 +242,10 @@ impl Terminal {
         Ok(())
     }
 
+    pub fn is_stream(&self) -> bool {
+        matches!(self.device, Device::Stream { .. })
+    }
+
     /// Asks the terminal to put `text` on the clipboard (OSC 52). It knows its display server, also over SSH.
     pub fn to_clipboard(&self, plat: &dyn Plat, text: &str) {
         let seq = format!("\x1b]52;c;{}\x1b\\", b64(text.as_bytes()));
