@@ -59,3 +59,12 @@ test.each([
   app.press('q');
   expect(await within(app.exited, 3000, 'an exit after q')).toBe(0);
 });
+
+test('cmd+a selects the whole page', async () => {
+  const app = open();
+  const before = await app.settle();
+
+  app.send('\x1b[97;9u');
+
+  await app.waitForFrame((frame) => !frame.rgba.equals(before.rgba), 3000);
+});
