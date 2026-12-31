@@ -240,11 +240,15 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn web_history(view: u32, out: *mut u8, cap: usize) -> i64;
 }
+pub const WEB_EVAL_ANSWER: _bindgen_ty_5 = 0;
+pub const WEB_EVAL_RUN: _bindgen_ty_5 = 1;
+pub const WEB_EVAL_NOW: _bindgen_ty_5 = 2;
+pub type _bindgen_ty_5 = ::std::os::raw::c_uint;
 unsafe extern "C" {
     pub fn web_eval(
         view: u32,
         world: u32,
-        raw: u32,
+        how: u32,
         script: *const u8,
         script_len: usize,
         request: u64,

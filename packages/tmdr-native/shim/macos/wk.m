@@ -478,7 +478,7 @@ static NSString *error_text(NSError *e) {
     return m ?: (e.localizedDescription ?: @"script failed");
 }
 
-void web_eval(uint32_t vid, uint32_t world, uint32_t raw, const uint8_t *script, size_t len, uint64_t request) {
+void web_eval(uint32_t vid, uint32_t world, uint32_t how, const uint8_t *script, size_t len, uint64_t request) {
     @autoreleasepool {
         TmdrView *v = view_of(vid);
         if (!v) {
@@ -487,13 +487,16 @@ void web_eval(uint32_t vid, uint32_t world, uint32_t raw, const uint8_t *script,
         }
         WKContentWorld *w = world ? isolated : WKContentWorld.pageWorld;
         NSString *src = str_of(script, len);
-        if (raw) {
-            [v evaluateJavaScript:[src stringByAppendingString:@"\n;void 0"]
+        if (how != WEB_EVAL_ANSWER) {
+            BOOL run = how == WEB_EVAL_RUN;
+            NSString *whole = run ? [src stringByAppendingString:@"\n;void 0"]
+                                  : [NSString stringWithFormat:@"JSON.stringify(%@\n) ?? 'null'", src];
+            [v evaluateJavaScript:whole
                           inFrame:nil
                    inContentWorld:w
                 completionHandler:^(id value, NSError *e) {
                   if (e) push_str(WEB_EV_EVALUATED, vid, request, 0, 0, error_text(e));
-                  else push_str(WEB_EV_EVALUATED, vid, request, 1, 0, @"null");
+                  else push_str(WEB_EV_EVALUATED, vid, request, 1, 0, run ? @"null" : value);
                 }];
             return;
         }

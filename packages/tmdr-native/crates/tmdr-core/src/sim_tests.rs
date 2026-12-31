@@ -127,6 +127,8 @@ struct Sim {
     // ---- the terminal
     ack_ms: f64,
     typed: Vec<At<String>>,
+    /// The runtime was told that something was typed. It is told once before it sleeps again, as by the shims.
+    told_typed: bool,
     shared: HashMap<String, Vec<u8>>,
     images: HashMap<u32, Vec<u8>>,
     placed: Vec<Placed>,
@@ -221,6 +223,7 @@ impl Sim {
             strips: HashMap::new(),
             ack_ms,
             typed: Vec::new(),
+            told_typed: false,
             shared: HashMap::new(),
             images: HashMap::new(),
             placed: Vec::new(),
@@ -380,6 +383,7 @@ impl Sim {
 
     /// Sleeps until something is there for the runtime, `ms` have passed or the test wants to act.
     fn sleep(&mut self, ms: f64) {
+        self.told_typed = false;
         let end = (self.now + ms).min(self.until.max(self.now));
         loop {
             let said = self.said.iter().map(|e| e.at);
@@ -400,7 +404,11 @@ impl Sim {
         if let Some((first, _)) = there.min_by(|(_, a), (_, b)| a.at.total_cmp(&b.at)) {
             return Some(self.said.remove(first).what);
         }
-        self.typed.iter().any(|e| e.at <= self.now).then_some(WebEvent::FdReady { token: TTY_TOKEN })
+        if self.told_typed || !self.typed.iter().any(|e| e.at <= self.now) {
+            return None;
+        }
+        self.told_typed = true;
+        Some(WebEvent::FdReady { token: TTY_TOKEN })
     }
 
     // ---- the terminal
@@ -1006,6 +1014,24 @@ proptest! {
     ) {
         prop_assert_eq!(play_with(film, &steps.concat(), &costs, ack_ms.into()), Vec::<String>::new());
     }
+}
+
+/// Found by the random test above. The wheel answer that tells of the new end is there when the snapshot is, so the second
+/// frame must not trust the old offset.
+#[test]
+fn a_page_that_gets_shorter_while_it_scrolls_costs_one_torn_frame_at_most() {
+    let acts = [
+        Act::Wait { ms: 11 },
+        Act::WheelAt { row: 1, ticks: 5 },
+        Act::Wait { ms: 2 },
+        Act::Wheel { ticks: 2 },
+        Act::Wait { ms: 52 },
+        Act::Edit { rows: SHORT },
+        Act::Wait { ms: 151 },
+        Act::WheelAt { row: 1, ticks: 1 },
+        Act::Wait { ms: 1 },
+    ];
+    assert_eq!(play_with(Clip::None, &acts, &[4.0, 93.0, 2.0], 9.0), Vec::<String>::new());
 }
 
 /// What a page does while nobody touches it: the frames that reach the terminal, and the things asked of the page.

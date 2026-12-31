@@ -733,8 +733,7 @@ int64_t web_history(uint32_t vid, uint8_t *out, size_t cap) {
 // ------------------------------------------------------------------ scripts
 
 typedef struct {
-    uint32_t vid;
-    gboolean raw;
+    uint32_t vid, how;
     uint64_t request;
 } Eval;
 
@@ -743,13 +742,14 @@ static const char *world_of(uint32_t world) { return world ? "tmdr" : NULL; }
 static void evaluated(GObject *web, GAsyncResult *result, gpointer data) {
     Eval *e = data;
     GError *error = NULL;
-    JSCValue *value = e->raw ? webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(web), result, &error)
-                             : webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(web), result, &error);
+    JSCValue *value = e->how == WEB_EVAL_ANSWER
+                          ? webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(web), result, &error)
+                          : webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(web), result, &error);
     if (error) {
         push_str(WEB_EV_EVALUATED, e->vid, e->request, 0, 0, error->message);
         g_error_free(error);
     } else {
-        char *json = !e->raw && value && jsc_value_is_string(value) ? jsc_value_to_string(value) : NULL;
+        char *json = e->how != WEB_EVAL_RUN && value && jsc_value_is_string(value) ? jsc_value_to_string(value) : NULL;
         push_str(WEB_EV_EVALUATED, e->vid, e->request, 1, 0, json ? json : "null");
         g_free(json);
     }
@@ -765,17 +765,18 @@ static GVariant *argument(const char *name, const char *text) {
     return g_variant_ref_sink(g_variant_dict_end(&args));
 }
 
-void web_eval(uint32_t vid, uint32_t world, uint32_t raw, const uint8_t *script, size_t len, uint64_t request) {
+void web_eval(uint32_t vid, uint32_t world, uint32_t how, const uint8_t *script, size_t len, uint64_t request) {
     View *v = view_of(vid);
     if (!v) {
         push_str(WEB_EV_EVALUATED, vid, request, 0, 0, "the view is closed");
         return;
     }
     Eval *e = g_new(Eval, 1);
-    *e = (Eval){vid, raw != 0, request};
+    *e = (Eval){vid, how, request};
     char *src = str_of(script, len);
-    if (raw) {
-        char *whole = g_strconcat(src, "\n;void 0", NULL);
+    if (how != WEB_EVAL_ANSWER) {
+        char *whole = how == WEB_EVAL_RUN ? g_strconcat(src, "\n;void 0", NULL)
+                                          : g_strconcat("JSON.stringify(", src, "\n) ?? 'null'", NULL);
         webkit_web_view_evaluate_javascript(v->web, whole, -1, world_of(world), NULL, NULL, evaluated, e);
         g_free(whole);
     } else {

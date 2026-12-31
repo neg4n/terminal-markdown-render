@@ -74,6 +74,9 @@ pub enum Eval {
     Run,
     /// Evaluates it as an expression, awaits a promise, and answers its JSON.
     Answer,
+    /// Evaluates it as an expression that is no promise, and answers its JSON. The answer is in the queue when a snapshot
+    /// asked for after it is back.
+    Now,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

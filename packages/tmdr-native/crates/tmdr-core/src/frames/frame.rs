@@ -22,9 +22,10 @@ use super::bands::{
     run_segs, sort_bands,
 };
 use super::present::{BandFrame, FlatFrame, Pixels, Sprite, row_hashes, split_hashes};
-use crate::app::App;
+use crate::app::{App, Awaiting};
+use crate::engine::json::{json_field_f64, json_field_str};
 use crate::screen::{CssRows, HOLD_MAX_MS, TRAILING_MS};
-use crate::sys::{Rect, ViewId};
+use crate::sys::{Rect, ViewId, WebEvent};
 use crate::term::ImageId;
 use crate::term::session::Probe;
 use crate::text::float;
@@ -325,13 +326,43 @@ impl App<'_> {
     }
 
     /// The root scroller moved and nothing else changed: the bands move, and a strip snapshot fills what no image holds.
-    /// False when it cannot be done that way (no whole scale, an open popover, the header changed, no valid bands), and
-    /// a diff frame follows.
+    /// False when it cannot be done that way (no whole scale, an open popover, the header changed, no valid bands, a page
+    /// that moved on), and a diff frame follows.
     fn scroll_frame(&mut self, page: ViewId, now: f64) -> bool {
         let mut up = std::mem::take(&mut self.screen.up);
         let done = self.scroll_frame_in(&mut up, page, now);
         self.screen.up = up;
         done
+    }
+
+    /// Whether the page was not what the runtime took it for when the last snapshot was made: something changed, or it is
+    /// at another offset. WebKit does what it is asked in order, so when a snapshot is back, what the page said before it
+    /// is in the queue, the answers to the wheel calls included. Rows of such a snapshot do not go next to older rows.
+    fn page_moved_on(&mut self) -> bool {
+        self.looked_at.extend(std::iter::from_fn(|| self.sys.web.next_event()));
+        let mut sy = self.screen.sy;
+        for event in &self.looked_at {
+            match event {
+                WebEvent::PageSaid { view, json }
+                    if self.page == Some(*view) && json_field_str(json, "t") == "dirt" =>
+                {
+                    match json_field_str(json, "kind").as_str() {
+                        "change" => return true,
+                        // While wheel answers are due, the last of them says where the page is.
+                        "scroll" if self.screen.wheel_pending == 0 => sy = json_field_f64(json, "sy", sy),
+                        _ => {}
+                    }
+                }
+                WebEvent::Evaluated { request, ok, json } if self.awaiting.get(request) == Some(&Awaiting::Wheel) => {
+                    if !ok {
+                        return true;
+                    }
+                    sy = json_field_f64(json, "sy", sy);
+                }
+                _ => {}
+            }
+        }
+        sy != self.screen.sy
     }
 
     /// `scroll_frame`, its strips put together in `up`.
@@ -398,6 +429,9 @@ impl App<'_> {
                     return false;
                 }
                 at += run.h as usize * stride;
+            }
+            if self.page_moved_on() {
+                return false;
             }
             let bands = &mut self.screen.bands;
             let image = bands.new_image_id();
@@ -505,7 +539,6 @@ impl App<'_> {
         self.flush_wheel();
         let sx = self.screen.sx;
         let sy = self.screen.sy;
-        let known = self.offset_known();
         // The rows of the buffer: pane rows [first, first + info.height), those that count and a margin around them.
         let mut rect = Rect::WHOLE;
         let mut first = 0;
@@ -524,6 +557,11 @@ impl App<'_> {
                 return Ok(());
             }
         };
+        let moved_on = self.page_moved_on();
+        if moved_on && part.is_some() {
+            return Err(NeedsWholePane);
+        }
+        let known = self.offset_known() && !moved_on;
         let diff0 = web.now_ms();
         let w = info.width;
         let h = if part.is_some() { self.screen.bands.h } else { info.height };

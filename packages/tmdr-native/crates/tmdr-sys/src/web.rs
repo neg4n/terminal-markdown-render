@@ -146,12 +146,13 @@ impl Web for LiveWeb {
             World::Page => 0,
             World::Isolated => 1,
         };
-        let raw = match how {
-            Eval::Answer => 0,
-            Eval::Run => 1,
+        let how = match how {
+            Eval::Answer => ffi::WEB_EVAL_ANSWER,
+            Eval::Run => ffi::WEB_EVAL_RUN,
+            Eval::Now => ffi::WEB_EVAL_NOW,
         };
         // SAFETY: a slice's pointer and length.
-        unsafe { ffi::web_eval(view.0, world, raw, script.as_ptr(), script.len(), request.0) }
+        unsafe { ffi::web_eval(view.0, world, how, script.as_ptr(), script.len(), request.0) }
     }
 
     fn post(&self, view: ViewId, events_json: &str) {

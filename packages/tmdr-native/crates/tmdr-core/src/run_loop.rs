@@ -6,6 +6,9 @@ use crate::text::float;
 impl App<'_> {
     /// Milliseconds the loop may sleep.
     pub fn deadline(&self, now: f64) -> u32 {
+        if !self.looked_at.is_empty() {
+            return 0;
+        }
         let mut wait = self.watches.deadline(now, 1000.0);
         if self.sync.has_output() {
             wait = wait.min(10.0);
