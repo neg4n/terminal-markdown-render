@@ -13,6 +13,8 @@
 #                  package: GitHub environment limited to main, npm package
 #                  (bootstrap stub if absent), stage-only trusted publisher,
 #                  2FA required for publishing. Idempotent.
+#                  --otp <code> answers npm's 2FA with a one-time password
+#                  (also read from NPM_CONFIG_OTP). approve takes it too.
 #   preflight      CI pack job, no credentials. Fails with the fix when npm
 #                  would reject the OIDC exchange.
 #   guard          CI select job. Turns mode "publish" into "none" when every
@@ -55,6 +57,12 @@ readonly STAGED_MARKER="<!-- release.sh: staged, not live -->"
 
 NPM=(npm)
 NPM_USER=""
+# A one-time password for npm's 2FA commands, from --otp or NPM_CONFIG_OTP.
+# It reaches npm in the environment of those commands only. It is never put
+# on a command line, where `ps` shows it to every user of the machine, and
+# never sent with a call that needs no 2FA.
+OTP="${NPM_CONFIG_OTP:-${npm_config_otp:-}}"
+unset NPM_CONFIG_OTP npm_config_otp
 ASSUME_YES=false
 WORKFLOW_FILE=""
 WORKFLOW_ENV=""
@@ -671,11 +679,42 @@ cleanup_bootstrap() {
     for id in $ids; do
         ask "Remove the ${name} placeholder from npm's staging area (stage ${id})?" || continue
         # No redirection: npm asks for 2FA in the browser only on a terminal.
-        if "${NPM[@]}" stage reject "$id" --registry="$REGISTRY"; then
+        if npm_2fa stage reject "$id" --registry="$REGISTRY"; then
             ok "${name}: placeholder removed"
         else
             warn "${name}: could not remove the placeholder. Later: npm stage reject ${id}"
         fi
+    done
+}
+
+# Checks a one-time password and keeps it for npm_2fa. Never prints it.
+set_otp() {
+    if ! [[ "$1" =~ ^[0-9]{6,8}$ ]]; then
+        fail "--otp takes the digits from your authenticator app, for example --otp 123456"
+        return 2
+    fi
+    OTP="$1"
+}
+
+# Runs an npm command that needs 2FA. Without a one-time password npm asks
+# in the browser, which works only on a terminal.
+npm_2fa() {
+    if [[ -z "$OTP" ]]; then "${NPM[@]}" "$@"; return; fi
+    NPM_CONFIG_OTP="$OTP" "${NPM[@]}" "$@" && return 0
+    note "A one-time password works for about 30 seconds. If npm refused it, run this again with a new one."
+    return 1
+}
+
+# The options of setup and approve.
+read_options() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --yes) ASSUME_YES=true ;;
+            --otp) set_otp "${2:-}" || return 2; shift ;;
+            --otp=*) set_otp "${1#--otp=}" || return 2 ;;
+            *) fail "Unknown option: $1"; return 2 ;;
+        esac
+        shift
     done
 }
 
@@ -685,7 +724,7 @@ cleanup_bootstrap() {
 # at all when one of them failed: an install would miss them.
 cmd_approve() {
     local dir name version ids id failed=0
-    [[ "${1:-}" == "--yes" ]] && ASSUME_YES=true
+    read_options "$@" || return
     npm_login || return 1
     while IFS=$'\t' read -r -u 3 dir name version; do
         [[ -n "$name" ]] || continue
@@ -699,7 +738,7 @@ cmd_approve() {
             note "${name}@${version}: nothing staged"
         fi
         for id in $ids; do
-            if "${NPM[@]}" stage approve "$id" --registry="$REGISTRY"; then
+            if npm_2fa stage approve "$id" --registry="$REGISTRY"; then
                 ok "${name}@${version} is live"
             else
                 fail "Could not approve ${name}@${version} (stage ${id})"; failed=$((failed + 1))
@@ -757,7 +796,7 @@ ensure_trust() {
         return 0
     fi
 
-    if ! "${NPM[@]}" trust github "$name" --repo "$repo" --file "$WORKFLOW_FILE" \
+    if ! npm_2fa trust github "$name" --repo "$repo" --file "$WORKFLOW_FILE" \
             --env "$WORKFLOW_ENV" --allow-stage-publish --yes --registry="$REGISTRY"; then
         fail "Could not create the trusted publisher for ${name}"
         jq -r '.[] | "   existing config \(.id): \(.repository // "?") \(.file // "?") env=\(.environment // "-")"' <<< "$configs"
@@ -768,7 +807,7 @@ ensure_trust() {
 
 # With OIDC in place no token needs to publish: require 2FA, disallow tokens.
 harden_package() {
-    if "${NPM[@]}" access set mfa=publish "$1" --registry="$REGISTRY"; then
+    if npm_2fa access set mfa=publish "$1" --registry="$REGISTRY"; then
         ok "$1: publishing requires 2FA, tokens disallowed"
     else
         warn "$1: set it on npmjs.com > $1 > Settings > Publishing access"
@@ -777,7 +816,7 @@ harden_package() {
 
 cmd_setup() {
     local repo dir name version url failed=0 count=0
-    [[ "${1:-}" == "--yes" ]] && ASSUME_YES=true
+    read_options "$@" || return
     detect_workflow || return 1
     repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || { fail "Could not read the GitHub repository"; return 1; }
     ensure_immutable_releases "$repo"
@@ -826,7 +865,7 @@ main() {
         followup) cmd_followup ;;
         packages) packages ;;
         workflow) detect_workflow && printf '%s\t%s\n' "$WORKFLOW_FILE" "$WORKFLOW_ENV" ;;
-        *) echo "usage: scripts/release.sh setup [--yes]|approve [--yes]|preflight|guard|registry|sync|followup|packages|workflow" >&2; exit 2 ;;
+        *) echo "usage: scripts/release.sh setup [--yes|--otp <code>]|approve [--yes|--otp <code>]|preflight|guard|registry|sync|followup|packages|workflow" >&2; exit 2 ;;
     esac
 }
 
