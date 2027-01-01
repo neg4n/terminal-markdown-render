@@ -1,6 +1,6 @@
 {
   "name": "tmdr-native-linux-x64",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The native renderer of terminal-markdown-render for x64 Linux with WPE WebKit.",
   "license": "MIT",
   "repository": {

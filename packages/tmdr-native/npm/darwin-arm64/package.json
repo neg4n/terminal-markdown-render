@@ -1,6 +1,6 @@
 {
   "name": "tmdr-native-darwin-arm64",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The native renderer of terminal-markdown-render for Macs with Apple silicon.",
   "license": "MIT",
   "repository": {
