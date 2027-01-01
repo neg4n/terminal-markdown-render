@@ -1,5 +1,23 @@
 # terminal-markdown-render
 
+## 1.4.0
+
+### Minor Changes
+
+- 69960bf: `tmdr file.md` picks the renderer by itself. The system's WebKit draws the page on Apple silicon Macs with macOS 15 or later, and on x64 Linux with WPE WebKit 2.54 or later and a working bubblewrap. Everywhere else Chromium draws it, as before. The first run that needs Chromium downloads it without asking, into your cache folder when the install belongs to another user, as after `sudo npm install -g`. `--renderer native|pixel` and `TMDR_RENDERER` still override the choice. On a system where neither can draw, such as Windows, tmdr says so.
+- d0ec3d1: The native renderer also works on x64 Linux with WPE WebKit 2.54 or later. It opens no window of its own, so it is the same under Wayland, X11 and SSH.
+- d8d68bb: Installing no longer downloads Electron, and no longer needs a permission for an install script. The Chromium renderer downloads it once, when it is first used. This needs `unzip`. pixel is now 0.6.11 with Electron 45.8.2.
+- 73476d6: Add a plugin for Rex 1.1.0-preview.4 or newer. It shows Markdown files in a preview block, opened with a key, from the command palette or from Rex's file browser. The native renderer draws the block where it runs, and Electron does elsewhere.
+
+### Patch Changes
+
+- e25e150: ctrl+shift+c no longer quits. With the native renderer it copies the selection, in terminals that pass the key on, such as Ghostty on Linux.
+- 23687a0: With the Chromium renderer, a `q` typed at once after a click on the outline button goes into the filter field. It sometimes quit the preview.
+- b295bdf: A wrong `--split` or `--size` is reported also when the file does not exist.
+- acd97fb: `--split` in a tmux that does not pass images through says how to turn that on. It used to open a pane that closed at once.
+- 11bd486: The Chromium renderer no longer scrolls on macOS when you scroll in another tab, or in the pane beside a preview whose window was moved. It now scrolls by the terminal's own steps.
+- 095c07a: A Mermaid diagram no longer shows its source for a moment before it is drawn.
+
 ## 1.3.0
 
 ### Minor Changes
